@@ -16,7 +16,7 @@ appId: ${APP_ID}
       direction: UP
       timeout: 20000
       centerElement: true
-# a short block at the top edge can pass the tap to its neighbour, so a wrong sheet closes and the day moves down
+# a card drawn over this one's lower half takes the tap, so the sheet must be NAME's; a wrong one closes first
 - retry:
       maxRetries: 3
       commands:
@@ -25,10 +25,6 @@ appId: ${APP_ID}
                     visible: "Close"
                 commands:
                     - runFlow: close-sheet.yaml
-                    - swipe:
-                          start: 50%, 40%
-                          end: 50%, 55%
-                          duration: 600
           - tapOn: ${".*" + NAME + ".*"}
           - extendedWaitUntil:
                 visible: "Close"
