@@ -1,0 +1,109 @@
+appId: ${APP_ID}
+name: NATIVE-REF-02 A bank inquiry asks for an answer on Today, its dispute holds the charge and fee and blocks a refund, and the lost dispute reads refunded with what it took
+tags:
+    - lane
+---
+- evalScript: ${output.phone = "250" + String(700 + Math.floor(Math.random() * 200)) + String(1000 + Math.floor(Math.random() * 8000))}
+- evalScript: ${output.name = "Quinn Harlow " + output.phone.slice(-4)}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/clients
+          BODY: "${JSON.stringify({ name: output.name, phone: output.phone })}"
+- evalScript: ${output.clientId = output.response.id}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/invoices
+          KEY: ${"inv-" + output.phone}
+          BODY: "${JSON.stringify({ client_id: output.clientId, send: true, lines: [{ description: 'Coat check', quantity: 1, unit_amount_cents: 1000, tax_class: 'exempt' }] })}"
+- evalScript: ${output.invoiceId = output.response.id}
+- evalScript: ${output.number = String(output.response.number)}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: billing
+          PAYLOAD: ${"dispute-card-paid " + output.invoiceId}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: billing
+          PAYLOAD: ${"dispute-inquiry " + output.invoiceId}
+- runFlow: helpers/owner.yaml
+
+# Today asks for an answer and opens the inquiry on Refunds > Disputes
+- scrollUntilVisible:
+      element: ${"Bank inquiry to answer.*" + output.name + ".*"}
+      direction: DOWN
+      centerElement: true
+      timeout: 60000
+- tapOn: ${"Bank inquiry to answer.*" + output.name + ".*"}
+- extendedWaitUntil:
+      visible: "The client's bank asked about this charge before opening a dispute.*"
+      timeout: 30000
+- assertNotVisible: "Opened"
+- takeScreenshot: native-dispute-inquiry
+- runFlow: helpers/close-sheet.yaml
+
+# escalated: the charge and fee are held, and the payment can't be refunded
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: billing
+          PAYLOAD: ${"dispute-escalate " + output.invoiceId}
+- extendedWaitUntil:
+      visible: ${output.name + ".*Needs response.*"}
+      timeout: 60000
+- tapOn: ${output.name + ".*Needs response.*"}
+- assertVisible: "Withdrawn by the bank"
+- assertVisible: "Held from your payments balance"
+- assertVisible: "\\$25.00"
+- assertNotVisible: ".*Returned if you win.*"
+- takeScreenshot: native-dispute-open
+- runFlow: helpers/close-sheet.yaml
+- tapOn:
+      text: "Payments"
+      index: 1
+- extendedWaitUntil:
+      visible: '${output.name + ", Invoice #" + output.number + ".*"}'
+      timeout: 60000
+- tapOn: '${output.name + ", Invoice #" + output.number + ".*"}'
+- extendedWaitUntil:
+      visible: "This payment is disputed, so it can't be refunded unless the dispute is won\\."
+      timeout: 30000
+- runFlow: helpers/close-sheet.yaml
+
+# lost: what it took, and the invoice reads refunded with no refund left to offer
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: billing
+          PAYLOAD: ${"dispute-lose " + output.invoiceId}
+- tapOn: "Disputes.*"
+- extendedWaitUntil:
+      visible: ${output.name + ".*Lost.*"}
+      timeout: 60000
+- tapOn: ${output.name + ".*Lost.*"}
+- assertVisible: "Lost\\. The client's bank keeps the disputed amount, and Stripe keeps its dispute fee\\."
+- assertVisible: "Taken from your payments balance"
+- takeScreenshot: native-dispute-lost
+- runFlow: helpers/close-sheet.yaml
+- tapOn: "Invoices"
+- tapOn: "Search client or number"
+- inputText: ${output.number}
+- hideKeyboard
+- tapOn: ${".*#" + output.number + ".*"}
+- extendedWaitUntil:
+      visible: "Refunded"
+      timeout: 60000
+# a small phone keeps the payments and history below the fold
+- scrollUntilVisible:
+      element: "Dispute lost, \\$10.00 back to the client's bank"
+      direction: DOWN
+      centerElement: true
+      timeout: 60000
+- assertNotVisible: "Refund"
+- takeScreenshot: native-dispute-invoice
+- runFlow: helpers/close-sheet.yaml

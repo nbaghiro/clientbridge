@@ -1,6 +1,7 @@
 import {
     type DevicePlatform,
-    pushThread,
+    type ShellTarget,
+    pushLink,
     registerDevice,
     unregisterDevice,
 } from "@clientbridge/app-core";
@@ -58,13 +59,13 @@ export async function unregisterFromPush(): Promise<void> {
     }
 }
 
-/** Opens the conversation when a message push is tapped, including the tap that launched the app. */
-export function usePushTaps(open: (threadId: string) => void): void {
+/** Opens what a tapped push is about, including the tap that launched the app. */
+export function usePushTaps(open: (target: ShellTarget, refId: string | null) => void): void {
     const response = Notifications.useLastNotificationResponse();
     useEffect(() => {
         if (response?.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
         Notifications.clearLastNotificationResponse();
-        const thread = pushThread(response.notification.request.content.data);
-        if (thread !== null) open(thread);
+        const link = pushLink(response.notification.request.content.data);
+        if (link !== null) open(link.target, link.refId);
     }, [response, open]);
 }

@@ -140,6 +140,7 @@ type WebhookNotice = Literal[
     "refund",
     "refund_failed",
     "refund_stalled",
+    "refund_disputed",
     "payment_disputed",
     "dispute_inquiry",
     "gift_card_issued",
@@ -2402,6 +2403,15 @@ def refund_status(status: object) -> PaymentStatus:
             return "pending"
 
 
+def _refund_failure(data: dict[str, object], notice: WebhookNotice) -> WebhookNotice:
+    return "refund_disputed" if _canceled_by_dispute(data) else notice
+
+
+def _canceled_by_dispute(data: dict[str, object]) -> bool:
+    """Stripe fails a refund still on its way once the charge is disputed; the dispute decides."""
+    return data.get("failure_reason") == "charge_for_pending_refund_disputed"
+
+
 async def _reconcile_refund(
     db: AsyncSession, data: dict[str, object], account_id: str | None
 ) -> WebhookOutcome | None:
@@ -2425,6 +2435,9 @@ async def _reconcile_refund(
     if payment is None or payment.status != "succeeded":
         return None
     status = refund_status(data.get("status"))
+    if status == "failed" and _canceled_by_dispute(data):
+        # not a bank refusal, so the refund_refused block never counts it
+        status = "canceled"
     refund = (
         await db.execute(
             scoped(Payment, payment.business_id)
@@ -2439,7 +2452,7 @@ async def _reconcile_refund(
             if status in ("failed", "canceled"):
                 refund.status = status
                 await _unapply_refund(db, refund, payment)
-                return WebhookOutcome("refund_failed", refund.id)
+                return WebhookOutcome(_refund_failure(data, "refund_failed"), refund.id)
             return None
         if refund.status in ("failed", "canceled"):
             return None  # final at Stripe: a late succeeded or pending snapshot is out of order
@@ -2448,7 +2461,7 @@ async def _reconcile_refund(
         if stalled:
             # a refund that never reached the client still has to, so staff learn it failed
             await db.flush()
-            return WebhookOutcome("refund_stalled", refund.id)
+            return WebhookOutcome(_refund_failure(data, "refund_stalled"), refund.id)
     else:
         refund = Payment(
             id=new_id("payment"),
@@ -2549,7 +2562,10 @@ async def _update_dispute(
     db: AsyncSession, data: dict[str, object], account: str | None = None
 ) -> str | None:
     """Track the case, and book an escalated inquiry once Stripe's balance transactions show it."""
-    if _inquiry(data) or data.get("status") == "prevented":
+    if _inquiry(data):
+        await _answer_inquiry(db, data, account)
+        return None
+    if data.get("status") == "prevented":
         return None
     payment = await _disputed_payment(db, data, account)
     if payment is None:
@@ -2562,6 +2578,18 @@ async def _update_dispute(
     return noted if first else None
 
 
+async def _answer_inquiry(
+    db: AsyncSession, data: dict[str, object], account: str | None = None
+) -> None:
+    """An answered inquiry waits on the bank, not the business, so it stops asking for a reply."""
+    if data.get("status") != "warning_under_review":
+        return
+    payment = await _disputed_payment(db, data, account)
+    if payment is not None and payment.dispute_status is None:
+        payment.dispute_respond_by = None
+        await db.flush()
+
+
 DISPUTED = "a disputed payment can't be refunded unless the dispute is won"
 BANK_REFUSED = "the bank turned down a refund of this payment, so it takes no other"
 DISPUTES = ("du_", "dp_")  # Stripe's dispute ids; older disputes carry dp_
@@ -2569,6 +2597,20 @@ DISPUTES = ("du_", "dp_")  # Stripe's dispute ids; older disputes carry dp_
 
 def _disputed(payment: Payment) -> bool:
     return payment.dispute_status in ("needs_response", "under_review", "lost")
+
+
+async def purchase_disputed(db: AsyncSession, business_id: str, payment_id: str | None) -> bool:
+    """A gift card or package is on hold while the bank disputes the charge that bought it."""
+    if payment_id is None:
+        return False
+    status = await db.scalar(
+        scoped(Payment, business_id)
+        .where(Payment.id == payment_id)
+        .with_only_columns(Payment.dispute_status)
+        # an opening dispute's webhook holds the charge, so a use waits to see it
+        .with_for_update(read=True)
+    )
+    return status in ("needs_response", "under_review")
 
 
 def _dispute_block(payment: Payment) -> RefundBlock | None:
@@ -4434,6 +4476,7 @@ _OWED_NOTICES = (
     "dispute_inquiry",
     "refund_failed",
     "refund_stalled",
+    "refund_disputed",
 )
 
 
@@ -4562,6 +4605,8 @@ async def notify_payment_outcome(
             await notifier.on_refund_failed(db, outcome.target_id)
         case "refund_stalled":
             await notifier.on_refund_failed(db, outcome.target_id, client_told=False)
+        case "refund_disputed":
+            await notifier.on_refund_failed(db, outcome.target_id, disputed=True)
         case "payment_disputed":
             await notifier.on_payment_disputed(db, outcome.target_id)
         case "dispute_inquiry":

@@ -55,6 +55,9 @@ export function useOpenLink(): (target: ShellTarget, refId?: string | null) => v
                 case "refunds":
                     nav.navigate("Payments", { tab: "refunds" });
                     return;
+                case "disputes":
+                    nav.navigate("Payments", { tab: "refunds", dispute: refId ?? undefined });
+                    return;
                 case "reports":
                     nav.navigate("Payments", { tab: "reports" });
                     return;

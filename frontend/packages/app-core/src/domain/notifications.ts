@@ -38,12 +38,24 @@ export function unregisterDevice(api: ApiLike, token: string): Promise<unknown> 
     return api.post("/v1/devices/unregister", { token });
 }
 
-/** The conversation a tapped push opens: its thread for a client's message, else null. */
-export function pushThread(data: unknown): string | null {
+/** Where a tapped push leads: a client's message to its thread, a dispute to its case. */
+export function pushLink(data: unknown): { target: ShellTarget; refId: string | null } | null {
     if (typeof data !== "object" || data === null) return null;
     const fields = data as Record<string, unknown>;
-    const thread = fields.thread_id;
-    return fields.type === "message" && typeof thread === "string" && thread !== "" ? thread : null;
+    const id = (key: string): string | null => {
+        const value = fields[key];
+        return typeof value === "string" && value !== "" ? value : null;
+    };
+    switch (fields.type) {
+        case "message": {
+            const thread = id("thread_id");
+            return thread === null ? null : { target: "inbox", refId: thread };
+        }
+        case "dispute":
+            return { target: "disputes", refId: id("payment_id") };
+        default:
+            return null;
+    }
 }
 
 type NotificationKind =
@@ -51,6 +63,7 @@ type NotificationKind =
     | "deposit"
     | "refund"
     | "refund_failed"
+    | "refund_disputed"
     | "order_new"
     | "booking_new"
     | "booking_request"
@@ -86,9 +99,12 @@ FROM payments p LEFT JOIN clients c ON c.id = p.client_id LEFT JOIN orders o ON 
 WHERE p.status = 'succeeded' AND ${since("COALESCE(p.paid_at, p.created_at)")}
   AND (p.kind <> 'payment' OR COALESCE(o.source, '') <> 'online')
 UNION ALL
-SELECT 'rff-' || p.id, 'refund_failed', p.updated_at, p.client_id, c.name, p.amount_cents, NULL,
-       NULL, NULL, p.parent_payment_id, NULL
+SELECT 'rff-' || p.id,
+       CASE WHEN pp.dispute_status IN ('needs_response', 'under_review', 'lost')
+            THEN 'refund_disputed' ELSE 'refund_failed' END,
+       p.updated_at, p.client_id, c.name, p.amount_cents, NULL, NULL, NULL, p.parent_payment_id, NULL
 FROM payments p LEFT JOIN clients c ON c.id = p.client_id
+LEFT JOIN payments pp ON pp.id = p.parent_payment_id
 WHERE p.kind = 'refund' AND p.status IN ('failed', 'canceled') AND ${since("p.updated_at")}
 UNION ALL
 SELECT 'ord-' || o.id, 'order_new', o.paid_at, o.client_id, c.name, NULL, NULL, o.number,
@@ -153,6 +169,13 @@ const META: Record<
         icon: "alert",
         intent: "danger",
         link: "refunds",
+        withId: true,
+    },
+    refund_disputed: {
+        category: "payments",
+        icon: "shield",
+        intent: "danger",
+        link: "disputes",
         withId: true,
     },
     order_new: { category: "payments", icon: "bag", intent: "accent", link: "orders" },
@@ -229,6 +252,8 @@ function describeRow(row: FeedRow, zone: string): { title: string; body: string 
             return { title: n.refund, body: n.refundBody(client, amount) };
         case "refund_failed":
             return { title: n.refundFailed, body: n.refundFailedBody(client, amount) };
+        case "refund_disputed":
+            return { title: n.refundDisputed, body: n.refundDisputedBody(client, amount) };
         case "order_new":
             return { title: n.orderNew, body: n.orderNewBody(client, row.number ?? 0) };
         case "booking_new":

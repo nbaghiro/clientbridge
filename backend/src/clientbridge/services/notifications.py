@@ -416,6 +416,11 @@ def refund_failed_alert_text(locale: str, amount: str) -> str:
     return message(locale, "refund.failed_push", amount=amount)
 
 
+def refund_disputed_alert_text(locale: str, amount: str) -> str:
+    """Staff push body when Stripe canceled a refund because the client disputed the payment."""
+    return message(locale, "refund.disputed_push", amount=amount)
+
+
 def dispute_inquiry_alert_text(locale: str, amount: str) -> str:
     """Staff push body when a client's bank asks about a charge before any chargeback."""
     return message(locale, "dispute.inquiry_push", amount=amount)
@@ -424,6 +429,11 @@ def dispute_inquiry_alert_text(locale: str, amount: str) -> str:
 def refunds_link() -> str:
     """Payments > Refunds in the web app, where refunds and disputes are handled."""
     return f"{get_settings().web_base_url}/payments/refunds"
+
+
+def disputes_link() -> str:
+    """The Disputes tab of Payments > Refunds in the web app."""
+    return f"{get_settings().web_base_url}/payments/refunds?view=disputes"
 
 
 def _money_alert(
@@ -481,6 +491,19 @@ def refund_failed_email(locale: str, amount: str, link: str) -> Notice:
         message(locale, "refund_failed_email.lead", amount=amount),
         message(locale, "refund_failed_email.how"),
         message(locale, "refund_failed_email.action"),
+        link,
+    )
+
+
+def refund_disputed_email(locale: str, amount: str, link: str) -> Notice:
+    """Owner mail when a dispute canceled a refund, so the money must not go back another way."""
+    return _money_alert(
+        locale,
+        message(locale, "refund_disputed_email.subject", amount=amount),
+        message(locale, "refund_disputed_email.heading"),
+        message(locale, "refund_disputed_email.lead", amount=amount),
+        message(locale, "refund_disputed_email.how"),
+        message(locale, "dispute_email.action"),
         link,
     )
 
@@ -1089,9 +1112,14 @@ class Notifier:
         await self._to_client(db, payment.client_id, notice)
 
     async def on_refund_failed(
-        self, db: AsyncSession, refund_payment_id: str, *, client_told: bool = True
+        self,
+        db: AsyncSession,
+        refund_payment_id: str,
+        *,
+        client_told: bool = True,
+        disputed: bool = False,
     ) -> None:
-        """Alert staff that a refund didn't go through, and the client if they were told it did."""
+        """Alert staff a refund didn't go through, and a told client unless their dispute did it."""
         payment = await db.get(Payment, refund_payment_id)
         if payment is None or payment.status == "succeeded":
             return
@@ -1100,14 +1128,24 @@ class Notifier:
             return
         locale = locale_for(business=business)
         amount = format_money(locale, payment.amount_cents, payment.currency)
-        await self._alert_staff(
-            db,
-            business,
-            refund_failed_alert_text(locale, amount),
-            {"type": "payment", "payment_id": payment.parent_payment_id or payment.id},
-            refund_failed_email(locale, amount, refunds_link()),
-        )
-        if client_told and payment.refund_notify:
+        target = payment.parent_payment_id or payment.id
+        if disputed:
+            await self._alert_staff(
+                db,
+                business,
+                refund_disputed_alert_text(locale, amount),
+                {"type": "dispute", "payment_id": target},
+                refund_disputed_email(locale, amount, disputes_link()),
+            )
+        else:
+            await self._alert_staff(
+                db,
+                business,
+                refund_failed_alert_text(locale, amount),
+                {"type": "payment", "payment_id": target},
+                refund_failed_email(locale, amount, refunds_link()),
+            )
+        if client_told and not disputed and payment.refund_notify:
             notice = refund_failed_message(locale, amount, business.name)
             await self._to_client(db, payment.client_id, notice)
 
@@ -1149,14 +1187,16 @@ class Notifier:
         if inquiry:
             push, mail = (
                 dispute_inquiry_alert_text(locale, amount),
-                dispute_inquiry_email(locale, amount, when, refunds_link()),
+                dispute_inquiry_email(locale, amount, when, disputes_link()),
             )
         else:
             push, mail = (
                 dispute_alert_text(locale, amount),
-                dispute_email(locale, amount, when, refunds_link()),
+                dispute_email(locale, amount, when, disputes_link()),
             )
-        await self._alert_staff(db, business, push, {"type": "dispute"}, mail)
+        await self._alert_staff(
+            db, business, push, {"type": "dispute", "payment_id": payment.id}, mail
+        )
 
     async def on_inbound_message(self, db: AsyncSession, message_id: str) -> None:
         """Alert the business's staff devices to a client's text or Connect message."""

@@ -47,6 +47,7 @@ from clientbridge.services.payments import (
     ensure_subscription_price,
     map_subscription_status,
     open_entitlement_payment,
+    purchase_disputed,
     resolve_saved_method_ref,
     subscription_fee_percent,
     subscription_terms,
@@ -195,6 +196,7 @@ class GiftCardService:
         async def run(cmd: Command) -> GiftCardOut:
             remaining = await ledger.gift_card_balance(self.db, card)
             ledger.assert_gift_card_usable(card, remaining)
+            await assert_gift_card_undisputed(self.db, card)
             if data.amount_cents <= 0:
                 raise Conflict("invalid redemption amount")
             if data.amount_cents > remaining:
@@ -443,6 +445,7 @@ class PackageService:
         async def run(cmd: Command) -> PackageOut:
             used = await ledger.sessions_used(self.db, package)
             _assert_package_usable(package, used, clock.now())
+            await _assert_package_undisputed(self.db, package)
             await ledger.post_consumption(self.db, package)
             if used + 1 >= package.sessions_total:
                 package.status = "used"
@@ -492,6 +495,7 @@ class PackageService:
                 )
             used = await ledger.sessions_used(self.db, package)
             _assert_package_usable(package, used, now)
+            await _assert_package_undisputed(self.db, package)
             await release_pending_deposit(self.db, self.gateway, booking)
             booking.package_id = package.id
             booking.status, booking.completed_at = "completed", now
@@ -607,6 +611,22 @@ def _assert_package_usable(package: Package, used: int, now: datetime) -> None:
         raise Conflict("this package has expired", code="package_expired")
     if package.status == "used" or used >= package.sessions_total:
         raise Conflict("no sessions left on this package", code="package_used_up")
+
+
+async def _assert_package_undisputed(db: AsyncSession, package: Package) -> None:
+    if await purchase_disputed(db, package.business_id, package.payment_id):
+        raise Conflict(
+            "this package is on hold while its purchase is disputed", code="package_disputed"
+        )
+
+
+async def assert_gift_card_undisputed(db: AsyncSession, card: GiftCard) -> None:
+    if await purchase_disputed(db, card.business_id, card.payment_id):
+        raise Conflict(
+            "this gift card is on hold while its purchase is disputed",
+            code="gift_card_unusable",
+            detail={"status": "disputed"},
+        )
 
 
 async def assert_coverable(db: AsyncSession, booking: Booking, slot: Slot) -> None:

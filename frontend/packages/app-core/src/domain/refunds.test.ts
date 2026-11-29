@@ -93,6 +93,7 @@ describe("disputeView", () => {
         package_name: null,
         booking_id: null,
         withdrawn_cents: 0,
+        returned_cents: 0,
         fee_cents: 1500,
         opened_at: null,
         ...extra,
@@ -117,8 +118,12 @@ describe("disputeView", () => {
             s.disputeReasons.fraudulent,
             `${s.method.card} · $48.00`,
             s.subject.sale(42),
-            "",
         ]);
+        const opened = disputeView(dispute({ opened_at: "2026-10-02T19:00:00Z" }), now, ZONE);
+        expect(opened.facts.at(-1)).toEqual({
+            label: s.opened,
+            value: formatDate(new Date("2026-10-02T19:00:00Z"), ZONE),
+        });
     });
 
     it("names a walk-in sale's client and a membership charge by its plan", () => {
@@ -146,7 +151,12 @@ describe("disputeView", () => {
 
     it("uses what the bank withdrew, and closes won and lost disputes", () => {
         const won = disputeView(
-            dispute({ dispute_status: "won", withdrawn_cents: 4000, dispute_reason: null }),
+            dispute({
+                dispute_status: "won",
+                withdrawn_cents: 4000,
+                returned_cents: 4000,
+                dispute_reason: null,
+            }),
             now,
             ZONE,
         );
@@ -156,17 +166,52 @@ describe("disputeView", () => {
             deadline: s.wonNote,
             reason: s.disputeReasons.general,
         });
-        expect(won.held.map((h) => h.cents)).toEqual([4000, 1500, 5500]);
-        expect(disputeView(dispute({ dispute_status: "lost" }), now, ZONE)).toMatchObject({
-            open: false,
-            intent: "neutral",
-            deadline: s.lostNote,
-        });
+        expect(won.held.map((h) => [h.label, h.cents])).toEqual([
+            [s.returned, 4000],
+            [s.disputeFeeKept, 1500],
+            [s.taken, 1500],
+        ]);
+        const unbooked = disputeView(dispute({ dispute_status: "won" }), now, ZONE);
+        expect(unbooked.held.map((h) => [h.label, h.cents])).toEqual([
+            [s.disputeFeeKept, 1500],
+            [s.taken, 1500],
+        ]);
+        const lost = disputeView(dispute({ dispute_status: "lost" }), now, ZONE);
+        expect(lost).toMatchObject({ open: false, intent: "neutral", deadline: s.lostNote });
+        expect(lost.held.map((h) => [h.label, h.cents])).toEqual([
+            [s.withdrawn, 4800],
+            [s.disputeFee, 1500],
+            [s.taken, 6300],
+        ]);
         expect(disputeView(dispute({ dispute_status: "under_review" }), now, ZONE)).toMatchObject({
             open: true,
             intent: "warning",
             deadline: s.reviewNote,
         });
+    });
+
+    it("keeps the money a closed dispute gave back out of what it took", () => {
+        const reinstated = dispute({
+            dispute_status: "lost",
+            withdrawn_cents: 4800,
+            returned_cents: 1000,
+        });
+        expect(disputeView(reinstated, now, ZONE).held.map((h) => [h.key, h.cents])).toEqual([
+            ["withdrawn", 4800],
+            ["returned", 1000],
+            ["fee", 1500],
+            ["taken", 5300],
+        ]);
+        const feeBack = dispute({
+            dispute_status: "won",
+            withdrawn_cents: 4800,
+            returned_cents: 4800,
+            fee_cents: 0,
+        });
+        expect(disputeView(feeBack, now, ZONE).held.map((h) => [h.key, h.cents])).toEqual([
+            ["returned", 4800],
+            ["taken", 0],
+        ]);
     });
 
     it("shows a bank inquiry as open, with its answer-by date and no money held", () => {

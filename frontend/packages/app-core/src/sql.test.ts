@@ -1379,6 +1379,14 @@ describe("app-core SQL against the replica schema", () => {
         );
         disputed("under_review");
         expect(inv3()).toEqual({ status: "refunded", balance_cents: 0 });
+        expect(
+            pick(run("INVOICE_CREDITS_SQL", ["inv_3"]), "event", "cents").filter((c) =>
+                String(c.event).startsWith("dispute"),
+            ),
+        ).toEqual([
+            { event: "dispute", cents: -2000 },
+            { event: "dispute_lost", cents: 2000 },
+        ]);
         expect(value(collectedSql("invoice", "'inv_3'"))).toBe(0);
         expect(value(clientValueSql("'cl_ben'"))).toBe(4800);
         db.run("DELETE FROM entries WHERE journal_id IN ('j_dp3', 'j_dp3_lost')");
@@ -1795,6 +1803,61 @@ describe("app-core SQL against the replica schema", () => {
         );
     });
 
+    it("names a gift card's lost dispute in its history, without the fee or funds handed back", () => {
+        const onCard = { subject_type: "gift_card", subject_id: "gc_1" };
+        journal(
+            "j_gd",
+            "dispute",
+            "dispute:du_g",
+            [
+                ["a_stripe", -3000],
+                ["a_recv_ben", 3000],
+            ],
+            onCard,
+        );
+        journal(
+            "j_gdf",
+            "fee",
+            "dispute_fee:du_g",
+            [
+                ["a_fee", 1500],
+                ["a_stripe", -1500],
+            ],
+            onCard,
+        );
+        journal(
+            "j_gdl",
+            "dispute",
+            "dispute:du_g:lost",
+            [
+                ["a_gc1", 3000],
+                ["a_recv_ben", -3000],
+            ],
+            onCard,
+        );
+        journal(
+            "j_gdr",
+            "dispute",
+            "dispute:du_g:reinstated",
+            [
+                ["a_stripe", 500],
+                ["a_fee", -500],
+            ],
+            onCard,
+        );
+        const history = pick(
+            run("ENTITLEMENT_HISTORY_SQL", ["gift_card", "gc_1"]),
+            "event",
+            "cents",
+        );
+        expect(history.filter((h) => String(h.event).startsWith("dispute"))).toEqual([
+            { event: "dispute", cents: 0 },
+            { event: "dispute_lost", cents: 3000 },
+        ]);
+        expect(history.map((h) => h.event)).not.toContain("fee");
+        db.run("DELETE FROM entries WHERE journal_id IN ('j_gd', 'j_gdf', 'j_gdl', 'j_gdr')");
+    });
+
     it("gives a membership its end and what its last renewal charged, ignoring numbered, void and earlier memberships' invoices", () => {
         const membership = (): Row[] =>
             pick(
@@ -1896,6 +1959,41 @@ describe("app-core SQL against the replica schema", () => {
         db.run("UPDATE gift_cards SET expires_at = NULL WHERE id = 'gc_1'");
     });
 
+    it("holds a package or gift card while the charge that bought it is disputed", () => {
+        const before = value("(SELECT dispute_status FROM payments WHERE id = 'pay_3')");
+        db.run("UPDATE packages SET payment_id = 'pay_3' WHERE id = 'pk_1'");
+        db.run("UPDATE gift_cards SET payment_id = 'pay_3' WHERE id = 'gc_1'");
+        const held = (): Row[] =>
+            pick(
+                run("WALLET_SQL", ["cl_ann"]).filter((r) => r.kind !== "membership"),
+                "id",
+                "held",
+            );
+        const status = (): unknown => run("CLIENT_PACKAGES_SQL", ["cl_ann"])[0]?.status;
+        const plan = (): unknown =>
+            run("CLIENT_PLANS_SQL", ["cl_ann", "cl_ann"]).find((r) => r.id === "pk_1")?.held;
+        for (const open of ["needs_response", "under_review"]) {
+            db.run("UPDATE payments SET dispute_status = ? WHERE id = 'pay_3'", [open]);
+            expect(held()).toEqual([
+                { id: "pk_1", held: 1 },
+                { id: "gc_1", held: 1 },
+            ]);
+            expect([status(), plan()]).toEqual(["disputed", 1]);
+        }
+        // an inquiry moves no money, and a won dispute gives the purchase back
+        for (const settled of [null, "won"]) {
+            db.run("UPDATE payments SET dispute_status = ? WHERE id = 'pay_3'", [settled]);
+            expect(held()).toEqual([
+                { id: "pk_1", held: 0 },
+                { id: "gc_1", held: 0 },
+            ]);
+            expect([status(), plan()]).toEqual(["active", 0]);
+        }
+        db.run("UPDATE payments SET dispute_status = ? WHERE id = 'pay_3'", [before]);
+        db.run("UPDATE packages SET payment_id = NULL WHERE id = 'pk_1'");
+        db.run("UPDATE gift_cards SET payment_id = NULL WHERE id = 'gc_1'");
+    });
+
     it("lists every client's packages, plans and gift cards with the client's name", () => {
         const rows = run("ENTITLEMENTS_SQL");
         expect(rows.map((r) => r.id).sort()).toEqual(["gc_1", "gc_2", "pk_1", "sub_1"]);
@@ -1924,10 +2022,63 @@ describe("app-core SQL against the replica schema", () => {
             { credit_note: "CN-7-1", client_name: "Ann", reason: "duplicate" },
         ]);
         expect(
-            pick(run("DISPUTES_SQL"), "id", "dispute_status", "withdrawn_cents", "fee_cents"),
+            pick(
+                run("DISPUTES_SQL"),
+                "id",
+                "dispute_status",
+                "withdrawn_cents",
+                "returned_cents",
+                "fee_cents",
+            ),
         ).toEqual([
-            { id: "pay_web", dispute_status: "needs_response", withdrawn_cents: 0, fee_cents: 0 },
+            {
+                id: "pay_web",
+                dispute_status: "needs_response",
+                withdrawn_cents: 0,
+                returned_cents: 0,
+                fee_cents: 0,
+            },
         ]);
+    });
+
+    it("reads what a dispute withdrew, gave back and charged as its fee", () => {
+        const onWeb = { source_type: "payment", source_id: "pay_web" };
+        journal(
+            "j_dw",
+            "dispute",
+            "dispute:du_w",
+            [
+                ["a_stripe", -4800],
+                ["a_recv_ben", 4800],
+            ],
+            onWeb,
+        );
+        journal(
+            "j_dwf",
+            "fee",
+            "dispute_fee:du_w",
+            [
+                ["a_fee", 1500],
+                ["a_stripe", -1500],
+            ],
+            onWeb,
+        );
+        journal(
+            "j_dww",
+            "dispute",
+            "dispute:du_w:won",
+            [
+                ["a_stripe", 4800],
+                ["a_recv_ben", -4800],
+            ],
+            onWeb,
+        );
+        expect(
+            pick(run("DISPUTES_SQL"), "id", "withdrawn_cents", "returned_cents", "fee_cents"),
+        ).toEqual([
+            { id: "pay_web", withdrawn_cents: 4800, returned_cents: 4800, fee_cents: 1500 },
+        ]);
+        db.run("DELETE FROM entries WHERE journal_id IN ('j_dw', 'j_dwf', 'j_dww')");
     });
 
     it("lists a bank inquiry with the disputes and on its payment", () => {
@@ -1938,6 +2089,13 @@ describe("app-core SQL against the replica schema", () => {
             { id: "pay_3", dispute_status: "inquiry" },
             { id: "pay_web", dispute_status: "needs_response" },
         ]);
+        expect(pick(run("TODAY_DISPUTES_SQL"), "id", "dispute_status")).toEqual([
+            { id: "pay_web", dispute_status: "needs_response" },
+            { id: "pay_3", dispute_status: null },
+        ]);
+        db.run("UPDATE payments SET dispute_status = 'under_review' WHERE id = 'pay_web'");
+        expect(pick(run("TODAY_DISPUTES_SQL"), "id")).toEqual([{ id: "pay_3" }]);
+        db.run("UPDATE payments SET dispute_status = 'needs_response' WHERE id = 'pay_web'");
         expect(
             pick(
                 run("REFUNDABLE_PAYMENTS_SQL").filter((r) => r.id === "pay_3"),
@@ -2059,6 +2217,13 @@ describe("app-core SQL against the replica schema", () => {
         db.run("UPDATE packages SET status = 'active' WHERE id = 'pk_1'");
         db.run("UPDATE bookings SET subject_id = NULL WHERE id = 'bk_1'");
         expect(cover()).toEqual([{ cover_package_id: "pk_1" }]);
+        // a package on hold for a dispute isn't offered to cover the visit
+        const paid = value("(SELECT dispute_status FROM payments WHERE id = 'pay_3')");
+        db.run("UPDATE packages SET payment_id = 'pay_3' WHERE id = 'pk_1'");
+        db.run("UPDATE payments SET dispute_status = 'needs_response' WHERE id = 'pay_3'");
+        expect(cover()).toEqual([{ cover_package_id: null }]);
+        db.run("UPDATE payments SET dispute_status = ? WHERE id = 'pay_3'", [paid]);
+        db.run("UPDATE packages SET payment_id = NULL WHERE id = 'pk_1'");
         expect(pick(run("CLIENT_PACKAGES_SQL", ["cl_ann"]), "id", "subject_name")).toContainEqual({
             id: "pk_1",
             subject_name: null,
@@ -2500,6 +2665,22 @@ describe("app-core SQL against the replica schema", () => {
                 "amount_cents",
             ),
         ).toEqual([{ at: "2026-06-26T16:00:00Z", ref_id: "pay_1", amount_cents: 500 }]);
+        // under an open or lost dispute the money went to the dispute, so it says so instead
+        for (const status of ["needs_response", "lost"]) {
+            db.run(`UPDATE payments SET dispute_status = '${status}' WHERE id = 'pay_1'`);
+            expect(
+                pick(
+                    run("NOTIFICATION_FEED_SQL", since).filter((r) => r.id === "rff-pay_r2"),
+                    "kind",
+                    "ref_id",
+                ),
+            ).toEqual([{ kind: "refund_disputed", ref_id: "pay_1" }]);
+        }
+        db.run("UPDATE payments SET dispute_status = 'won' WHERE id = 'pay_1'");
+        expect(run("NOTIFICATION_FEED_SQL", since).find((r) => r.id === "rff-pay_r2")?.kind).toBe(
+            "refund_failed",
+        );
+        db.run("UPDATE payments SET dispute_status = NULL WHERE id = 'pay_1'");
         expect(run("NOTIFICATION_FEED_SQL", since).find((r) => r.id === "ord-ord_web")?.at).toBe(
             "2026-06-24T09:00:00Z",
         );

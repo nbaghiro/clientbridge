@@ -1,17 +1,28 @@
 import { describe, expect, it } from "vitest";
 
-import { pushThread } from "./notifications";
+import { pushLink } from "./notifications";
 
-describe("pushThread", () => {
+describe("pushLink", () => {
     it("opens the thread of a message push", () => {
-        expect(pushThread({ type: "message", thread_id: "th_1", client_id: "cl_1" })).toBe("th_1");
+        expect(pushLink({ type: "message", thread_id: "th_1", client_id: "cl_1" })).toEqual({
+            target: "inbox",
+            refId: "th_1",
+        });
+    });
+
+    it("opens a dispute push on its case under Disputes", () => {
+        expect(pushLink({ type: "dispute", payment_id: "pay_1" })).toEqual({
+            target: "disputes",
+            refId: "pay_1",
+        });
+        expect(pushLink({ type: "dispute" })).toEqual({ target: "disputes", refId: null });
     });
 
     it("ignores other pushes and malformed data", () => {
-        expect(pushThread({ type: "payment", payment_id: "pay_1" })).toBeNull();
-        expect(pushThread({ type: "message", thread_id: "" })).toBeNull();
-        expect(pushThread({ type: "message", thread_id: 7 })).toBeNull();
-        expect(pushThread(null)).toBeNull();
-        expect(pushThread("message")).toBeNull();
+        expect(pushLink({ type: "payment", payment_id: "pay_1" })).toBeNull();
+        expect(pushLink({ type: "message", thread_id: "" })).toBeNull();
+        expect(pushLink({ type: "message", thread_id: 7 })).toBeNull();
+        expect(pushLink(null)).toBeNull();
+        expect(pushLink("message")).toBeNull();
     });
 });

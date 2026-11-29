@@ -1,0 +1,134 @@
+appId: ${APP_ID}
+name: NATIVE-ENT-06 A gift card and a package bought by card are on hold while the charge is disputed, a won dispute frees the card and a lost one cancels the package
+tags:
+    - lane
+---
+- evalScript: ${output.tag = String(100000 + Math.floor(Math.random() * 900000))}
+- evalScript: ${output.name = "Hollis Holdfast " + output.tag}
+- evalScript: ${output.code = "HOLD" + output.tag}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/clients
+          BODY: "${JSON.stringify({ name: output.name })}"
+- evalScript: ${output.clientId = output.response.id}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/items
+          BODY: "${JSON.stringify({ kind: 'package', name: 'Hold pack ' + output.tag, sku: 'HOLD-' + output.tag, price_cents: 6000, tax_class: 'exempt', session_count: 3, validity_days: 365, active: true })}"
+- evalScript: ${output.itemId = output.response.id}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: entitlement
+          PAYLOAD: ${"card-gift-card " + output.clientId + " 5000 " + output.code}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: entitlement
+          PAYLOAD: ${"card-package " + output.clientId + " " + output.itemId}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: entitlement
+          PAYLOAD: ${"escalate " + output.code}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: entitlement
+          PAYLOAD: ${"escalate " + output.clientId}
+- runFlow: helpers/owner.yaml
+- scrollUntilVisible:
+      element: "View payments"
+      direction: DOWN
+- tapOn: "View payments"
+- tapOn: "Gift cards"
+- extendedWaitUntil:
+      visible: "${output.name}"
+      timeout: 60000
+- tapOn: "${output.name}"
+
+# both read On hold, and the package offers no session to use
+- extendedWaitUntil:
+      visible: "Hold pack ${output.tag}"
+      timeout: 60000
+- assertVisible:
+      text: "On hold"
+      index: 1
+- assertNotVisible: "Use a session"
+- takeScreenshot: native-entitlements-on-hold
+- tapOn:
+      text: "History"
+      below: "Hold pack ${output.tag}"
+- extendedWaitUntil:
+      visible: "On hold while the client's bank disputes the purchase\\. It can be used again if you win\\."
+      timeout: 30000
+- assertNotVisible: "Use a session"
+- assertNotVisible: "Refund"
+- runFlow: helpers/close-sheet.yaml
+- scrollUntilVisible:
+      element: "${output.code}"
+      direction: DOWN
+      centerElement: true
+- tapOn:
+      text: "History"
+      below: "${output.code}"
+- extendedWaitUntil:
+      visible: "On hold while the client's bank disputes the purchase\\. It can be used again if you win\\."
+      timeout: 30000
+- assertNotVisible: "Refund"
+- takeScreenshot: native-gift-card-on-hold
+- runFlow: helpers/close-sheet.yaml
+
+# the desk is refused in words while the dispute is open, once the sheet has slid away
+- waitForAnimationToEnd
+# Redeem under the sticky tabs still counts as visible, so the page is swiped back to the top
+- swipe:
+      start: "50%, 40%"
+      end: "50%, 90%"
+- swipe:
+      start: "50%, 40%"
+      end: "50%, 90%"
+- tapOn: "Redeem"
+- extendedWaitUntil:
+      visible: "Amount to spend"
+      timeout: 20000
+- runFlow: { file: helpers/type-field.yaml, env: { FIELD: "Code", VALUE: "${output.code}" } }
+- runFlow: { file: helpers/type-field.yaml, env: { FIELD: "Amount to spend", VALUE: "10" } }
+- tapOn: "Redeem"
+- extendedWaitUntil:
+      visible: "This gift card is on hold while the client's bank disputes its purchase\\."
+      timeout: 30000
+- takeScreenshot: native-gift-card-held-refused
+
+# won: the same card pays again
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: entitlement
+          PAYLOAD: ${"win " + output.code}
+- tapOn: "Redeem"
+- extendedWaitUntil:
+      visible: "Spent \\$10.00 from ${output.code}\\. \\$40.00 left\\."
+      timeout: 30000
+- takeScreenshot: native-gift-card-won-spent
+- tapOn:
+      text: "Close"
+      below: "Spent \\$10.00 from ${output.code}.*"
+- waitForAnimationToEnd
+
+# lost: the package is canceled
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: entitlement
+          PAYLOAD: ${"lose " + output.clientId}
+- extendedWaitUntil:
+      visible: "Canceled"
+      timeout: 60000
+- assertNotVisible: "Use a session"
+- assertVisible: "0 of 3 left"
+- takeScreenshot: native-package-dispute-lost

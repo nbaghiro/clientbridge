@@ -264,6 +264,7 @@ function DetailBody({ detail }: { detail: EntitlementDetail }) {
                     <WalletMeter summary={detail.summary} />
                 </div>
             ) : null}
+            {detail.held !== null ? <Notice tone="danger">{detail.held}</Notice> : null}
             <DetailSection>
                 <KeyValueList rows={detail.facts} />
             </DetailSection>

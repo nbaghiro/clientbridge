@@ -450,11 +450,13 @@ export async function sendDocument(
     return (await response.json()) as DocumentRecord & { pay_token: string };
 }
 
-/** A product-code action on one invoice of the run's business: the overdue sweep, or a held card payment. */
+export type DisputeStep = "card-paid" | "inquiry" | "escalate" | "lose" | "win";
+
+/** A product-code action on one invoice of the run's business: the overdue sweep, a held card payment, or a card payment the bank asks about, disputes and decides. */
 export async function billingAction(
-    action: "overdue-sweep" | "card-open" | "card-close",
+    action: "overdue-sweep" | "card-open" | "card-close" | `dispute-${DisputeStep}`,
     invoiceId: string,
-): Promise<{ swept?: number }> {
+): Promise<{ swept?: number; payment?: string; dispute_status?: string | null }> {
     const { stdout } = await promisify(execFile)(
         "uv",
         ["run", "python", "-m", "e2e.actions", "billing", action, invoiceId],
@@ -463,7 +465,11 @@ export async function billingAction(
             timeout: 60_000,
         },
     );
-    return JSON.parse(stdout) as { swept?: number };
+    return JSON.parse(stdout) as {
+        swept?: number;
+        payment?: string;
+        dispute_status?: string | null;
+    };
 }
 
 /** Pays a visit's deposit or a desk order by card, as the lane's absent Stripe would confirm it. */

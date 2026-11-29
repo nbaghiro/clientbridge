@@ -95,7 +95,7 @@ msgid "dispute_email.action"
 msgstr "Open disputes"
 
 msgid "dispute_email.due"
-msgstr "Send your evidence from Payments by {when}. If none arrives by then, the bank decides for the client."
+msgstr "By {when}, send your evidence from Payments. If none arrives by then, the bank decides for the client."
 
 msgid "dispute_email.heading"
 msgstr "A payment was disputed"
@@ -133,6 +133,9 @@ msgstr "Payment disputed: {amount}. Review the dispute details."
 msgid "money_alert.body"
 msgstr "{lead} {how} {link}"
 
+msgid "refund.disputed_push"
+msgstr "A refund of {amount} was canceled because the client disputed the payment. Don't return the money another way while the dispute is open."
+
 msgid "refund.failed_push"
 msgstr "A refund of {amount} didn't go through. Check the payment and return the money another way."
 
@@ -150,6 +153,18 @@ msgstr "A refund of {amount} was returned or canceled, so the client hasn't got 
 
 msgid "refund_failed_email.subject"
 msgstr "A {amount} refund didn't go through"
+
+msgid "refund_disputed_email.heading"
+msgstr "A refund was canceled by a dispute"
+
+msgid "refund_disputed_email.how"
+msgstr "Don't return the money another way while the dispute is open. If you lose it, the client's bank gives the money back; if you win, you can refund the client from Payments then."
+
+msgid "refund_disputed_email.lead"
+msgstr "Stripe canceled a refund of {amount} because the client's bank opened a dispute on the payment."
+
+msgid "refund_disputed_email.subject"
+msgstr "A {amount} refund was canceled by a dispute"
 
 msgid "email.footer.account"
 msgstr "You're getting this email because this address was used to sign up or sign in on Clientbridge."

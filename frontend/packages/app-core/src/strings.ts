@@ -130,6 +130,7 @@ interface Strings {
         readonly packageExpired: string;
         readonly packageUsedUp: string;
         readonly packageInactive: string;
+        readonly packageDisputed: string;
         readonly packageItemSold: string;
         readonly visitSettled: string;
         readonly coverBeforeStart: string;
@@ -332,6 +333,9 @@ interface Strings {
             readonly payment: (amount: string, method: string) => string;
             readonly depositApplied: (amount: string) => string;
             readonly depositReturned: (amount: string) => string;
+            readonly disputed: (amount: string) => string;
+            readonly disputeWon: (amount: string) => string;
+            readonly disputeLost: (amount: string) => string;
             readonly refund: (amount: string) => string;
             readonly voided: string;
             readonly accepted: string;
@@ -1023,7 +1027,9 @@ interface Strings {
             readonly redeemed: string;
             readonly canceled: string;
             readonly void: string;
+            readonly disputed: string;
         } & Labels;
+        readonly heldNote: string;
         readonly lastSession: string;
         readonly pastDueNote: string;
         readonly factBought: string;
@@ -1048,6 +1054,8 @@ interface Strings {
             readonly breakage: string;
             readonly refund: string;
             readonly dispute: string;
+            readonly dispute_lost: string;
+            readonly dispute_won: string;
             readonly reversal: string;
         } & Labels;
         readonly review: { readonly useTitle: string } & Labels;
@@ -3474,7 +3482,9 @@ interface Strings {
         readonly withdrawn: string;
         readonly disputeFee: string;
         readonly held: string;
-        readonly returnedIfWon: string;
+        readonly returned: string;
+        readonly disputeFeeKept: string;
+        readonly taken: string;
         readonly refundPending: string;
         readonly refundFailed: string;
         readonly disputeReasons: {
@@ -3796,6 +3806,10 @@ interface Strings {
             readonly stockManyTitle: (n: number) => string;
             readonly stockManyDetail: (a: string, b: string, more: number) => string;
             readonly stockAction: string;
+            readonly disputeTitle: string;
+            readonly inquiryTitle: string;
+            readonly disputeDetail: (client: string, amount: string, due: string) => string;
+            readonly disputeAction: string;
             readonly filingTitle: string;
             readonly filingDetail: (amount: string, due: string) => string;
             readonly filingAction: string;
@@ -5097,6 +5111,8 @@ interface Strings {
             readonly refundBody: (client: string, amount: string) => string;
             readonly refundFailed: string;
             readonly refundFailedBody: (client: string, amount: string) => string;
+            readonly refundDisputed: string;
+            readonly refundDisputedBody: (client: string, amount: string) => string;
             readonly orderNew: string;
             readonly orderNewBody: (client: string, n: number) => string;
             readonly bookingNew: string;

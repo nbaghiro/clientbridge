@@ -182,6 +182,12 @@ test("STR-E02 a part refund made during an inquiry fails when it escalates, and 
         ).toEqual([]);
         await expectRefundBlocked(owner, paid, "dispute_lost");
         await expectDisputeListed(owner, fixture.client, "lost");
+        // the client's own copy of the invoice reads refunded, with nothing left to pay
+        await customer.goto(fixture.url);
+        await expect(
+            customer.getByText(strings.publicPay.closedTitle, { exact: true }),
+        ).toBeVisible({ timeout: 60_000 });
+        await expect(customer.getByRole("button", { name: /^Pay / })).toHaveCount(0);
         await info.attach("str-e02", {
             body: JSON.stringify({ inquiry, escalated, lost, ledger: final }, null, 2),
             contentType: "application/json",
@@ -388,7 +394,7 @@ test("STR-E24 a won dispute gives back the sale and books the fee as Stripe sett
 
         await test.step("a won dispute reverses the withdrawal", async () => {
             const client = await createClient(owner);
-            await payInvoiceByLink(owner, customer, client, DISPUTE_CARD, info);
+            const invoiceId = await payInvoiceByLink(owner, customer, client, DISPUTE_CARD, info);
             await expect
                 .poll(
                     async () =>
@@ -465,6 +471,17 @@ test("STR-E24 a won dispute gives back the sale and books the fee as Stripe sett
                 expect([category, totals[category] ?? 0]).toEqual([category, 0]);
             await expectRefundOpen(owner, { client, paymentId });
             await expectDisputeListed(owner, client, "won");
+            // the invoice stays paid, and its history says how the dispute ended
+            await openInvoice(owner, { id: invoiceId, name: client.name, phone: client.phone });
+            const record = owner.getByRole("dialog").first();
+            await expect(
+                record.getByText(strings.billing.statusLabel.paid, { exact: true }).first(),
+            ).toBeVisible();
+            await expect(
+                record.getByText(strings.billing.event.disputeWon(formatMoney(2000, "CAD")), {
+                    exact: true,
+                }),
+            ).toBeVisible({ timeout: 60_000 });
             await info.attach("str-e24-won", {
                 body: JSON.stringify({ opened, settled, ledger: final }, null, 2),
                 contentType: "application/json",

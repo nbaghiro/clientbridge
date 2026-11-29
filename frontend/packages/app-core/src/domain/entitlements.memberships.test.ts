@@ -45,7 +45,7 @@ const membership = (id: string, status: string, endsAt: string | null, paid: num
 });
 
 // the member joined at $25 plus tax, so the card is charged $26.25 though the item now says $30
-const ROWS = [
+const ROWS: Record<string, unknown>[] = [
     membership("renewing", "active", null, 2625),
     membership("ending", "active", END, 2625),
     membership("ended", "canceled", ENDED, 2625),
@@ -134,4 +134,25 @@ describe("a membership in the Plans list and its panel", () => {
         for (const id of ["ending", "ended", "behind", "paused"])
             expect(facts(id)).not.toContain(w.factNextCharge);
     });
+});
+
+it("counts no sessions left on a canceled package, whatever was unused", () => {
+    const pack = (id: string, status: string) => ({
+        ...membership(id, status, null, 6000),
+        kind: "package",
+        sessions_total: 3,
+        sessions_used: 0,
+        period_end: null,
+        method_brand: null,
+        method_last4: null,
+    });
+    ROWS.push(pack("live", "active"), pack("lost", "canceled"));
+    try {
+        const left = (id: string) => wallet().summaries.find((x) => x.row.id === id);
+        expect(left("live")?.balanceLabel).toBe(w.sessionsLeft(3, 3));
+        expect(left("lost")?.balanceLabel).toBe(w.sessionsLeft(0, 3));
+        expect(left("lost")?.meter?.value).toBe(0);
+    } finally {
+        ROWS.splice(-2);
+    }
 });

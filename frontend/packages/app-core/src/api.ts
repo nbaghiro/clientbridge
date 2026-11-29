@@ -170,6 +170,7 @@ const FAILURES: Record<string, (detail: FailureDetail) => string> = {
     package_expired: () => strings.api.packageExpired,
     package_used_up: () => strings.api.packageUsedUp,
     package_inactive: () => strings.api.packageInactive,
+    package_disputed: () => strings.api.packageDisputed,
     package_item_sold: () => strings.api.packageItemSold,
     visit_settled: () => strings.api.visitSettled,
     cover_before_start: () => strings.api.coverBeforeStart,

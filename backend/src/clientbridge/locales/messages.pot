@@ -382,7 +382,22 @@ msgstr ""
 msgid "refund.body_credit_note"
 msgstr ""
 
+msgid "refund.disputed_push"
+msgstr ""
+
 msgid "refund.failed_push"
+msgstr ""
+
+msgid "refund_disputed_email.heading"
+msgstr ""
+
+msgid "refund_disputed_email.how"
+msgstr ""
+
+msgid "refund_disputed_email.lead"
+msgstr ""
+
+msgid "refund_disputed_email.subject"
 msgstr ""
 
 msgid "refund_failed.body"
