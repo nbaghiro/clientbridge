@@ -14,7 +14,10 @@ export interface Printed {
 }
 
 // Chrome's print dialog keeps a margin of about 0.4in by default; page.pdf() keeps none.
-const MARGIN = "0.4in";
+const DIALOG_MARGIN = { top: "0.4in", right: "0.4in", bottom: "0.4in", left: "0.4in" };
+
+// An iPhone's print sheet leaves less of the page, with the address and date below it.
+export const PHONE_MARGIN = { top: "0.55in", right: "0.55in", bottom: "1.4in", left: "0.55in" };
 
 async function readPdf(pdf: Buffer): Promise<PrintedPage[]> {
     const task = getDocument({ data: new Uint8Array(pdf), useSystemFonts: true });
@@ -50,7 +53,11 @@ async function readPdf(pdf: Buffer): Promise<PrintedPage[]> {
 }
 
 /** Saves what `press` sends to the print dialog as Save as PDF would, and reads it back. */
-export async function printToPdf(page: Page, press: () => Promise<void>): Promise<Printed> {
+export async function printToPdf(
+    page: Page,
+    press: () => Promise<void>,
+    margin = DIALOG_MARGIN,
+): Promise<Printed> {
     await page.evaluate(() => {
         Object.assign(window, { printedTitle: null });
         // keeps a copy of what print() is handed, as a desktop dialog does, then returns at once
@@ -94,9 +101,7 @@ export async function printToPdf(page: Page, press: () => Promise<void>): Promis
     const copyOnly = await page.addStyleTag({
         content: "@media print { .print-sheet:not([data-printed]) { display: none !important; } }",
     });
-    const pdf = await page.pdf({
-        margin: { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN },
-    });
+    const pdf = await page.pdf({ margin });
     await copyOnly.evaluate((style) => {
         style.parentNode?.removeChild(style);
     });
@@ -111,7 +116,7 @@ export interface PrintedExpectation {
     content: readonly string[];
     // the closing lines, which must stay together on the last page
     footer: readonly string[];
-    // the money summary, which must not break across pages
+    // the money summary, which stays on the last page with the pay box and the footer
     together?: readonly string[];
     // what is printed once, such as each line, so a repeated page shows up
     once?: readonly string[];
@@ -128,14 +133,8 @@ export function expectPrinted(printed: Printed, expected: PrintedExpectation): v
     expect(pages.flatMap((p) => p.outside)).toEqual([]);
     const last = pages.at(-1)?.text ?? "";
     for (const text of expected.footer) expect(last, text).toContain(text);
-    // a page that carries only the closing lines is the blank page the footer would push out
-    const rest = expected.footer.reduce((text, line) => text.replace(line, ""), last);
-    expect(rest.trim(), "the last page holds more than its footer").not.toBe("");
     for (const page of pages) expect(page.text.trim()).not.toBe("");
-    const together = expected.together ?? [];
-    expect(
-        pages.some((page) => together.every((text) => page.text.includes(text))),
-        `one page holds ${together.join(", ")}`,
-    ).toBe(true);
+    for (const text of expected.together ?? [])
+        expect(last, `the last page holds ${text}`).toContain(text);
     for (const text of expected.once ?? []) expect(all.split(text).length - 1, text).toBe(1);
 }

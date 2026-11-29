@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { formatList } from "../format";
 import { strings } from "../strings";
@@ -10,6 +10,7 @@ import {
     printedSaleReceipt,
     printedVisitReceipt,
     publicReceiptTotals,
+    usePublicReceipt,
     useVisitReceipt,
 } from "./publicReceipt";
 
@@ -51,7 +52,14 @@ function receipt(extra: Partial<PublicReceipt> = {}): PublicReceipt {
 describe("publicReceiptTotals", () => {
     it("shows the discount, tax, an untaxed tip in the total, and refunds as negative", () => {
         expect(publicReceiptTotals(receipt())).toEqual([
-            { key: "discount", label: r.discount, cents: 2380, kind: "credit", hint: "Loyalty" },
+            { key: "gross", label: strings.billing.itemsTotal, cents: 14800, kind: "subtotal" },
+            {
+                key: "docDisc",
+                label: strings.billing.docDiscount,
+                cents: 2380,
+                kind: "credit",
+                hint: "Loyalty",
+            },
             { key: "subtotal", label: r.subtotal, cents: 12420, kind: "subtotal" },
             {
                 key: "GST",
@@ -66,6 +74,33 @@ describe("publicReceiptTotals", () => {
             { key: "pay-2", label: r.refund, cents: -2000, kind: "credit" },
             { key: "pay-3", label: r.method.other, cents: 1, kind: "credit" },
         ]);
+    });
+
+    it("takes a line's own discount off below the items", () => {
+        const discounted = receipt({
+            discount_cents: 0,
+            subtotal_cents: 4320,
+            lines: [
+                {
+                    description: "Oatmeal shampoo",
+                    quantity: 2,
+                    unit_amount_cents: 2400,
+                    amount_cents: 4320,
+                    tax_codes: ["GST"],
+                    discount_cents: 480,
+                },
+            ],
+        });
+        expect(
+            publicReceiptTotals(discounted)
+                .slice(0, 3)
+                .map((t) => [t.key, t.cents]),
+        ).toEqual([
+            ["gross", 4800],
+            ["lineDisc", 480],
+            ["subtotal", 4320],
+        ]);
+        expect(printedSaleReceipt(discounted, "#000").lines[0]?.amountCents).toBe(4800);
     });
 
     it("only says a tip carries no tax when the receipt charged tax", () => {
@@ -169,6 +204,60 @@ describe("printedSaleReceipt", () => {
     it("leaves out who served when nobody is named", () => {
         const doc = printedSaleReceipt(receipt({ served_by: [] }), "#000");
         expect(doc.meta.map((m) => m.label)).toEqual([p.forSale, p.issued]);
+    });
+});
+
+describe("usePublicReceipt", () => {
+    const p = strings.printing;
+    const refused = (code: string): Error =>
+        Object.assign(new Error(code), { status: code === "not_found" ? 404 : 409, code });
+    const clientWith = (visitReceipt: () => Promise<VisitReceipt>) => ({
+        getReceipt: vi.fn(() => Promise.resolve(receipt())),
+        getVisitReceipt: vi.fn(),
+        getSaleVisitReceipt: vi.fn(visitReceipt),
+    });
+    const labels = (page: ReturnType<typeof usePublicReceipt>) =>
+        page.printed("#000")?.meta.map((m) => m.label);
+
+    it("prints the sale when its link names no visit", async () => {
+        const client = clientWith(() => Promise.resolve(visit({ source: "sale" })));
+        const { result } = renderHook(() => usePublicReceipt(client, "tok", null));
+        expect(result.current.printed("#000")).toBeNull();
+        await waitFor(() => {
+            expect(result.current.status).toBe("ready");
+        });
+        expect(client.getSaleVisitReceipt).not.toHaveBeenCalled();
+        expect(labels(result.current)).toEqual([p.forSale, p.issued, p.servedBy]);
+    });
+
+    it("prints the visit its link names, as staff print it", async () => {
+        const client = clientWith(() => Promise.resolve(visit({ source: "sale" })));
+        const { result } = renderHook(() => usePublicReceipt(client, "tok", "bk_1"));
+        await waitFor(() => {
+            expect(result.current.status).toBe("ready");
+        });
+        expect(client.getSaleVisitReceipt).toHaveBeenCalledWith("tok", "bk_1");
+        expect(result.current.printed("#000")).toEqual(
+            printedVisitReceipt(visit({ source: "sale" }), "#000"),
+        );
+    });
+
+    it("falls back to the sale when the visit no longer has a receipt of its own", async () => {
+        const client = clientWith(() => Promise.reject(refused("visit_not_held")));
+        const { result } = renderHook(() => usePublicReceipt(client, "tok", "bk_1"));
+        await waitFor(() => {
+            expect(result.current.status).toBe("ready");
+        });
+        expect(labels(result.current)).toEqual([p.forSale, p.issued, p.servedBy]);
+    });
+
+    it("reads as not found when the visit isn't on the sale", async () => {
+        const client = clientWith(() => Promise.reject(refused("not_found")));
+        const { result } = renderHook(() => usePublicReceipt(client, "tok", "bk_1"));
+        await waitFor(() => {
+            expect(result.current.status).toBe("not-found");
+        });
+        expect(client.getReceipt).not.toHaveBeenCalled();
     });
 });
 

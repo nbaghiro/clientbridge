@@ -2275,6 +2275,25 @@ class PublicReceiptService:
         business = await business_or_404(self.db, order.business_id, msg)
         return await document_receipt(self.db, order, business)
 
+    async def visit_receipt(self, token: str, booking_id: str) -> VisitReceipt:
+        """The receipt of one visit the sale was paid for, as staff share it."""
+        msg = "receipt not found"
+        order = await resolve_by_token(self.db, Order, Order.receipt_token == token, msg)
+        business = await business_or_404(self.db, order.business_id, msg)
+        booking = (
+            await self.db.execute(
+                scoped(Booking, order.business_id, soft_delete=True).where(
+                    Booking.id == booking_id, Booking.order_id == order.id
+                )
+            )
+        ).scalar_one_or_none()
+        if booking is None:
+            raise NotFound(msg)
+        document = await visit_document(self.db, booking)
+        if document is not None and document.id != order.id:
+            raise NotFound(msg)
+        return await visit_receipt(self.db, booking, business)
+
 
 def public_address(business: Business) -> PublicAddress:
     return PublicAddress(

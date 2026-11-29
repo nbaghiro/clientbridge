@@ -6,7 +6,6 @@ import {
     usePublicReceipt,
     formatParts,
     formatList,
-    printedSaleReceipt,
     printedTitle,
     saleNumber,
     taxList,
@@ -14,7 +13,7 @@ import {
 } from "@clientbridge/app-core/public";
 import { cssVar } from "@clientbridge/tokens";
 import { Button, DocTotals, PrintedDocument, StatusPill, usePrintSheet } from "@clientbridge/ui";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import { PublicDocument } from "../components/PublicDocument";
 import { PublicStatus } from "../components/PublicStatus";
@@ -26,19 +25,20 @@ const r = strings.publicReceipt;
 /** A client's receipt for a desk sale: what was bought, tax per code, the tip and how it was paid. */
 export function PublicReceipt() {
     const { token = "" } = useParams<{ token: string }>();
-    const page = usePublicReceipt(receipts, token);
+    const [query] = useSearchParams();
+    const page = usePublicReceipt(receipts, token, query.get("visit"));
     const printing = usePrintSheet();
     const receipt = page.receipt;
     if (page.status === "loading") return <PublicStatus kind="loading" />;
     if (page.status === "not-found")
         return <PublicStatus kind="notFound" title={r.notFoundTitle} body={r.notFoundBody} />;
-    if (page.status === "error" || receipt === null)
+    const doc = page.printed(cssVar("accent"));
+    if (page.status === "error" || receipt === null || doc === null)
         return <PublicStatus kind="error" title={r.errorTitle} body={r.errorBody} />;
     const paid = receipt.payments
         .filter((p) => p.kind !== "refund")
         .reduce((n, p) => n + p.amount_cents, 0);
     const status = r.status[receipt.status] ?? receipt.status;
-    const doc = printedSaleReceipt(receipt, cssVar("accent"));
     return (
         <PublicDocument
             brand={receipt.brand}

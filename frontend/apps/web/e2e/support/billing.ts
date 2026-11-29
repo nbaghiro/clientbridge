@@ -6,6 +6,7 @@ import { demoPerson } from "@clientbridge/config/e2e/demo";
 import {
     type PostalParts,
     addressLines,
+    formatCredit,
     formatMoney,
     formatPhone,
     registrationLine,
@@ -490,18 +491,30 @@ export interface PrintableRecord {
     currency: string;
     total_cents: number;
     tip_cents?: number;
-    lines: { description: string; amount_cents: number }[];
+    subtotal_cents: number;
+    discount_cents?: number;
+    lines: { description: string; amount_cents: number; discount_cents?: number }[];
     taxes: { code: string; rate_bps: number; cents: number }[];
 }
 
-/** What a printed copy must show of its record: who it's for, each line, each tax and the total. */
+/** What a printed copy must show of its record: who it's for, each line and tax, what came off, the total. */
 export function printedRecord(record: PrintableRecord): { content: string[]; together: string[] } {
     const money = (cents: number): string => formatMoney(cents, record.currency);
     const total = money(record.total_cents + (record.tip_cents ?? 0));
+    const offLines = record.lines.reduce((sum, line) => sum + (line.discount_cents ?? 0), 0);
+    const off = offLines + (record.discount_cents ?? 0);
+    const labels = strings.billing;
     return {
         content: [
             record.client_name ?? "",
-            ...record.lines.flatMap((line) => [line.description, money(line.amount_cents)]),
+            ...record.lines.flatMap((line) => [
+                line.description,
+                money(line.amount_cents + (line.discount_cents ?? 0)),
+            ]),
+            ...(off > 0 ? [labels.itemsTotal, money(record.subtotal_cents + off)] : []),
+            ...(offLines > 0
+                ? [labels.lineDiscounts, formatCredit(offLines, record.currency)]
+                : []),
             ...record.taxes.map((tax) => taxRateLabel(tax.code, tax.rate_bps)),
         ].filter((text) => text !== ""),
         together: [...record.taxes.map((tax) => money(tax.cents)), total],
@@ -528,6 +541,32 @@ export async function printedLetterhead(): Promise<{ head: string[]; footer: str
         head: [business.name, ...addressLines(business), formatPhone(business.legal_phone)],
         footer: [strings.printing.thanks, registration],
     };
+}
+
+/** A short document with a line discounted on its own and a description that wraps. */
+export function discountedLines(): Record<string, unknown>[] {
+    return [
+        {
+            description: "Full groom",
+            quantity: 1,
+            unit_amount_cents: 7500,
+            tax_class: "standard",
+        },
+        {
+            description: "Oatmeal shampoo",
+            quantity: 2,
+            unit_amount_cents: 2400,
+            tax_class: "standard",
+            discount: { kind: "percent", value: 10, reason: "Loyalty" },
+        },
+        {
+            description:
+                "Nail trim with a description long enough to wrap onto a second line inside the description column without being cut off",
+            quantity: 1,
+            unit_amount_cents: 1500,
+            tax_class: "exempt",
+        },
+    ];
 }
 
 /** Enough lines, half of them taxed GST and PST and the rest exempt, to run an invoice past a page. */

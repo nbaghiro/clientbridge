@@ -2,6 +2,7 @@ import {
     createPublicEstimateClient,
     formatMoney,
     longDate,
+    publicLineCents,
     registrationLine,
     strings,
     usePublicEstimatePage,
@@ -201,7 +202,7 @@ export function PublicEstimate() {
                                         <span
                                             className={`font-medium tabular-nums ${l.optional && !page.picked.has(l.id) && open ? "text-muted" : "text-ink"}`}
                                         >
-                                            {formatMoney(l.amount_cents, est.currency)}
+                                            {formatMoney(publicLineCents(l), est.currency)}
                                         </span>
                                     </li>
                                 ))}

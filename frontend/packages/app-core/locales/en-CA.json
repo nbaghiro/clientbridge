@@ -12504,9 +12504,6 @@
         "message": "Served by {names}",
         "args": ["names"]
     },
-    "publicReceipt.discount": {
-        "message": "Discount"
-    },
     "publicReceipt.subtotal": {
         "message": "Subtotal"
     },

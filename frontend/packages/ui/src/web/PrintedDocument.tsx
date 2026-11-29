@@ -118,7 +118,7 @@ function LinesTable({ doc }: { doc: Doc }) {
                         <td className="py-2 pl-3 text-right tabular-nums text-ink-soft">
                             {formatMoney(line.unitCents, doc.currency)}
                         </td>
-                        <td className="py-2 pl-3 text-ink-soft">
+                        <td className="py-2 pl-3 text-ink-soft @xl:whitespace-nowrap">
                             {taxList(line.taxCodes.map(taxName))}
                         </td>
                         <td
@@ -182,7 +182,7 @@ function PaymentBox({ doc }: { doc: Doc }) {
 function HowToPay({ doc, code = true }: { doc: Doc; code?: boolean }) {
     if (doc.instructions.length === 0) return null;
     return (
-        <div className="flex break-inside-avoid items-center justify-between gap-6 rounded-md border border-line px-4 py-3">
+        <div className="flex items-center justify-between gap-6 rounded-md border border-line px-4 py-3">
             <div className="text-[11px] leading-relaxed">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
                     {doc.labels.howToPay}
@@ -218,7 +218,7 @@ function Stamp({ text }: { text: string }) {
 
 function Footer({ doc }: { doc: Doc }) {
     return (
-        <footer className="mt-auto break-inside-avoid border-t border-line pt-3 text-[10px] text-muted">
+        <footer className="mt-auto border-t border-line pt-3 text-[10px] text-muted">
             <p className="text-ink-soft">{doc.footer}</p>
             <p className="mt-0.5">
                 {formatParts([doc.business.registration, doc.business.website])}
@@ -258,7 +258,14 @@ function Classic({ doc }: { doc: Doc }) {
             <div className="mt-6">
                 <LinesTable doc={doc} />
             </div>
-            <div className="mt-4 grid break-inside-avoid grid-cols-1 items-start gap-6 @xl:grid-cols-[1fr_270px] @xl:gap-8">
+        </>
+    );
+}
+
+function Closing({ doc }: { doc: Doc }) {
+    return (
+        <>
+            <div className="mt-4 grid grid-cols-1 items-start gap-6 @xl:grid-cols-[1fr_270px] @xl:gap-8">
                 <div className="space-y-4">
                     <TaxSummary doc={doc} />
                     <PaymentBox doc={doc} />
@@ -281,11 +288,15 @@ export function PrintedDocument({ doc, className }: WebProps<PrintedDocumentProp
             {/* printed as a plain block: Safari's page is shorter than the Letter shape, and it splits flex items */}
             <article
                 aria-label={doc.heading}
-                className="relative flex min-h-[129.4cqw] w-full flex-col overflow-hidden rounded-sm bg-surface p-6 text-ink @xl:p-12 shadow-page print:block print:min-h-0"
+                className="relative flex min-h-[129.4cqw] w-full flex-col overflow-hidden rounded-sm bg-surface p-6 text-ink @xl:p-12 shadow-page print:block print:min-h-0 print:px-4 print:py-0"
             >
                 <Classic doc={doc} />
-                <div className="mt-8 flex flex-1 break-before-avoid flex-col">
-                    <Footer doc={doc} />
+                {/* kept whole, so the last page never holds only the pay box or the footer */}
+                <div className="flex flex-1 break-inside-avoid flex-col print:block">
+                    <Closing doc={doc} />
+                    <div className="mt-8 flex flex-1 flex-col">
+                        <Footer doc={doc} />
+                    </div>
                 </div>
             </article>
         </div>
