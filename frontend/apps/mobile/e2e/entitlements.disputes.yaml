@@ -134,9 +134,17 @@ tags:
       env:
           ACTION: entitlement
           PAYLOAD: ${"lose " + output.clientId}
+- scrollUntilVisible:
+      element: "Hold pack ${output.tag}"
+      direction: DOWN
+      centerElement: true
 - extendedWaitUntil:
-      visible: "Canceled"
+      visible:
+          text: "Canceled"
+          rightOf: "Hold pack ${output.tag}"
       timeout: 60000
+- scrollUntilVisible:
+      element: "0 of 3 left"
+      direction: DOWN
 - assertNotVisible: "Use a session"
-- assertVisible: "0 of 3 left"
 - takeScreenshot: native-package-dispute-lost
