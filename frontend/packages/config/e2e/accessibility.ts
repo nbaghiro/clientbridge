@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /** Serious and critical axe findings inside `scope`, as "rule: target". */
 export async function axeIssues(page: Page, scope = "body"): Promise<string[]> {
@@ -74,11 +74,9 @@ export async function unmarkedFocus(page: Page, scope = "main", stops = 40): Pro
 }
 
 // Text against what is behind it while the pointer is over it; a cover photo counts as its scrim over white or black.
-async function hoverContrast(page: Page, scope: string, index: number): Promise<number> {
-    return page
-        .locator(`${scope} button:enabled:visible`)
-        .nth(index)
-        .evaluate(async (el) => {
+async function hoverContrast(button: Locator): Promise<number> {
+    return button.evaluate(
+        async (el) => {
             await Promise.all(el.getAnimations().map((a) => a.finished));
             const ctx = document.createElement("canvas").getContext("2d", {
                 willReadFrequently: true,
@@ -141,30 +139,49 @@ async function hoverContrast(page: Page, scope: string, index: number): Promise<
                     return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
                 }),
             );
-        });
+        },
+        undefined,
+        { timeout: 10_000 },
+    );
 }
 
 /** Buttons in `scope` whose hovered text drops below AA: 4.5 for words, 3 for a glyph or symbol. */
 export async function unreadableHover(page: Page, scope = "main"): Promise<string[]> {
     const buttons = page.locator(`${scope} button:enabled:visible`);
     // One button per look (its classes and its container's), so a long list is measured once.
-    const looks = await buttons.evaluateAll((els) =>
-        els.map((el) => ({
-            look: `${el.getAttribute("class") ?? ""}#${el.parentElement?.getAttribute("class") ?? ""}`,
-            glyphOnly: !/[\p{L}\p{N}]/u.test(el.textContent),
-            name: (el.getAttribute("aria-label") ?? el.textContent).trim().slice(0, 40),
-        })),
-    );
-    const seen = new Set<string>();
+    const seen: string[] = [];
     const low: string[] = [];
-    for (const [i, { look, glyphOnly, name }] of looks.entries()) {
-        if (seen.has(look)) continue;
-        seen.add(look);
-        const button = buttons.nth(i);
-        await button.scrollIntoViewIfNeeded();
-        await button.hover();
-        const ratio = await hoverContrast(page, scope, i);
-        if (ratio < (glyphOnly ? 3 : 4.5)) low.push(`${name}: ${ratio.toFixed(2)}`);
+    // The page can re-render while it is measured, so each round marks the next button afresh.
+    for (let round = 0; ; round += 1) {
+        const next = await buttons.evaluateAll(
+            (els, { done, mark }) => {
+                for (const el of els) {
+                    const look = `${el.getAttribute("class") ?? ""}#${el.parentElement?.getAttribute("class") ?? ""}`;
+                    if (done.includes(look)) continue;
+                    el.setAttribute("data-hover-probe", mark);
+                    return {
+                        look,
+                        glyphOnly: !/[\p{L}\p{N}]/u.test(el.textContent),
+                        name: (el.getAttribute("aria-label") ?? el.textContent).trim().slice(0, 40),
+                    };
+                }
+                return null;
+            },
+            { done: seen, mark: String(round) },
+        );
+        if (next === null) return low;
+        const button = page.locator(`${scope} button[data-hover-probe="${String(round)}"]`);
+        let ratio: number;
+        try {
+            await button.scrollIntoViewIfNeeded({ timeout: 10_000 });
+            await button.hover({ timeout: 10_000 });
+            ratio = await hoverContrast(button);
+        } catch (error) {
+            // a button the re-render replaced is measured again from the fresh page
+            if ((await button.count()) === 0) continue;
+            throw error;
+        }
+        seen.push(next.look);
+        if (ratio < (next.glyphOnly ? 3 : 4.5)) low.push(`${next.name}: ${ratio.toFixed(2)}`);
     }
-    return low;
 }
