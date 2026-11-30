@@ -191,12 +191,13 @@ class GiftCardService:
 
     async def redeem_gift_card(self, data: GiftCardRedeem, idempotency_key: str) -> GiftCardOut:
         self._assert_admin()
+        disputed = await gift_card_disputed(self.db, self.biz, data.code)
         card = await self._by_code(data.code, lock=True)
 
         async def run(cmd: Command) -> GiftCardOut:
             remaining = await ledger.gift_card_balance(self.db, card)
             ledger.assert_gift_card_usable(card, remaining)
-            await assert_gift_card_undisputed(self.db, card)
+            assert_gift_card_undisputed(disputed)
             if data.amount_cents <= 0:
                 raise Conflict("invalid redemption amount")
             if data.amount_cents > remaining:
@@ -440,12 +441,13 @@ class PackageService:
         self, package_id: str, idempotency_key: str | None = None
     ) -> PackageOut:
         self._assert_admin()
+        disputed = await _package_disputed(self.db, self.biz, package_id)
         package = await self._package(package_id, lock=True)
 
         async def run(cmd: Command) -> PackageOut:
             used = await ledger.sessions_used(self.db, package)
             _assert_package_usable(package, used, clock.now())
-            await _assert_package_undisputed(self.db, package)
+            _assert_package_undisputed(disputed)
             await ledger.post_consumption(self.db, package)
             if used + 1 >= package.sessions_total:
                 package.status = "used"
@@ -467,6 +469,7 @@ class PackageService:
         self, package_id: str, data: PackageCover, idempotency_key: str | None = None
     ) -> PackageOut:
         """Settle a started visit with one of the client's package sessions, completing it."""
+        disputed = await _package_disputed(self.db, self.biz, package_id)
         package = await self._package(package_id, lock=True)
         booking = (
             await self.db.execute(
@@ -495,7 +498,7 @@ class PackageService:
                 )
             used = await ledger.sessions_used(self.db, package)
             _assert_package_usable(package, used, now)
-            await _assert_package_undisputed(self.db, package)
+            _assert_package_undisputed(disputed)
             await release_pending_deposit(self.db, self.gateway, booking)
             booking.package_id = package.id
             booking.status, booking.completed_at = "completed", now
@@ -613,15 +616,33 @@ def _assert_package_usable(package: Package, used: int, now: datetime) -> None:
         raise Conflict("no sessions left on this package", code="package_used_up")
 
 
-async def _assert_package_undisputed(db: AsyncSession, package: Package) -> None:
-    if await purchase_disputed(db, package.business_id, package.payment_id):
+async def _package_disputed(db: AsyncSession, business_id: str, package_id: str) -> bool:
+    payment_id = await db.scalar(
+        scoped(Package, business_id)
+        .where(Package.id == package_id)
+        .with_only_columns(Package.payment_id)
+    )
+    return await purchase_disputed(db, business_id, payment_id)
+
+
+def _assert_package_undisputed(disputed: bool) -> None:
+    if disputed:
         raise Conflict(
             "this package is on hold while its purchase is disputed", code="package_disputed"
         )
 
 
-async def assert_gift_card_undisputed(db: AsyncSession, card: GiftCard) -> None:
-    if await purchase_disputed(db, card.business_id, card.payment_id):
+async def gift_card_disputed(db: AsyncSession, business_id: str, code: str) -> bool:
+    payment_id = await db.scalar(
+        scoped(GiftCard, business_id)
+        .where(GiftCard.code == code.strip().upper())
+        .with_only_columns(GiftCard.payment_id)
+    )
+    return await purchase_disputed(db, business_id, payment_id)
+
+
+def assert_gift_card_undisputed(disputed: bool) -> None:
+    if disputed:
         raise Conflict(
             "this gift card is on hold while its purchase is disputed",
             code="gift_card_unusable",

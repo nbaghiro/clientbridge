@@ -420,7 +420,8 @@ opens the original payment and emails the owner's address (the billing email, el
 sign-in), since the money still has to go back; the client is told only about a refund they had
 been told went through. A refund a dispute canceled sends its own alert instead (`refund_disputed`):
 staff are told not to return the money another way while the dispute is open, the push and the email
-open the dispute, the bell names it as canceled by a dispute, and the client, who is dealing with their
+open the dispute, the bell names it as canceled by a dispute (both read the refund's stored `canceled`
+status, while a bank refusal is stored `failed`), and the client, who is dealing with their
 bank, gets no text. That includes the full refund of a payment that reached a voided invoice or sale:
 if it bounces, the client stays charged until staff return the money another way. A card payment that
 settles on a desk sale or online order for more than it still owes, tip aside (cash after a declined
@@ -447,14 +448,17 @@ as settlement does, so an event can never touch another business's payment. An i
 (`warning_needs_response`) alerts owners and admins once and books nothing; money moves only if it
 escalates, and then from the withdrawal's balance transaction with its fee, since Stripe can report the
 escalation before it withdraws. An inquiry keeps its answer-by date in `dispute_respond_by` until it escalates, and an
-answered (`warning_under_review`) or `warning_closed` inquiry clears it; while it is set, Disputes and Payments > Refunds
+answered (`warning_under_review`) or `warning_closed` inquiry clears it. Stripe can deliver the opening event after
+the answer or close, so the opening re-reads the dispute from Stripe and sets the date and alerts only while the
+inquiry still waits on the business. While the date is set, Disputes and Payments > Refunds
 show the payment as a bank inquiry with that date and no money held, and Today asks managers to answer it, as it does
 for a dispute that needs a response. A lost dispute leaves nothing to refund (`dispute_lost`). A package or gift card is on hold while the charge
 that bought it has an open dispute (`needs_response` or `under_review`): using a session, covering a visit,
 redeeming the card and paying a desk sale with it answer 409 (`package_disputed`, or `gift_card_unusable`
 with status `disputed`), the apps show it On hold with the reason, and the desk doesn't offer the package.
 An inquiry holds nothing, a won dispute frees it with what it held, and a lost one cancels it. Nothing is
-stored for the hold: it follows the purchase payment's `dispute_status`. Dispute and
+stored for the hold: it follows the purchase payment's `dispute_status`, and a use locks that payment before the
+card or package, the order refunds and dispute webhooks take them in. Dispute and
 inquiry alerts push to owners' and admins' phones and email the owner's address with the date the
 evidence is due, so an owner who only uses the web still hears in time; the email links to Disputes and a
 tapped push opens the case. A `prevented`

@@ -18,7 +18,7 @@ from clientbridge.models.platform import Device
 from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.services import ledger
 from clientbridge.services.tax import TaxResult
-from tests.conftest import BIZ, FakeEmailSender, FakePushSender, FakeSmsSender
+from tests.conftest import BIZ, FakeEmailSender, FakePaymentGateway, FakePushSender, FakeSmsSender
 from tests.helpers import STRIPE as GOOD
 from tests.helpers import (
     booking_off_the_ledger,
@@ -98,6 +98,16 @@ def _dispute(
     if txns is not None:
         obj["balance_transactions"] = txns
     return json.dumps({"id": event_id, "type": f"charge.dispute.{event}", "data": {"object": obj}})
+
+
+def _at_stripe(gateway: FakePaymentGateway, event: str, status: str | None = None) -> str:
+    """Stripe holds the event's dispute, in its status now, for the app to read back."""
+    dispute = json.loads(event)["data"]["object"]
+    gateway.objects[(None, "dispute", dispute["id"])] = {
+        **dispute,
+        "status": status or dispute["status"],
+    }
+    return event
 
 
 async def _loss(db: AsyncSession) -> int:
@@ -240,7 +250,7 @@ async def test_an_open_or_lost_dispute_refuses_a_refund_and_a_won_one_allows_it(
 
 
 async def test_an_inquiry_alerts_staff_once_and_books_nothing(
-    api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender
+    api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender, gateway: FakePaymentGateway
 ) -> None:
     payment = await _purchase(db, 4500)
     db.add(Device(id="dvt_inq", business_id=BIZ, user_id="us_dev", token="ExpoInq", platform="ios"))
@@ -249,6 +259,7 @@ async def test_an_inquiry_alerts_staff_once_and_books_nothing(
     asked = _dispute(
         "evt_inq_alert", await _intent(db, payment.id), "warning_needs_response", 4500, "created"
     )
+    _at_stripe(gateway, asked)
     for _ in range(2):
         assert (await api.post("/webhooks/stripe", content=asked, headers=GOOD)).status_code == 200
     alerts = [p for p in push.sent if "bank asked" in p.body]
@@ -257,13 +268,18 @@ async def test_an_inquiry_alerts_staff_once_and_books_nothing(
 
 
 async def test_an_inquiry_shows_until_it_closes_and_a_refund_stays_possible(
-    as_owner: httpx.AsyncClient, api: httpx.AsyncClient, db: AsyncSession
+    as_owner: httpx.AsyncClient,
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    gateway: FakePaymentGateway,
 ) -> None:
     _, pay_id = await _paid_invoice(as_owner, db)
     pi = await _intent(db, pay_id)
     asked = json.loads(_dispute("evt_inq_open", pi, "warning_needs_response", 11200, "created"))
     asked["data"]["object"]["evidence_details"] = {"due_by": 1792000000}
-    res = await api.post("/webhooks/stripe", content=json.dumps(asked), headers=GOOD)
+    res = await api.post(
+        "/webhooks/stripe", content=_at_stripe(gateway, json.dumps(asked)), headers=GOOD
+    )
     assert res.status_code == 200
     payment = await db.get(Payment, pay_id)
     assert payment is not None
@@ -280,13 +296,15 @@ async def test_an_inquiry_shows_until_it_closes_and_a_refund_stays_possible(
 
 
 async def test_an_answered_inquiry_stops_asking_for_a_reply_and_its_escalation_asks_again(
-    api: httpx.AsyncClient, db: AsyncSession
+    api: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
 ) -> None:
     payment = await _purchase(db, 4500)
     pi = await _intent(db, payment.id)
     asked = json.loads(_dispute("evt_ans_open", pi, "warning_needs_response", 4500, "created"))
     asked["data"]["object"]["evidence_details"] = {"due_by": 1792000000}
-    res = await api.post("/webhooks/stripe", content=json.dumps(asked), headers=GOOD)
+    res = await api.post(
+        "/webhooks/stripe", content=_at_stripe(gateway, json.dumps(asked)), headers=GOOD
+    )
     assert res.status_code == 200
     await db.refresh(payment)
     assert payment.dispute_respond_by is not None
@@ -303,6 +321,36 @@ async def test_an_answered_inquiry_stops_asking_for_a_reply_and_its_escalation_a
     await db.refresh(payment)
     assert payment.dispute_status == "needs_response"
     assert payment.dispute_respond_by is not None
+
+
+async def test_an_inquiry_opening_delivered_after_its_answer_or_close_asks_for_nothing(
+    api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender, gateway: FakePaymentGateway
+) -> None:
+    db.add(
+        Device(id="dvt_late", business_id=BIZ, user_id="us_dev", token="ExpoLate", platform="ios")
+    )
+    for key, status, event in (
+        ("ans", "warning_under_review", "updated"),
+        ("cls", "warning_closed", "closed"),
+    ):
+        payment = await _purchase(db, 4500)
+        pi = await _intent(db, payment.id)
+        dispute = f"du_late_{key}"
+        opened = json.loads(
+            _dispute(
+                f"evt_late_{key}", pi, "warning_needs_response", 4500, "created", dispute=dispute
+            )
+        )
+        opened["data"]["object"]["evidence_details"] = {"due_by": 1792000000}
+        late = _at_stripe(gateway, json.dumps(opened), status)
+        moved = _dispute(f"evt_late_{key}_moved", pi, status, 4500, event, dispute=dispute)
+        for body in (moved, late):
+            assert (
+                await api.post("/webhooks/stripe", content=body, headers=GOOD)
+            ).status_code == 200
+        await db.refresh(payment)
+        assert (payment.dispute_status, payment.dispute_respond_by) == (None, None)
+    assert [p.body for p in push.sent if "bank asked" in p.body] == []
 
 
 async def test_an_escalated_inquiry_keeps_its_dispute_when_the_inquiry_closes(
@@ -423,6 +471,49 @@ async def test_a_refund_a_dispute_canceled_tells_staff_not_to_pay_it_back_and_te
     assert len(sms.sent) == texts
 
 
+async def test_a_pending_refund_a_dispute_canceled_tells_staff_and_texts_nobody(
+    as_owner: httpx.AsyncClient,
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    push: FakePushSender,
+    sms: FakeSmsSender,
+) -> None:
+    _, pay_id = await _paid_invoice(as_owner, db)
+    pi = await _intent(db, pay_id)
+    db.add(
+        Device(id="dvt_dsp_pend", business_id=BIZ, user_id="us_dev", token="ExpoDp", platform="ios")
+    )
+    await db.flush()
+    refund = {"id": "re_dsp_pending", "payment_intent": pi, "amount": 1000, "status": "pending"}
+    created = {"id": "evt_dsp_pend_new", "type": "refund.created", "data": {"object": refund}}
+    opened = _dispute("evt_dsp_pend_open", pi, "needs_response", 11200, "created")
+    for event in (json.dumps(created), opened):
+        assert (await api.post("/webhooks/stripe", content=event, headers=GOOD)).status_code == 200
+    row = await db.scalar(select(Payment).where(Payment.provider_ref == "re_dsp_pending"))
+    assert row is not None and row.status == "pending"
+    texts = len(sms.sent)
+    canceled = {
+        **refund,
+        "status": "failed",
+        "failure_reason": "charge_for_pending_refund_disputed",
+    }
+    failed = {"id": "evt_dsp_pend_fail", "type": "refund.failed", "data": {"object": canceled}}
+    for _ in range(2):
+        res = await api.post("/webhooks/stripe", content=json.dumps(failed), headers=GOOD)
+        assert res.status_code == 200
+    await db.refresh(row)
+    assert row.status == "canceled"
+    alerts = [p for p in push.sent if "$10.00" in p.body]
+    assert [p.body for p in alerts] == [
+        "A refund of $10.00 was canceled because the client disputed the payment. "
+        "Don't return the money another way while the dispute is open."
+    ]
+    assert alerts[0].data == {"type": "dispute", "payment_id": pay_id}
+    assert len(sms.sent) == texts
+    preview = await as_owner.get(f"/v1/payments/{pay_id}/refund-preview")
+    assert preview.json()["blocked"] == "payment_disputed"
+
+
 async def test_a_won_dispute_lets_the_refund_it_canceled_be_made_again(
     as_owner: httpx.AsyncClient, api: httpx.AsyncClient, db: AsyncSession
 ) -> None:
@@ -509,7 +600,10 @@ async def _desk_sale(api: httpx.AsyncClient) -> str:
 
 
 async def test_a_disputed_gift_card_is_on_hold_until_the_dispute_is_won(
-    as_owner: httpx.AsyncClient, api: httpx.AsyncClient, db: AsyncSession
+    as_owner: httpx.AsyncClient,
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    gateway: FakePaymentGateway,
 ) -> None:
     card, pi = await _held_card(db, "DISPUTE-HOLD-01")
     code = card.code
@@ -528,7 +622,9 @@ async def test_a_disputed_gift_card_is_on_hold_until_the_dispute_is_won(
             if r.status_code == 409
         ]
 
-    asked = _dispute("evt_hold_inq", pi, "warning_needs_response", 5000, "created")
+    asked = _at_stripe(
+        gateway, _dispute("evt_hold_inq", pi, "warning_needs_response", 5000, "created")
+    )
     assert (await api.post("/webhooks/stripe", content=asked, headers=GOOD)).status_code == 200
     # an inquiry moves no money, so the card still pays
     used = await as_owner.post("/v1/gift-cards/redeem", json=redeem, headers=retry_key())

@@ -45,6 +45,8 @@ from clientbridge.integrations.stripe import (
     STRIPE_API_VERSION,
     GatewayEvent,
     PlanSubscription,
+    StripeGateway,
+    StripeResource,
     SubscribedItem,
     get_payment_gateway,
 )
@@ -288,6 +290,30 @@ def _dispute_object(
     }
 
 
+class _LaneGateway(StripeGateway):
+    """The lane has no Stripe, so reading back the dispute it delivers returns that dispute."""
+
+    def __init__(self, dispute: dict[str, object]) -> None:
+        s = get_settings()
+        super().__init__(
+            s.stripe_secret_key,
+            s.stripe_webhook_secret,
+            s.stripe_connect_country,
+            s.stripe_thin_webhook_secret,
+            s.stripe_platform_webhook_secret,
+            s.stripe_portal_configuration,
+            s.stripe_api_base,
+        )
+        self._dispute = dispute
+
+    async def retrieve(
+        self, account_id: str | None, resource: StripeResource, identity: str
+    ) -> dict[str, object]:
+        if resource == "dispute" and identity == self._dispute["id"]:
+            return self._dispute
+        return await super().retrieve(account_id, resource, identity)
+
+
 async def _apply_dispute(
     db: AsyncSession, key: str, amount: int, currency: str, step: str
 ) -> str | None:
@@ -300,7 +326,7 @@ async def _apply_dispute(
         created=clock.now(),
         api_version=STRIPE_API_VERSION,
     )
-    await apply_stripe_event(db, get_payment_gateway(), event)
+    await apply_stripe_event(db, _LaneGateway(dispute), event)
     await send_queued(db, get_email_sender(), get_sms_sender(), get_push_sender())
     return await db.scalar(
         select(Payment.dispute_status).where(Payment.provider_ref == f"pi_lane_{key}")

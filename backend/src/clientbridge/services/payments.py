@@ -2403,8 +2403,9 @@ def refund_status(status: object) -> PaymentStatus:
             return "pending"
 
 
-def _refund_failure(data: dict[str, object], notice: WebhookNotice) -> WebhookNotice:
-    return "refund_disputed" if _canceled_by_dispute(data) else notice
+def _refund_failure(refund: Payment, notice: WebhookNotice) -> WebhookNotice:
+    """A canceled refund was canceled by its dispute, as the staff feed reads it too."""
+    return "refund_disputed" if refund.status == "canceled" else notice
 
 
 def _canceled_by_dispute(data: dict[str, object]) -> bool:
@@ -2452,7 +2453,7 @@ async def _reconcile_refund(
             if status in ("failed", "canceled"):
                 refund.status = status
                 await _unapply_refund(db, refund, payment)
-                return WebhookOutcome(_refund_failure(data, "refund_failed"), refund.id)
+                return WebhookOutcome(_refund_failure(refund, "refund_failed"), refund.id)
             return None
         if refund.status in ("failed", "canceled"):
             return None  # final at Stripe: a late succeeded or pending snapshot is out of order
@@ -2461,7 +2462,7 @@ async def _reconcile_refund(
         if stalled:
             # a refund that never reached the client still has to, so staff learn it failed
             await db.flush()
-            return WebhookOutcome(_refund_failure(data, "refund_stalled"), refund.id)
+            return WebhookOutcome(_refund_failure(refund, "refund_stalled"), refund.id)
     else:
         refund = Payment(
             id=new_id("payment"),
@@ -2590,6 +2591,21 @@ async def _answer_inquiry(
         await db.flush()
 
 
+async def _open_inquiry(
+    db: AsyncSession, gateway: PaymentGateway, event: GatewayEvent
+) -> WebhookOutcome | None:
+    asked = await _disputed_payment(db, event.data, event.account)
+    if asked is None or asked.dispute_status is not None:
+        return None  # an escalated dispute keeps its own deadline and alert
+    # Stripe can deliver the opening after the answer or close, so ask Stripe where it stands now
+    current = await gateway.retrieve(event.account, "dispute", str(event.data.get("id")))
+    if current.get("status") != "warning_needs_response":
+        return None
+    asked.dispute_respond_by = _respond_by(current)
+    await db.flush()
+    return WebhookOutcome("dispute_inquiry", asked.id)
+
+
 DISPUTED = "a disputed payment can't be refunded unless the dispute is won"
 BANK_REFUSED = "the bank turned down a refund of this payment, so it takes no other"
 DISPUTES = ("du_", "dp_")  # Stripe's dispute ids; older disputes carry dp_
@@ -2600,7 +2616,7 @@ def _disputed(payment: Payment) -> bool:
 
 
 async def purchase_disputed(db: AsyncSession, business_id: str, payment_id: str | None) -> bool:
-    """A gift card or package is on hold while the bank disputes the charge that bought it."""
+    """Lock what bought a gift card or package, before the card or package as refunds do."""
     if payment_id is None:
         return False
     status = await db.scalar(
@@ -2792,12 +2808,7 @@ async def _dispatch(
     elif event.type in ("refund.created", "refund.failed", "refund.updated"):
         return await _reconcile_refund(db, event.data, event.account)
     elif event.type == "charge.dispute.created" and _inquiry(event.data):
-        asked = await _disputed_payment(db, event.data, event.account)
-        if asked is not None and event.data.get("status") == "warning_needs_response":
-            if asked.dispute_status is None:  # an escalated dispute keeps its own deadline
-                asked.dispute_respond_by = _respond_by(event.data)
-                await db.flush()
-            return WebhookOutcome("dispute_inquiry", asked.id)
+        return await _open_inquiry(db, gateway, event)
     elif event.type == "charge.dispute.created":
         disputed = await _record_dispute(db, event.data, event.account)
         return WebhookOutcome("payment_disputed", disputed) if disputed is not None else None
