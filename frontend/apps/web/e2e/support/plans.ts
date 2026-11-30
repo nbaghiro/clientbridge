@@ -60,18 +60,33 @@ export async function planView(page: Page): Promise<PlanView> {
     return (await response.json()) as PlanView;
 }
 
+async function planAction<T>(...args: string[]): Promise<T> {
+    const { stdout } = await execute("uv", ["run", "python", "-m", "e2e.actions", ...args], {
+        cwd: fileURLToPath(new URL("../../../../../backend", import.meta.url)),
+        timeout: 60_000,
+    });
+    return JSON.parse(stdout) as T;
+}
+
 /** Applies a stand-in Stripe subscription through the app's own plan code (e2e.actions plan). */
-export async function standInPlan(
+export function standInPlan(
     businessId: string,
     status: "active" | "canceled",
 ): Promise<{ plan_status: string; plan: string | null; changed: boolean }> {
-    const { stdout } = await execute(
-        "uv",
-        ["run", "python", "-m", "e2e.actions", "plan", businessId, status],
-        {
-            cwd: fileURLToPath(new URL("../../../../../backend", import.meta.url)),
-            timeout: 30_000,
-        },
-    );
-    return JSON.parse(stdout) as { plan_status: string; plan: string | null; changed: boolean };
+    return planAction("plan", businessId, status);
+}
+
+/** Ends the trial of a business the case signed up, or leaves it `hoursLeft` hours. */
+export async function trialClock(businessId: string, email: string, hoursLeft = 0): Promise<void> {
+    expect(
+        await planAction("trial-clock", businessId, email, "--hours-left", String(hoursLeft)),
+    ).toEqual({ id: businessId, plan_status: "trialing", lapsed: hoursLeft === 0 });
+}
+
+/** Runs the reminder job around the end of the case's own trial, counting the notices after each hour. */
+export function trialReminders(
+    businessId: string,
+    email: string,
+): Promise<{ ends_on: string; recorded: number[] }> {
+    return planAction("trial-reminders", businessId, email);
 }

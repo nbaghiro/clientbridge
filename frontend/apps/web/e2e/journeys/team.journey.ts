@@ -11,6 +11,7 @@ import {
 } from "@playwright/test";
 import { freshPhone, newAccount, textsSince } from "../support/auth";
 import { bookingApi, cancelOwnedBooking } from "../support/bookings";
+import { connectUrl } from "../support/business";
 import { createClient } from "../support/clients";
 import { makePayee } from "../support/earnings";
 import { acceptInvite, joinHoursStaff } from "../support/hours";
@@ -322,6 +323,10 @@ test("FLOW-08-B a lapsed plan keeps records readable, refuses new work on the se
             headers: { Origin: origin, "Idempotency-Key": randomUUID() },
         });
 
+    const early = await book(4);
+    expect(early.response.status(), await early.response.text()).toBe(200);
+    const { manage_token } = (await early.response.json()) as { manage_token: string };
+
     try {
         expect(await standInPlan(business.id, "canceled")).toEqual({
             plan_status: "lapsed",
@@ -354,6 +359,36 @@ test("FLOW-08-B a lapsed plan keeps records readable, refuses new work on the se
             "business_unavailable",
         );
         expect((await visitEvidence([closed.booker.phone])).bookings).toEqual([]);
+
+        // clients are told the business is paused, not that another time would work
+        const visitor = await anonymous.newPage();
+        const paused = strings.api.businessUnavailable;
+        const b = strings.publicBooking;
+        await visitor.goto(connectUrl("book", business.slug));
+        await visitor.getByRole("button", { name: /^Wash and blow-dry/ }).click();
+        const times = visitor.getByRole("radiogroup", { name: b.openTimes });
+        const dates = visitor.getByRole("radiogroup", { name: b.date }).getByRole("radio");
+        await dates.nth(2).click();
+        await times.getByRole("radio").first().click();
+        await visitor.getByRole("button", { name: b.continue }).first().click();
+        await visitor.getByRole("textbox", { name: b.name }).fill(demoPerson(randomUUID()));
+        const phone = freshPhone();
+        await visitor.getByRole("textbox", { name: b.phone }).fill(phone);
+        await visitor.getByRole("button", { name: b.confirm, exact: true }).click();
+        await expect(visitor.getByText(paused, { exact: true })).toBeVisible();
+        await expect(visitor.getByRole("heading", { name: b.stepDetails, level: 2 })).toBeVisible();
+        expect((await visitEvidence([phone])).bookings).toEqual([]);
+
+        const m = strings.publicManage;
+        await visitor.goto(connectUrl("book", `m/${manage_token}`));
+        await visitor.getByRole("button", { name: m.reschedule, exact: true }).click();
+        await expect(visitor.getByRole("heading", { name: m.moveTitle })).toBeVisible();
+        await times.getByRole("radio").first().click();
+        await visitor.getByRole("button", { name: /^Move to \d/ }).click();
+        await expect(visitor.getByText(paused, { exact: true }).first()).toBeVisible();
+        expect((await visitEvidence([early.booker.phone])).bookings).toEqual([
+            expect.objectContaining({ status: "confirmed", staff_id: owner.id }),
+        ]);
 
         const canceled = await write(`/v1/broadcasts/${broadcast.id}/cancel`, {});
         expect(canceled.status(), await canceled.text()).toBe(200);

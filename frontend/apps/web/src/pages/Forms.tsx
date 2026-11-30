@@ -213,7 +213,7 @@ function Editor({
                 <div className="space-y-6">
                     {editor.error !== null ? (
                         <Notice tone="danger" banner>
-                            {s.errors[editor.error]}
+                            {editor.error}
                         </Notice>
                     ) : null}
                     <Panel>

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.api.plans import LAPSED_WRITES
 from clientbridge.core import clock
+from clientbridge.core.config import get_settings
 from clientbridge.core.db import engine
 from clientbridge.core.errors import PaymentsNotConfigured, Unprocessable
 from clientbridge.core.ids import new_id
@@ -157,6 +158,78 @@ async def test_status_reads_the_live_subscription(
     assert body["current_period_end"].startswith("2030-02-01")
 
 
+async def test_a_plan_cancelled_in_the_portal_shows_the_day_it_ends(
+    as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
+    await _subscribed(db, gateway, PlanItem("team_month"))
+    live = gateway.plan_subscriptions[SUB]
+    body = ok(await as_owner.get("/v1/plan")).json()
+    assert body["ends_at"] is None and body["lapse"] is None
+    # the portal schedules a flexible subscription's end by date, with cancel_at_period_end false
+    gateway.plan_subscriptions[SUB] = replace(live, cancel_at=datetime(2030, 2, 1, tzinfo=UTC))
+    body = ok(await as_owner.get("/v1/plan")).json()
+    assert body["access"] == "active" and body["managed"] is True
+    assert body["ends_at"].startswith("2030-02-01") and body["lapse"] is None
+    gateway.plan_subscriptions[SUB] = replace(live, cancel_at_period_end=True)
+    assert ok(await as_owner.get("/v1/plan")).json()["ends_at"].startswith("2030-02-01")
+
+
+@pytest.mark.parametrize(
+    ("ending", "lapse"),
+    [({"payment_failed": True}, "payment_failed"), ({"payment_failed": False}, "plan_ended")],
+)
+async def test_a_paused_business_says_why_its_plan_ended_and_when(
+    ending: dict[str, bool],
+    lapse: str,
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    gateway: FakePaymentGateway,
+) -> None:
+    await _subscribed(db, gateway, PlanItem("team_month"), status="canceled")
+    await _set(db, plan=None, plan_status="lapsed")
+    gateway.plan_subscriptions[SUB] = replace(
+        gateway.plan_subscriptions[SUB], ended_at=datetime(2030, 1, 20, tzinfo=UTC), **ending
+    )
+    body = ok(await as_owner.get("/v1/plan")).json()
+    assert (body["access"], body["lapse"]) == ("lapsed", lapse)
+    assert body["ends_at"].startswith("2030-01-20")
+
+
+async def test_a_plan_paused_before_its_end_names_no_date_still_to_come(
+    as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
+    await _subscribed(db, gateway, PlanItem("team_month"), status="unpaid")
+    await _set(db, plan=None, plan_status="lapsed")
+    gateway.plan_subscriptions[SUB] = replace(
+        gateway.plan_subscriptions[SUB],
+        payment_failed=True,
+        cancel_at=datetime(2030, 2, 1, tzinfo=UTC),
+    )
+    body = ok(await as_owner.get("/v1/plan")).json()
+    assert (body["access"], body["lapse"], body["ends_at"]) == ("lapsed", "payment_failed", None)
+
+
+async def test_a_first_payment_that_expires_after_the_trial_is_not_a_plan_that_ended(
+    api: httpx.AsyncClient,
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    gateway: FakePaymentGateway,
+) -> None:
+    await _trial(db, -timedelta(hours=1), stripe_account_id=ACCOUNT)
+    gateway.plan_subscriptions[SUB] = _sub(PlanItem("team_month"), status="incomplete_expired")
+    await _deliver(api, _event("customer.subscription.updated"))
+    body = ok(await as_owner.get("/v1/plan")).json()
+    assert (body["access"], body["lapse"]) == ("lapsed", "trial_ended")
+
+
+async def test_a_paused_trial_says_the_trial_ended(
+    as_owner: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    await _trial(db, -timedelta(hours=1))
+    body = ok(await as_owner.get("/v1/plan")).json()
+    assert (body["access"], body["lapse"], body["ends_at"]) == ("lapsed", "trial_ended", None)
+
+
 async def test_only_the_owner_manages_the_plan(
     api: httpx.AsyncClient,
     db: AsyncSession,
@@ -202,6 +275,8 @@ async def test_checkout_bills_a_new_customer_account_and_carries_the_trial(
     assert checkout.items[0] == PlanItem(f"{plan}_{interval}")
     assert all(item.lookup_key != "seat_month" for item in checkout.items) or plan == "premium"
     assert checkout.trial_end == business.trial_ends_at
+    page = f"{get_settings().web_base_url}/setup/security"
+    assert gateway.plan_return_urls == [f"{page}?checkout=done#plan", f"{page}#plan"]
     assert business.stripe_requirements["card_status"] is None
     status = ok(await as_owner.get("/v1/connect/status")).json()
     assert (status["connected"], status["kyc_status"]) == (False, "not_started")
@@ -335,6 +410,44 @@ async def test_change_to_team_drops_the_seat_item_and_replays(
     assert (await _business(db)).plan == "team"
 
 
+@pytest.mark.parametrize(
+    ("cancel_at", "at_period_end"),
+    [(datetime(2030, 2, 1, tzinfo=UTC), False), (None, True)],
+)
+async def test_a_plan_set_to_end_takes_no_change_until_the_cancellation_is_undone(
+    cancel_at: datetime | None,
+    at_period_end: bool,
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    gateway: FakePaymentGateway,
+) -> None:
+    await _subscribed(db, gateway, PlanItem("team_month"))
+    live = gateway.plan_subscriptions[SUB]
+    gateway.plan_subscriptions[SUB] = replace(
+        live, cancel_at=cancel_at, cancel_at_period_end=at_period_end
+    )
+    choice = {"plan": "team", "interval": "year"}
+    res = await as_owner.post("/v1/plan/change", json=choice, headers=key())
+    assert res.status_code == 409 and res.json()["error"] == "plan_ending"
+    assert gateway.plan_item_keys == [] and (await _business(db)).plan == "team"
+    gateway.plan_subscriptions[SUB] = live
+    ok(await as_owner.post("/v1/plan/change", json=choice, headers=key()))
+    assert gateway.plan_subscriptions[SUB].items == subscribed("team_year")
+
+
+async def test_a_change_is_replayed_after_the_plan_is_canceled(
+    as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
+    await _subscribed(db, gateway, PlanItem("team_month"))
+    headers = key()
+    choice = {"plan": "team", "interval": "year"}
+    body = ok(await as_owner.post("/v1/plan/change", json=choice, headers=headers)).json()
+    gateway.plan_subscriptions[SUB] = replace(
+        gateway.plan_subscriptions[SUB], cancel_at=datetime(2030, 2, 1, tzinfo=UTC)
+    )
+    assert ok(await as_owner.post("/v1/plan/change", json=choice, headers=headers)).json() == body
+
+
 async def test_change_to_premium_bills_the_current_team(
     as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
 ) -> None:
@@ -363,6 +476,7 @@ async def test_portal_opens_for_the_billing_account(
     res = ok(await as_owner.post("/v1/plan/portal"))
     assert res.json()["url"].startswith("https://billing.stripe.test/")
     assert gateway.portal_sessions == [ACCOUNT]
+    assert gateway.plan_return_urls == [f"{get_settings().web_base_url}/setup/security#plan"]
 
 
 async def test_a_new_subscription_is_adopted_and_its_seats_reconciled(
@@ -558,7 +672,7 @@ async def test_trial_reminders_go_three_days_before_and_on_the_last_day(
     await _trial(db, timedelta(days=3, hours=2), billing_email="owner@example.ca")
     assert await run_trial_reminders(db, notifier, now) == 1
     assert email.sent[-1].to == "owner@example.ca"
-    assert "/setup/security" in email.sent[-1].body
+    assert "/setup/security#plan" in email.sent[-1].body
     await _trial(db, timedelta(hours=5))
     assert await run_trial_reminders(db, notifier, now) == 1
     assert email.sent[-1].subject != email.sent[0].subject
@@ -566,9 +680,10 @@ async def test_trial_reminders_go_three_days_before_and_on_the_last_day(
     assert await run_trial_reminders(db, notifier, now) == 0
     await _set(db, plan="team", plan_status="active", trial_ends_at=now + timedelta(hours=5))
     assert await run_trial_reminders(db, notifier, now) == 0
-    later = await local_hour(db, 10)
-    await _trial(db, timedelta(hours=5))
-    assert await run_trial_reminders(db, notifier, later) == 0
+    for hour in (8, 10):
+        other = await local_hour(db, hour)
+        await _trial(db, timedelta(hours=5))
+        assert await run_trial_reminders(db, notifier, other) == 0
 
 
 async def test_the_renewal_date_comes_from_the_plan_item_not_the_seat_item(

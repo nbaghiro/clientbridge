@@ -1,0 +1,13 @@
+appId: ${APP_ID}
+---
+# from a tab screen to the plan at the end of Account & plan, which reads it afresh each time
+- tapOn:
+      id: "tab-today"
+- tapOn: "Setup"
+- tapOn: "Account & plan"
+- scrollUntilVisible:
+      element: "Team members"
+      direction: DOWN
+      timeout: 60000
+# the last rows sit under the fold until the list ends
+- scroll

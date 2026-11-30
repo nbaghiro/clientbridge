@@ -474,9 +474,7 @@ function NewContractDialog({
                     placeholder={s.bodyPlaceholder}
                     error={draft.problem === "body-missing" ? s.newErrors["body-missing"] : null}
                 />
-                {draft.problem === "failed" ? (
-                    <Notice tone="danger">{s.newErrors.failed}</Notice>
-                ) : null}
+                {draft.error !== null ? <Notice tone="danger">{draft.error}</Notice> : null}
                 <div className="flex justify-end gap-2">
                     <Button variant="quiet" onPress={onClose}>
                         {s.cancel}

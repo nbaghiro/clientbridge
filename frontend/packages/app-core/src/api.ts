@@ -144,6 +144,7 @@ const FAILURES: Record<string, (detail: FailureDetail) => string> = {
     plan_required: () => strings.api.planRequired,
     seat_limit: () => strings.api.seatLimit,
     plan_active: () => strings.api.planActive,
+    plan_ending: () => strings.api.planEnding,
     plan_not_managed: () => strings.api.planNotManaged,
     business_unavailable: () => strings.api.businessUnavailable,
     review_recently_requested: () => strings.api.reviewRecentlyRequested,

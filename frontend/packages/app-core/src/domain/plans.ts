@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { type ApiLike, type Attempt, failureMessage, sendAttempt } from "../api";
+import { type ApiLike, type Attempt, failedCode, failureMessage, sendAttempt } from "../api";
 import { formatDate, parseTimestamp, useBusinessZone } from "../datetime";
 import { formatMoney } from "../format";
 import { useAsyncAction, useBusinessQuery as useQuery, useRemote } from "../hooks";
@@ -11,6 +11,7 @@ import { useBusinessId } from "./business";
 type PlanTier = "premium" | "team";
 export type PlanInterval = "month" | "year";
 type PlanAccess = "trial" | "active" | "past_due" | "lapsed";
+type PlanLapse = "trial_ended" | "payment_failed" | "plan_ended";
 
 interface PlanPrice {
     plan: PlanTier | null;
@@ -28,7 +29,8 @@ interface PlanState {
     seats: number;
     seat_cap: number | null;
     current_period_end: string | null;
-    cancel_at_period_end: boolean;
+    ends_at: string | null;
+    lapse: PlanLapse | null;
     currency: string;
     prices: PlanPrice[];
 }
@@ -190,9 +192,26 @@ function tierName(plan: PlanTier): string {
     return plan === "premium" ? p.premium : p.team;
 }
 
-/** Both tiers at the chosen interval; a complimentary plan has nothing to buy or switch to. */
+function switchLabel(
+    state: Pick<PlanState, "plan" | "interval">,
+    plan: PlanTier,
+    interval: PlanInterval,
+): string {
+    if (state.plan !== plan || state.interval === interval) return p.switchTo(tierName(plan));
+    return interval === "year" ? p.switchYearly : p.switchMonthly;
+}
+
+/** A live plan the owner canceled, which runs to its end and takes no change until that is undone. */
+function isEnding(state: Pick<PlanState, "access" | "managed" | "ends_at">): boolean {
+    return state.access === "active" && state.managed && state.ends_at !== null;
+}
+
+/** Both tiers at the chosen interval; a complimentary or ending plan has nothing to switch to. */
 export function planTiers(
-    state: Pick<PlanState, "access" | "plan" | "managed" | "interval" | "prices" | "currency">,
+    state: Pick<
+        PlanState,
+        "access" | "plan" | "managed" | "interval" | "prices" | "currency" | "ends_at"
+    >,
     interval: PlanInterval,
 ): PlanTierView[] {
     const complimentary =
@@ -210,15 +229,41 @@ export function planTiers(
         current:
             state.plan === plan &&
             (complimentary || (state.managed && state.interval === interval)),
-        action: complimentary
-            ? null
-            : state.managed
-              ? p.switchTo(tierName(plan))
-              : p.choose(tierName(plan)),
+        action:
+            complimentary || (state.managed && state.ends_at !== null)
+                ? null
+                : state.managed
+                  ? switchLabel(state, plan, interval)
+                  : p.choose(tierName(plan)),
     }));
 }
 
-function headline(
+function statusLabel(state: PlanState): string {
+    return isEnding(state) ? p.status.ending : STATUS[state.access]();
+}
+
+const LAPSED: Record<PlanLapse, () => string> = {
+    trial_ended: () => p.lapsedTrial,
+    payment_failed: () => p.lapsedPayment,
+    plan_ended: () => p.lapsedPlan,
+};
+
+/** The date that matters now: when the plan renews or ends, or when the one that lapsed ended. */
+function planDate(state: PlanState, zone: string): { label: string; value: string } | null {
+    const row = (label: string, at: string | null) =>
+        at === null ? null : { label, value: formatDate(parseTimestamp(at), zone) };
+    if (state.access === "lapsed")
+        return state.lapse === "trial_ended"
+            ? row(p.trialEndedLabel, state.trial_ends_at)
+            : row(p.planEndedLabel, state.ends_at);
+    if (!state.managed) return null;
+    return state.ends_at === null
+        ? row(p.renewsLabel, state.current_period_end)
+        : row(p.endsLabel, state.ends_at);
+}
+
+/** The plan's state in words, with the facts beside it. */
+export function headline(
     state: PlanState,
     zone: string,
     now: Date,
@@ -241,14 +286,9 @@ function headline(
 > {
     const ends = parseTimestamp(state.trial_ends_at);
     const name = state.plan === null ? "" : tierName(state.plan);
-    const period =
-        state.current_period_end === null ? null : parseTimestamp(state.current_period_end);
     const facts = [{ label: p.seatsLabel, value: p.seats(state.seats) }];
-    if (period !== null)
-        facts.push({
-            label: state.cancel_at_period_end ? p.endsLabel : p.renewsLabel,
-            value: formatDate(period, zone),
-        });
+    const date = planDate(state, zone);
+    if (date !== null) facts.push(date);
     switch (state.access) {
         case "trial":
             return {
@@ -258,10 +298,22 @@ function headline(
                 facts,
             };
         case "lapsed":
-            return { title: p.lapsedTitle, detail: p.lapsedBody, intent: "danger", facts };
+            return {
+                title: LAPSED[state.lapse ?? "plan_ended"](),
+                detail: p.lapsedBody,
+                intent: "danger",
+                facts,
+            };
         case "past_due":
             return { title: p.pastDueTitle, detail: p.pastDueBody, intent: "warning", facts };
         case "active":
+            if (isEnding(state) && date !== null)
+                return {
+                    title: p.activeTitle(name),
+                    detail: p.endingBody(date.value),
+                    intent: "warning",
+                    facts,
+                };
             return {
                 title: p.activeTitle(name),
                 detail: state.managed ? p.activeBody : p.complimentary,
@@ -312,7 +364,11 @@ export function usePlan(
         if (managed) {
             action.run(() => sendAttempt(attempt, { path, body }, send), {
                 onSuccess: refresh,
-                errorMessage: (e) => failureMessage(e, p.changeError),
+                errorMessage: (e) => {
+                    // canceled since the page was read, so it still offered the switch
+                    if (failedCode(e) === "plan_ending") refresh();
+                    return failureMessage(e, p.changeError);
+                },
             });
             return;
         }
@@ -336,7 +392,7 @@ export function usePlan(
     const view =
         state === null
             ? { title: "", status: "", detail: "", intent: "neutral" as Intent, facts: [] }
-            : { ...headline(state, zone, new Date()), status: STATUS[state.access]() };
+            : { ...headline(state, zone, new Date()), status: statusLabel(state) };
     return {
         phase,
         refreshing: remote.isLoading,

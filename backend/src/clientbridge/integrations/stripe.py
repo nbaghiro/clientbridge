@@ -50,7 +50,7 @@ from clientbridge.models.catalog import Frequency
 
 # snapshot payloads are parsed at this version; the Connect webhook endpoint must use it too
 STRIPE_API_VERSION = "2026-09-30.endive"
-# Stripe takes its fee from the business and owns negative balances; fixed at creation
+# Stripe takes its fee from the business and owns negative balances; set with the merchant config
 RESPONSIBILITIES: AccountCreateParamsDefaultsResponsibilities = {
     "fees_collector": "stripe",
     "losses_collector": "stripe",
@@ -399,6 +399,10 @@ class PlanSubscription:
     cancel_at_period_end: bool
     trial_end: datetime | None
     created_at: datetime | None = None
+    # flexible billing schedules a cancellation by its date, with cancel_at_period_end left false
+    cancel_at: datetime | None = None
+    ended_at: datetime | None = None
+    payment_failed: bool = False  # Stripe gave up collecting, rather than the owner cancelling
 
 
 def _moment(value: object) -> datetime | None:
@@ -441,6 +445,10 @@ def plan_subscription_from(data: dict[str, object]) -> PlanSubscription:
         cancel_at_period_end=data.get("cancel_at_period_end") is True,
         trial_end=_moment(data.get("trial_end")),
         created_at=_moment(data.get("created")),
+        cancel_at=_moment(data.get("cancel_at")),
+        ended_at=_moment(data.get("ended_at")),
+        payment_failed=data.get("status") == "unpaid"
+        or _dict(data.get("cancellation_details")).get("reason") == "payment_failed",
     )
 
 
@@ -898,17 +906,16 @@ class StripeGateway:
         address: PostalAddress | None = None,
         idempotency_key: str | None = None,
     ) -> str:
-        # responsibilities and the dashboard are fixed at creation, so every account gets ours
         defaults: AccountCreateParamsDefaults = {
             "currency": SETTLEMENT_CURRENCY,
             "locales": ["en-CA"],
-            "responsibilities": RESPONSIBILITIES,
         }
         if url is not None:
             defaults["profile"] = {"business_url": url}
         configuration: AccountCreateParamsConfiguration = {}
         if "merchant" in configurations:
             configuration["merchant"] = _merchant_configuration(business_name, email)
+            defaults["responsibilities"] = RESPONSIBILITIES
         identity: dict[str, object] = {"country": self._country.lower()}
         if "customer" in configurations:
             if address is None:
@@ -918,12 +925,14 @@ class StripeGateway:
             )
         params: AccountCreateParams = {
             "display_name": business_name,
-            "dashboard": "none",
             "identity": cast(AccountCreateParamsIdentity, identity),
             "configuration": configuration,
             "defaults": defaults,
             "include": ["configuration.merchant", "requirements"],
         }
+        # Stripe takes the dashboard and responsibilities only on an account that can be a merchant
+        if "merchant" in configurations:
+            params["dashboard"] = "none"
         if email is not None:
             params["contact_email"] = email
         account = await self.client.v2.core.accounts.create_async(
@@ -940,6 +949,8 @@ class StripeGateway:
         )
         params: AccountUpdateParams = {
             "configuration": {"merchant": merchant},
+            "dashboard": "none",
+            "defaults": {"responsibilities": RESPONSIBILITIES},
             "include": ["configuration.merchant"],
         }
         await self.client.v2.core.accounts.update_async(account_id, params)
@@ -1002,6 +1013,8 @@ class StripeGateway:
             ],
             subscription_data=subscription,
             automatic_tax={"enabled": True},
+            # plans are sold in CAD wherever the owner opens Checkout
+            adaptive_pricing={"enabled": False},
             client_reference_id=business_id,
             metadata={"business_id": business_id, "attempt": attempt},
             success_url=success_url,

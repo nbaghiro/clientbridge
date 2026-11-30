@@ -450,6 +450,7 @@ class FakePaymentGateway:
         self.checkouts: list[PlanCheckout] = []
         self.checkout_keys: dict[str, str] = {}
         self.portal_sessions: list[str] = []
+        self.plan_return_urls: list[str] = []
         self.open_checkouts: dict[str, list[str]] = {}
         self.expired_checkouts: list[str] = []
         self.paid_checkouts: dict[
@@ -560,6 +561,7 @@ class FakePaymentGateway:
     ) -> str:
         if attempt not in self.checkout_keys:
             self.checkouts.append(PlanCheckout(account_id, tuple(items), business_id, trial_end))
+            self.plan_return_urls += [success_url, cancel_url]
             url = f"https://checkout.stripe.test/c/{len(self.checkouts)}"
             self.checkout_keys[attempt] = url
             self.open_checkouts.setdefault(account_id, []).append(url)
@@ -588,6 +590,7 @@ class FakePaymentGateway:
 
     async def create_portal_session(self, account_id: str, *, return_url: str) -> str:
         self.portal_sessions.append(account_id)
+        self.plan_return_urls.append(return_url)
         return f"https://billing.stripe.test/p/{len(self.portal_sessions)}"
 
     async def get_plan_subscription(self, subscription_id: str) -> PlanSubscription:

@@ -112,6 +112,7 @@ interface Strings {
         readonly planRequired: string;
         readonly seatLimit: string;
         readonly planActive: string;
+        readonly planEnding: string;
         readonly planNotManaged: string;
         readonly returnFiled: string;
         readonly returnChanged: string;
@@ -2878,6 +2879,8 @@ interface Strings {
             readonly mismatch: string;
             readonly unverified: string;
             readonly member: string;
+            readonly paused: string;
+            readonly full: string;
         } & Labels;
         readonly inviteVerify: string;
         readonly inviteSignOut: string;
@@ -5168,23 +5171,30 @@ interface Strings {
         readonly yearly: string;
         readonly choose: (plan: string) => string;
         readonly switchTo: (plan: string) => string;
+        readonly switchMonthly: string;
+        readonly switchYearly: string;
         readonly current: string;
         readonly manage: string;
         readonly taxNote: string;
         readonly trialTitle: (days: number) => string;
         readonly trialBody: (date: string) => string;
         readonly trialBodyBillsNow: (date: string) => string;
-        readonly lapsedTitle: string;
+        readonly lapsedTrial: string;
+        readonly lapsedPayment: string;
+        readonly lapsedPlan: string;
         readonly lapsedBody: string;
         readonly pastDueTitle: string;
         readonly pastDueBody: string;
         readonly activeTitle: (plan: string) => string;
         readonly activeBody: string;
+        readonly endingBody: (date: string) => string;
         readonly complimentary: string;
         readonly seatsLabel: string;
         readonly seats: (count: number) => string;
         readonly renewsLabel: string;
         readonly endsLabel: string;
+        readonly trialEndedLabel: string;
+        readonly planEndedLabel: string;
         readonly loading: string;
         readonly loadError: string;
         readonly checkoutError: string;
@@ -5201,6 +5211,7 @@ interface Strings {
         readonly status: {
             readonly trial: string;
             readonly active: string;
+            readonly ending: string;
             readonly past_due: string;
             readonly lapsed: string;
         } & Labels;

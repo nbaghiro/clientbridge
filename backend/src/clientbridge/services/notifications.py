@@ -295,9 +295,9 @@ def invite_link(token: str) -> str:
     return f"{get_settings().web_base_url}/accept-invite?token={token}"
 
 
-def plan_link() -> str:
+def plan_link(query: str = "") -> str:
     """The owner's plan page in the web app."""
-    return f"{get_settings().web_base_url}/setup/security"
+    return f"{get_settings().web_base_url}/setup/security{query}#plan"
 
 
 def clients_link() -> str:

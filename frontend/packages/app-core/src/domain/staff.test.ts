@@ -488,4 +488,30 @@ describe("useAcceptInvite", () => {
         });
         expect(result.current.held).toBeNull();
     });
+
+    it.each([
+        ["plan_required", 402, "paused"],
+        ["seat_limit", 409, "full"],
+    ])("words a refused join for the person invited (%s)", async (code, status, problem) => {
+        const joined = vi.fn();
+        const refusing: ApiLike = {
+            ...api,
+            post: <T>(path: string) =>
+                path.endsWith("/accept")
+                    ? Promise.reject(Object.assign(new Error(code), { status, code }))
+                    : api.post<T>(path, {}),
+        };
+        const { result } = renderHook(() => useAcceptInvite(refusing, "tok", joined));
+        await waitFor(() => {
+            expect(result.current.preview).not.toBeNull();
+        });
+        act(() => {
+            result.current.accept();
+        });
+        await waitFor(() => {
+            expect(result.current.problem).toBe(problem);
+        });
+        expect(result.current.error).toBeNull();
+        expect(joined).not.toHaveBeenCalled();
+    });
 });

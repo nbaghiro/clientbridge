@@ -1,0 +1,129 @@
+appId: ${APP_ID}
+name: NATIVE-PLN-01 The phone shows the plan with nothing to buy, warns as the trial closes, and while paused says why, refuses a new invoice in words and still revokes an invite, until a plan starts
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript: helpers/plans-business.js
+- launchApp:
+      # the default "all" pulls the whole APK over adb to read its manifest, which can stall for minutes
+      permissions:
+          notifications: allow
+- extendedWaitUntil:
+      visible: "Today|Sign in"
+      timeout: 60000
+- runFlow:
+      when:
+          visible: "Today"
+      commands:
+          - tapOn: "Setup"
+          - scrollUntilVisible:
+                element: "Sign out"
+                direction: DOWN
+          - tapOn: "Sign out"
+          - extendedWaitUntil:
+                visible: "Sign in"
+                timeout: 30000
+- tapOn: "you@business.ca"
+- inputText: ${output.plans.email}
+- tapOn: "••••••••"
+- eraseText
+- inputText: ${output.plans.password}
+- runFlow: helpers/sign-in.yaml
+- runFlow: helpers/decline-save-password.yaml
+- extendedWaitUntil:
+      visible: "Good .*, Plan"
+      timeout: 90000
+# fourteen days and nothing to pay with: plans are not sold in the app
+- assertNotVisible: ".*left in your free trial.*"
+- runFlow: helpers/open-plan.yaml
+- extendedWaitUntil:
+      visible: "14 days left in your free trial"
+      timeout: 30000
+- assertVisible: "Free trial"
+- assertVisible: "1 besides you"
+- assertNotVisible: "Choose .*|Payment method and invoices|Renews"
+- takeScreenshot: plan-trial
+- runFlow: helpers/leave-plan.yaml
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: trial
+          PAYLOAD: ${output.plans.business + " " + output.plans.email + " 47"}
+- extendedWaitUntil:
+      visible: "2 days left in your free trial\\."
+      timeout: 60000
+- takeScreenshot: plan-closing
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: trial
+          PAYLOAD: ${output.plans.business + " " + output.plans.email + " 0"}
+- extendedWaitUntil:
+      visible: "This business is paused\\. Records can be viewed but not changed\\."
+      timeout: 60000
+- runFlow: helpers/open-plan.yaml
+- extendedWaitUntil:
+      visible: "Your free trial has ended"
+      timeout: 30000
+- assertVisible: "Paused"
+- assertVisible: "Trial ended"
+- assertNotVisible: "Renews"
+- takeScreenshot: plan-paused
+- runFlow: helpers/leave-plan.yaml
+# a new invoice is refused where the owner pressed Send, without scrolling
+- tapOn: "Create"
+- tapOn: "Invoice.*"
+- runFlow:
+      file: helpers/pick-client.yaml
+      env:
+          NAME: "Rowan Plan Check"
+- runFlow:
+      file: helpers/add-from-catalog.yaml
+      env:
+          ITEM: "Trim and style"
+- tapOn: "Save draft"
+- extendedWaitUntil:
+      visible: "This business is paused\\. Choose a plan to make changes\\."
+      timeout: 30000
+- takeScreenshot: plan-invoice-refused
+- runFlow: helpers/close-sheet.yaml
+- extendedWaitUntil:
+      visible: "Close without saving\\?"
+      timeout: 15000
+- tapOn:
+      text: "Close"
+      below: "Close without saving\\?"
+# letting go of a seat is still the owner's
+- tapOn: "Setup"
+- tapOn: "Team & hours"
+- scrollUntilVisible:
+      element: "Revoke"
+      direction: DOWN
+      timeout: 60000
+      centerElement: true
+- tapOn: "Revoke"
+- extendedWaitUntil:
+      visible: "Revoke"
+      timeout: 15000
+- tapOn:
+      text: "Revoke"
+      index: 1
+- extendedWaitUntil:
+      notVisible: "Revoke"
+      timeout: 60000
+- takeScreenshot: plan-invite-revoked
+- runFlow: helpers/leave-plan.yaml
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: plan
+          PAYLOAD: ${output.plans.business + " active"}
+- extendedWaitUntil:
+      notVisible: "This business is paused.*"
+      timeout: 60000
+- runFlow: helpers/open-plan.yaml
+- extendedWaitUntil:
+      visible: "Team plan"
+      timeout: 30000
+- assertVisible: "Just you"
+- takeScreenshot: plan-active

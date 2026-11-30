@@ -233,7 +233,7 @@ function toFormDraft(form: FormDraftRow): FormDraft {
     };
 }
 
-type FormEditorError = "name-missing" | "no-fields" | "options-missing" | "save-failed";
+type FormProblem = "name-missing" | "no-fields" | "options-missing";
 
 export interface FormEditor {
     name: string;
@@ -252,7 +252,7 @@ export interface FormEditor {
     preview: PublicFormField[];
     dirty: boolean;
     busy: boolean;
-    error: FormEditorError | null;
+    error: string | null;
     problemKey: string | null;
     saved: boolean;
     save: () => void;
@@ -290,7 +290,7 @@ export function useFormEditor(
     const [fields, setFields] = useState<EditorField[]>(initial.fields);
     const [selectedKey, select] = useState<string | null>(null);
     const [dirty, setDirty] = useState(false);
-    const [problem, setProblem] = useState<FormEditorError | null>(null);
+    const [problem, setProblem] = useState<FormProblem | null>(null);
     const [problemKey, setProblemKey] = useState<string | null>(null);
     const [saved, setSaved] = useState(created);
     const action = useAsyncAction();
@@ -367,6 +367,7 @@ export function useFormEditor(
                     setDirty(false);
                     setSaved(true);
                 },
+                errorMessage: strings.forms.errors["save-failed"],
             },
         );
     };
@@ -432,7 +433,7 @@ export function useFormEditor(
         preview,
         dirty,
         busy: action.busy,
-        error: problem ?? (action.error === null ? null : "save-failed"),
+        error: problem === null ? action.error : strings.forms.errors[problem],
         problemKey,
         saved,
         save,
