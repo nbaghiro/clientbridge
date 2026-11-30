@@ -26,16 +26,15 @@ name: NATIVE-CFG-05 A product set up on the phone with its photo sells once and 
 - inputText: "24"
 - runFlow: { when: { visible: "Done" }, commands: [{ tapOn: "Done" }] }
 - assertVisible: ".*a sale · 58%"
-# the switch shares its label's name and follows it
+# the switch shares its label's name and sits right of the hint, which stays on screen when a scroll carries the label past the top
 - scrollUntilVisible:
-      element:
-          text: "Track stock"
-          index: 1
+      element: "Counts go down as you sell and back up on refunds and restocks."
       direction: DOWN
       centerElement: true
+      timeout: 60000
 - tapOn:
       text: "Track stock"
-      index: 1
+      rightOf: "Counts go down as you sell and back up on refunds and restocks."
 - runFlow: { file: helpers/type-field.yaml, env: { FIELD: "On hand now", VALUE: "3" } }
 - runFlow: { file: helpers/type-field.yaml, env: { FIELD: "Warn at", VALUE: "1" } }
 - scrollUntilVisible:
