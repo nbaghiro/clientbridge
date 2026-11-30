@@ -4,6 +4,12 @@ appId: ${APP_ID}
 - tapOn:
       id: "tab-today"
 - tapOn: "Setup"
+# a short screen leaves Account & plan under the fold
+- scrollUntilVisible:
+      element: "Account & plan"
+      direction: DOWN
+      centerElement: true
+      timeout: 60000
 - tapOn: "Account & plan"
 - scrollUntilVisible:
       element: "Team members"
