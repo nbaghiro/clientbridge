@@ -99,6 +99,14 @@ describe("headline", () => {
         expect(ending.detail).toBe(p.endingBody(day("2026-11-01T18:00:00Z")));
         expect(ending.intent).toBe("warning");
         expect(headline(state, zone, NOW).detail).toBe(p.activeBody);
+        const behind = { ...state, access: "past_due" as const, ends_at: "2026-11-01T18:00:00Z" };
+        const unpaid = headline(behind, zone, NOW);
+        expect([unpaid.title, unpaid.detail]).toEqual([
+            p.pastDueTitle,
+            p.endingBody(day("2026-11-01T18:00:00Z")),
+        ]);
+        expect(planTiers(behind, "month").map((t) => t.action)).toEqual([null, null]);
+        expect(headline({ ...behind, ends_at: null }, zone, NOW).detail).toBe(p.pastDueBody);
     });
 
     it("says why a paused business is paused and since when, never a renewal", () => {

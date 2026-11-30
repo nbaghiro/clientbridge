@@ -202,8 +202,8 @@ function switchLabel(
 }
 
 /** A live plan the owner canceled, which runs to its end and takes no change until that is undone. */
-function isEnding(state: Pick<PlanState, "access" | "managed" | "ends_at">): boolean {
-    return state.access === "active" && state.managed && state.ends_at !== null;
+function isEnding(state: Pick<PlanState, "managed" | "ends_at">): boolean {
+    return state.managed && state.ends_at !== null;
 }
 
 /** Both tiers at the chosen interval; a complimentary or ending plan has nothing to switch to. */
@@ -230,7 +230,7 @@ export function planTiers(
             state.plan === plan &&
             (complimentary || (state.managed && state.interval === interval)),
         action:
-            complimentary || (state.managed && state.ends_at !== null)
+            complimentary || isEnding(state)
                 ? null
                 : state.managed
                   ? switchLabel(state, plan, interval)
@@ -239,7 +239,7 @@ export function planTiers(
 }
 
 function statusLabel(state: PlanState): string {
-    return isEnding(state) ? p.status.ending : STATUS[state.access]();
+    return state.access === "active" && isEnding(state) ? p.status.ending : STATUS[state.access]();
 }
 
 const LAPSED: Record<PlanLapse, () => string> = {
@@ -305,7 +305,12 @@ export function headline(
                 facts,
             };
         case "past_due":
-            return { title: p.pastDueTitle, detail: p.pastDueBody, intent: "warning", facts };
+            return {
+                title: p.pastDueTitle,
+                detail: isEnding(state) && date !== null ? p.endingBody(date.value) : p.pastDueBody,
+                intent: "warning",
+                facts,
+            };
         case "active":
             if (isEnding(state) && date !== null)
                 return {

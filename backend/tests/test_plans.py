@@ -435,6 +435,20 @@ async def test_a_plan_set_to_end_takes_no_change_until_the_cancellation_is_undon
     assert gateway.plan_subscriptions[SUB].items == subscribed("team_year")
 
 
+async def test_a_plan_that_ended_before_its_webhook_has_no_cancellation_to_undo(
+    as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
+    await _subscribed(db, gateway, PlanItem("team_month"), status="canceled")
+    gateway.plan_subscriptions[SUB] = replace(
+        gateway.plan_subscriptions[SUB], ended_at=datetime(2030, 1, 20, tzinfo=UTC)
+    )
+    res = await as_owner.post(
+        "/v1/plan/change", json={"plan": "team", "interval": "year"}, headers=key()
+    )
+    assert res.status_code == 409 and res.json()["error"] == "plan_not_managed"
+    assert gateway.plan_item_keys == []
+
+
 async def test_a_change_is_replayed_after_the_plan_is_canceled(
     as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
 ) -> None:
@@ -1004,11 +1018,42 @@ async def test_a_retried_event_for_an_ended_subscription_keeps_the_adopted_one(
         PlanItem("team_month"), sub_id="sub_b", status="incomplete"
     )
     await _deliver(api, _event("customer.subscription.created", "sub_b"))
-    assert (await _business(db)).stripe_subscription_id == "sub_b"
+    assert (await _business(db)).stripe_subscription_id == SUB
+    gateway.plan_subscriptions["sub_b"] = _sub(PlanItem("team_month"), sub_id="sub_b")
+    await _deliver(api, _event("customer.subscription.updated", "sub_b", event_id="evt_paid"))
     await _deliver(api, _event("customer.subscription.updated", SUB, event_id="evt_retried"))
     business = await _business(db)
-    assert (business.stripe_subscription_id, business.plan_status) == ("sub_b", "lapsed")
+    assert (business.stripe_subscription_id, business.plan_status) == ("sub_b", "active")
     assert gateway.canceled_plan_subscriptions == []
+
+
+async def test_an_unpaid_resubscription_that_expires_still_says_why_the_plan_ended(
+    api: httpx.AsyncClient,
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    gateway: FakePaymentGateway,
+) -> None:
+    await _subscribed(db, gateway, PlanItem("team_month"), status="canceled")
+    await _set(db, plan=None, plan_status="lapsed")
+    gateway.plan_subscriptions[SUB] = replace(
+        gateway.plan_subscriptions[SUB],
+        payment_failed=True,
+        ended_at=datetime(2030, 1, 20, tzinfo=UTC),
+    )
+    gateway.plan_subscriptions["sub_b"] = _sub(
+        PlanItem("team_month"), sub_id="sub_b", status="incomplete"
+    )
+    await _deliver(api, _event("customer.subscription.created", "sub_b"))
+    gateway.plan_subscriptions["sub_b"] = replace(
+        gateway.plan_subscriptions["sub_b"],
+        status="incomplete_expired",
+        ended_at=datetime(2030, 3, 1, tzinfo=UTC),
+    )
+    await _deliver(api, _event("customer.subscription.updated", "sub_b"))
+    assert (await _business(db)).stripe_subscription_id == SUB
+    body = ok(await as_owner.get("/v1/plan")).json()
+    assert (body["access"], body["lapse"]) == ("lapsed", "payment_failed")
+    assert body["ends_at"].startswith("2030-01-20")
 
 
 async def _paid_but_unseen(

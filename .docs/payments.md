@@ -692,7 +692,7 @@ since Stripe refuses them on an account without one.
   seat item, and the app refuses a change (`plan_ending`) while a cancellation is scheduled, since the
   new items would be billed and still stop on its date. The portal schedules a cancellation by its date (`cancel_at`, with `cancel_at_period_end`
   false under flexible billing), which `GET /v1/plan` serves as `ends_at`; a lapsed business also gets
-  `lapse`, why it is paused: its trial ended, a payment failed or the plan was cancelled.
+  `lapse`, why it is paused: its trial ended, a payment failed or the plan was canceled.
 - Checkout turns adaptive pricing off, so an owner abroad is billed the CAD price rather than Stripe's
   conversion of it. Checkout, the portal and the emails return to `/setup/security#plan`.
 - State: `businesses.plan`, `plan_status`, `trial_ends_at` and the server-only `stripe_subscription_id`.

@@ -245,6 +245,10 @@ def _prices() -> list[PlanPriceOut]:
     ]
 
 
+def _scheduled_end(sub: PlanSubscription) -> bool:
+    return sub.cancel_at is not None or sub.cancel_at_period_end
+
+
 def _ends_at(sub: PlanSubscription) -> datetime | None:
     item = _plan_item(sub)
     period_end = item.current_period_end if item is not None and sub.cancel_at_period_end else None
@@ -431,8 +435,12 @@ class PlanService:
                 raise Conflict("this business has no plan to change", code="plan_not_managed")
             seats = await billed_seats(self.db, business.id, now)
             _assert_fits(choice.plan, seats)
+            current = await self.gateway.get_plan_subscription(subscription_id)
+            # ended in Stripe before its webhook arrived, so there is no cancellation to undo
+            if current.status in _ENDED or current.ended_at is not None:
+                raise Conflict("this business has no plan to change", code="plan_not_managed")
             # changed items would be billed as usual and still stop on the cancellation's date
-            if _ends_at(await self.gateway.get_plan_subscription(subscription_id)) is not None:
+            if _scheduled_end(current):
                 raise Conflict("this plan is set to end; undo that first", code="plan_ending")
             sub = await self.gateway.set_plan_items(
                 subscription_id,
@@ -572,10 +580,12 @@ async def _mirror(
         # a stale or retried event for a replaced subscription must not repoint the business
         if sub.status in _ENDED:
             return
-        if sub.status in _LIVE:
-            previous = await gateway.get_plan_subscription(current)
-            if previous.status not in _ENDED:
-                await gateway.cancel_plan_subscription(current)
+        # an unpaid Checkout (3DS) is adopted once live, so a lapse still reads from the old plan
+        if _STRIPE_STATUS.get(sub.status) not in _LIVE:
+            return
+        previous = await gateway.get_plan_subscription(current)
+        if previous.status not in _ENDED:
+            await gateway.cancel_plan_subscription(current)
     business.stripe_subscription_id = subscription_id
     if _mirrored_status(business, sub) is None:
         await db.flush()
