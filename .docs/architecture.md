@@ -201,8 +201,9 @@ which covers a lost enqueue. It claims work with a lease, sends after commit, an
 against callbacks. Known connection failures retry; uncertain acceptance or an expired in-flight lease
 becomes `ambiguous` and is not blindly resent. An outbound message's `status` follows its delivery:
 `sent` once accepted, `failed` when refused or unconfirmed, `delivered` from the provider's callback,
-and `queued` only while a retry is pending, so the synced inbox shows what happened. Admin email history
-distinguishes provider acceptance from delivery.
+and `queued` only while a retry is pending, so the synced inbox shows what happened. The send's own answer
+adds `unconfirmed`, so the composer asks staff to check before sending an ambiguous text again. Admin email
+history distinguishes provider acceptance from delivery.
 SMS uses the business's unique `sms_number` for outbound identity and inbound routing; a retired number
 cannot be reassigned to another business. Public abuse controls use Redis outside development.
 
@@ -1029,11 +1030,13 @@ payments.
 
 ### Messaging
 
-Each business texts from its own number, assigned in the admin console (CB-49). An inbound text goes to
-the business that owns the number it was sent to, and there to the one live client holding the sending
-phone (`messaging.route_inbound_sms`, through `scoped()`). An archived client still holds their number, so
-their replies, and their STOP, land on their thread. A text to an unassigned number, or from a phone no
-client holds, is recorded as unmatched, and STOP or START applies only to the business it was routed to.
+Each business texts from its own number, assigned with the admin command (CB-49); until then a text
+or a broadcast is refused with `sms_unassigned`. An inbound text goes to the business that owns the number it was sent to, and
+there to the one live client holding the sending phone (`messaging.route_inbound_sms`, through `scoped()`). A
+client has one thread, and first texts that race share it (`messaging.open_thread`). Pictures aren't stored;
+the message says how many attachments it had. An archived client still holds their number, so their replies,
+and their STOP, land on their thread. A text to an unassigned number, or from a phone no client holds, is
+recorded as unmatched, and STOP or START applies only to the business it was routed to.
 The SMS webhook checks `X-Twilio-Signature`, and production refuses to boot without `TWILIO_AUTH_TOKEN`.
 Phones are stored as E.164 (`core/phones.py` and app-core `normalizePhone` share one rule). Creating or
 editing a client with a phone another live client holds is refused with `phone_taken`, which names that
@@ -1049,7 +1052,7 @@ CANCEL, UNSUBSCRIBE) and ARRÊT all count, and STOP, STOP ALL and ARRÊT also ma
 emoji around them, while "Cancel?" or "End." stays a message. A START lifts the STOP but isn't a yes to
 offers. STOP is the only way a client opts out themselves; staff can
 also record a client's yes or no to offers, which is refused with `number_stopped` on a stopped number. A broadcast is
-refused until the business has a legal address and a public contact method.
+refused until the business has a legal address, a public contact method and a texting number.
 Broadcasts are sent by the job one recipient at a time, claimed with `SKIP LOCKED` and saved before and after
 each send, so delivery is at most once, and they wait during quiet hours (21:00 to 09:00 local). An inbound
 text or Connect message pushes to the business's active staff devices.

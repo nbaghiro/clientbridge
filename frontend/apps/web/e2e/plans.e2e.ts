@@ -6,7 +6,7 @@ import { addDays, combineDayAndTime, strings } from "@clientbridge/app-core/publ
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { freshPhone, newAccount } from "./support/auth";
 import { requireLocalMail } from "./support/evidence";
-import { openBusiness, signUp } from "./support/business";
+import { openBusiness, signUp, textingNumber } from "./support/business";
 import {
     apiBase,
     broadcastEvidence,
@@ -229,6 +229,7 @@ test("PLN-E2E-03 a lapsed trial blocks new work but still exports, settles, revo
         headers: headers(page),
     });
     expect(address.status(), await address.text()).toBe(200);
+    await textingNumber(businessId);
     const contact = await createContact(page, { consent: true, tags: ["regulars"] });
     const pending = await invite(page, runEmail(`front-desk-${randomUUID()}@example.ca`));
     expect(pending.status(), await pending.text()).toBe(201);

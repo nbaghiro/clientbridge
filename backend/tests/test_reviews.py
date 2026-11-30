@@ -91,6 +91,20 @@ async def test_request_creates_invitation_and_links_to_google(
     assert replay.json() == body and len(await review_texts(db)) == count and sms.sent == []
 
 
+async def test_the_preview_is_the_text_that_goes_out_with_its_link_filled_in(
+    as_owner: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    await _configure(db)
+    cid = await new_client(db)
+    await db.execute(update(Client).where(Client.id == cid).values(phone="+16045550288"))
+    loaded = await as_owner.get("/v1/previews/reviews/request", params={"client_id": cid})
+    preview = loaded.json()["text"]
+    sent = await as_owner.post("/v1/reviews/request", json={"client_id": cid})
+    assert sent.status_code == 201, sent.text
+    [text] = [message for message in await review_texts(db) if message.to == preview["to"]]
+    assert text.body == preview["body"].replace("…", GOOGLE) and GOOGLE in text.body
+
+
 async def test_request_waits_thirty_days_per_client(
     as_owner: httpx.AsyncClient, db: AsyncSession
 ) -> None:

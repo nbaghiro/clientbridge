@@ -217,6 +217,9 @@
     "api.textsStopped": {
         "message": "This client replied STOP, so they can’t be texted. Copy the link and share it another way."
     },
+    "api.noTextingNumber": {
+        "message": "Your business doesn't have a texting number yet, so nothing was sent. Contact support to get one."
+    },
     "api.numberStopped": {
         "message": "This number replied STOP. Texts come back on only when it replies START."
     },
@@ -7088,7 +7091,7 @@
         "message": "Sending"
     },
     "messaging.smsCount": {
-        "message": "{chars, number} characters · {segments, plural, one {# text} other {# texts}}",
+        "message": "{chars, plural, one {# character} other {# characters}} · {segments, plural, one {# text} other {# texts}}",
         "args": ["chars", "segments"]
     },
     "messaging.quickReplies": {
@@ -7158,6 +7161,18 @@
     "messaging.consentTexts": {
         "message": "Texts"
     },
+    "messaging.consentOffers": {
+        "message": "News and offers"
+    },
+    "messaging.textsState.on": {
+        "message": "On"
+    },
+    "messaging.textsState.off": {
+        "message": "Off"
+    },
+    "messaging.textsState.noNumber": {
+        "message": "No mobile number"
+    },
     "messaging.consentState.express": {
         "message": "Agreed"
     },
@@ -7197,6 +7212,9 @@
     "messaging.notDelivered": {
         "message": "Your message wasn't delivered. It's still here, so you can try again.",
         "description": "The provider refused a message the business sent; the conversation shows it as failed"
+    },
+    "messaging.unconfirmed": {
+        "message": "We couldn't confirm this text went out. Check with them before you send it again."
     },
     "broadcasts.subtitle": {
         "message": "Send news and offers to clients who agreed to hear from you."
@@ -7375,7 +7393,7 @@
         "args": ["n", "total"]
     },
     "broadcasts.smsCount": {
-        "message": "{chars, number} characters · {segments, plural, one {# text} other {# texts}}",
+        "message": "{chars, plural, one {# character} other {# characters}} · {segments, plural, one {# text} other {# texts}}",
         "args": ["chars", "segments"]
     },
     "broadcasts.errors.nameRequired": {

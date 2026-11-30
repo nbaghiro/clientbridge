@@ -387,7 +387,7 @@ async def test_unassigned_sms_does_not_create_a_challenge(
     business.sms_number = None
     await db.commit()
     response = await api.post(f"/book/{SLUG}/returning/request", json={"phone": "+16045550123"})
-    assert (response.status_code, response.json()["error"]) == (503, "sms_unassigned")
+    assert (response.status_code, response.json()["error"]) == (409, "sms_unassigned")
     assert list(await db.scalars(select(ReturningChallenge))) == []
     assert sms.sent == []
 

@@ -5,7 +5,6 @@ import {
     Animated,
     KeyboardAvoidingView,
     Modal as NativeModal,
-    Platform,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -90,10 +89,7 @@ export function Modal({
             animationType="fade"
             onRequestClose={onClose}
         >
-            <KeyboardAvoidingView
-                style={styles.fill}
-                behavior={Platform.OS === "ios" ? "padding" : undefined}
-            >
+            <KeyboardAvoidingView style={styles.fill} behavior="padding">
                 <View
                     style={[
                         styles.backdrop,

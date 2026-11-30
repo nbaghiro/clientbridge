@@ -71,21 +71,24 @@ async def sms_webhook(
     jobs: JobsDep,
     x_twilio_signature: Annotated[str, Header(alias="X-Twilio-Signature")] = "",
 ) -> Response:
-    form = parse_qsl((await request.body()).decode(), keep_blank_values=True)
+    form = parse_qsl((await request.body()).decode(errors="replace"), keep_blank_values=True)
     query = f"?{request.url.query}" if request.url.query else ""
     url = f"{get_settings().api_base_url.rstrip('/')}{request.url.path}{query}"
     if not valid_twilio_signature(auth_token, url, form, x_twilio_signature):
         return Response(status_code=401)
-    fields = dict(form)
+    # Postgres text can't hold a NUL
+    fields = {name: value.replace("\0", "") for name, value in form}
     sid = fields.get("MessageSid", "")
     if not sid:
         return Response(status_code=400)
+    media = fields.get("NumMedia", "")
     await process_inbound_sms(
         db,
         from_phone=fields.get("From", ""),
         to_phone=fields.get("To", ""),
         body=fields.get("Body", ""),
         message_sid=sid,
+        attachments=int(media) if media.isdecimal() else 0,
     )
     await send_queued(db, email, sms, push, jobs, inline=0)
     return Response(status_code=200)

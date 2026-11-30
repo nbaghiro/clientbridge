@@ -13,7 +13,7 @@ from clientbridge.models.messaging import Delivery
 from clientbridge.models.platform import Audit
 from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.schemas.deliveries import DELIVERY_PAYLOAD, SmsDelivery
-from tests.conftest import BIZ, Factory
+from tests.conftest import BIZ, Factory, FakeSmsSender
 from tests.helpers import replied_stop, unique_phone
 
 
@@ -88,7 +88,7 @@ async def _departed_at(db: AsyncSession, booking_id: str) -> datetime | None:
 
 
 async def test_staff_on_the_booking_sets_off_and_the_client_gets_a_text(
-    as_staff: httpx.AsyncClient, db: AsyncSession
+    as_staff: httpx.AsyncClient, db: AsyncSession, sms: FakeSmsSender
 ) -> None:
     bid = await _booking(db, "st_diego")
     res = await as_staff.post(f"/v1/bookings/{bid}/depart")
@@ -101,6 +101,7 @@ async def test_staff_on_the_booking_sets_off_and_the_client_gets_a_text(
     assert texts == [
         f"Diego from {business.name} expects to arrive around 10:00 a.m. and is on the way now."
     ]
+    assert [text.body for text in sms.sent] == texts
     audit = await db.scalar(
         select(Audit.action).where(Audit.entity_id == bid, Audit.action == "booking.depart")
     )

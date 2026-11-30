@@ -120,6 +120,29 @@ async def test_blank_broadcast_name_or_body_is_refused(
     assert out["name"] == "Promo"
 
 
+async def test_a_broadcast_needs_the_business_number_to_be_accepted_and_to_go_out(
+    as_owner: httpx.AsyncClient, db: AsyncSession, sms: FakeSmsSender
+) -> None:
+    await _audience(db)
+    now = await local_hour(db, 12)
+    unassigned = update(Business).where(Business.id == BIZ).values(sms_number=None)
+    number = await db.scalar(select(Business.sms_number).where(Business.id == BIZ))
+    out = ok(await as_owner.post("/v1/broadcasts", json=_promo())).json()
+    await db.execute(unassigned)
+    res = await as_owner.post("/v1/broadcasts", json=_promo())
+    assert (res.status_code, res.json()["error"]) == (409, "sms_unassigned")
+
+    await run_due_broadcasts(db, sms, FakeEmailSender(), FakePushSender(), now)
+    waiting = await db.scalar(select(Broadcast.status).where(Broadcast.id == out["id"]))
+    queued = await db.scalar(select(Message.id).where(Message.broadcast_id == out["id"]))
+    assert (waiting, queued, sms.sent) == ("sending", None, [])
+
+    await db.execute(update(Business).where(Business.id == BIZ).values(sms_number=number))
+    await run_due_broadcasts(db, sms, FakeEmailSender(), FakePushSender(), now)
+    assert await db.scalar(select(Broadcast.status).where(Broadcast.id == out["id"])) == "sent"
+    assert sorted(text.to for text in sms.sent) == ["+15145558000", "+15145558001"]
+
+
 async def _scheduled(db: AsyncSession, *, business_id: str = BIZ) -> str:
     broadcast = Broadcast(
         id=new_id("broadcast"),

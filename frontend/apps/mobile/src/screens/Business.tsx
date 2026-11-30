@@ -10,9 +10,10 @@ import {
 import { theme } from "@clientbridge/tokens/native";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
 import type { ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Button, confirm, Loading, Notice, Panel, Select, TextField } from "@clientbridge/ui";
 
+import { KeyboardRoom } from "../components/KeyboardRoom";
 import { api } from "../lib/api";
 import { pageUrl } from "../lib/config";
 
@@ -38,10 +39,7 @@ export function Business({ footer }: { footer?: ReactNode }) {
     }
 
     return (
-        <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-            style={styles.fill}
-        >
+        <KeyboardRoom>
             <ScrollView
                 style={styles.screen}
                 contentContainerStyle={styles.content}
@@ -136,12 +134,11 @@ export function Business({ footer }: { footer?: ReactNode }) {
                 </View>
                 {footer}
             </ScrollView>
-        </KeyboardAvoidingView>
+        </KeyboardRoom>
     );
 }
 
 const styles = StyleSheet.create({
-    fill: { flex: 1 },
     screen: { flex: 1 },
     content: { padding: 16 },
     note: {

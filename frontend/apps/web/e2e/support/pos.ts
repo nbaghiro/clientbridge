@@ -394,8 +394,10 @@ export async function stockProduct(
     return { id: item.id, name: product.name, sku };
 }
 
-/** A shop order of the case's own, paid by card and moved to ready through the desk's own steps. */
-export async function readyPickupOrder(page: Page): Promise<string> {
+/** A shop order of the case's own, paid by card and waiting to be prepared. */
+export async function paidPickupOrder(
+    page: Page,
+): Promise<{ order: string; client: ClientFixture }> {
     const client = await createClient(page);
     const product = await stockProduct(page, {
         name: `Slicker brush for ${client.name}`,
@@ -422,13 +424,21 @@ export async function readyPickupOrder(page: Page): Promise<string> {
     expect(opened.status(), await opened.text()).toBe(201);
     const order = ((await opened.json()) as { id: string }).id;
     expect(await cardPaid("pickup", order)).toEqual({ order, pickup_status: "unfulfilled" });
-    for (const status of ["preparing", "ready"]) {
-        const moved = await page.request.post(`${bookingApi()}/v1/orders/${order}/pickup`, {
-            headers: { Origin: origin },
-            data: { status },
-        });
-        expect(moved.status(), await moved.text()).toBe(200);
-    }
+    return { order, client };
+}
+
+/** Moves the order along through the desk's own steps. */
+export async function movePickup(page: Page, order: string, status: string): Promise<void> {
+    const moved = await page.request.post(`${bookingApi()}/v1/orders/${order}/pickup`, {
+        headers: { Origin: new URL(page.url()).origin },
+        data: { status },
+    });
+    expect(moved.status(), await moved.text()).toBe(200);
+}
+
+export async function readyPickupOrder(page: Page): Promise<string> {
+    const { order } = await paidPickupOrder(page);
+    for (const status of ["preparing", "ready"]) await movePickup(page, order, status);
     return order;
 }
 

@@ -208,6 +208,11 @@ msgstr "{business} has asked you to complete the form \"{form}\": {link}"
 msgid "gift_card_issued.body"
 msgstr "You've received a {amount} gift card from {business}. Code: {code}"
 
+msgid "inbound_message.attachments"
+msgid_plural "inbound_message.attachments"
+msgstr[0] "(Sent an attachment that can't be shown here)"
+msgstr[1] "(Sent {count} attachments that can't be shown here)"
+
 msgid "inbound_message.push"
 msgstr "Message from {client}: {body}"
 

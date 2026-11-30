@@ -6,15 +6,18 @@ import { strings } from "../strings";
 import {
     INBOX_SQL,
     type InboxThread,
+    MessageDrafts,
     resolveInboxTarget,
     segmentNote,
     textLengthError,
+    textsLabel,
     useConversation,
     useInbox,
+    useMarkThreadRead,
     useThreadComposer,
 } from "./messaging";
 
-const inboxRows = [
+let inboxRows = [
     { id: "th_ann", client_name: "Ann Lee", unread_count: 2, last_body: "Running late" },
     { id: "th_bo", client_name: "Bo Diaz", unread_count: 1, last_body: "See you then" },
     { id: "th_cy", client_name: "Cy Park", unread_count: 0, last_body: "Thanks Ann" },
@@ -85,6 +88,29 @@ describe("inbox navigation", () => {
 });
 
 afterEach(cleanup);
+
+/** A send held open until the test answers it, with a result or a failure. */
+function heldPost() {
+    const answers: ((answer: unknown) => void)[] = [];
+    const post = vi.fn().mockImplementation(
+        () =>
+            new Promise((resolve, reject) => {
+                answers.push((answer) => {
+                    if (answer instanceof Error) reject(answer);
+                    else resolve(answer);
+                });
+            }),
+    );
+    const settle = async (call: number, answer: unknown): Promise<void> => {
+        answers[call]?.(answer);
+        await Promise.resolve();
+    };
+    return { post, settle };
+}
+
+function renderComposer(api: ApiLike, drafts = new MessageDrafts(), clientId = "cl_1") {
+    return renderHook(() => useThreadComposer(api, clientId, drafts));
+}
 
 const thread: InboxThread = {
     id: "th_1",
@@ -170,7 +196,7 @@ it("retries a message with the same key after an ambiguous transport failure", a
         .mockRejectedValueOnce(new TypeError("lost response"))
         .mockResolvedValue({ status: "sent" });
     const api = apiWith(post);
-    const { result } = renderHook(() => useThreadComposer(api, thread));
+    const { result } = renderComposer(api);
     act(() => {
         result.current.setBody("Hello");
     });
@@ -204,7 +230,7 @@ it("keeps the draft and says so when the provider refused the message", async ()
         .fn()
         .mockResolvedValueOnce({ status: "failed" })
         .mockResolvedValue({ status: "sent" });
-    const { result } = renderHook(() => useThreadComposer(apiWith(post), thread));
+    const { result } = renderComposer(apiWith(post));
     act(() => {
         result.current.setBody("Hello");
     });
@@ -226,9 +252,254 @@ it("keeps the draft and says so when the provider refused the message", async ()
     expect(post.mock.calls[1]?.[2]).not.toEqual(post.mock.calls[0]?.[2]);
 });
 
+it("says when a failed text may have gone out, and what stops one, with the draft kept", async () => {
+    const refused = (code: string) => Object.assign(new Error(code), { status: 409, code });
+    const post = vi
+        .fn()
+        .mockResolvedValueOnce({ status: "failed", unconfirmed: true })
+        .mockRejectedValueOnce(refused("texts_stopped"))
+        .mockRejectedValueOnce(refused("sms_unassigned"));
+    const { result } = renderComposer(apiWith(post));
+    act(() => {
+        result.current.setBody("Hello");
+    });
+    for (const message of [
+        strings.messaging.unconfirmed,
+        strings.messaging.smsBlockedNew,
+        strings.api.noTextingNumber,
+    ]) {
+        act(() => {
+            result.current.submit();
+        });
+        await waitFor(() => {
+            expect(result.current.error).toBe(message);
+        });
+        expect(result.current.body).toBe("Hello");
+    }
+    act(() => {
+        result.current.setBody("Hello again");
+    });
+    expect(result.current.error).toBeNull();
+});
+
+describe("drafts", () => {
+    it("come back with the conversation and retry with the key they were first sent with", async () => {
+        const drafts = new MessageDrafts();
+        const post = vi
+            .fn()
+            .mockRejectedValueOnce(new TypeError("lost response"))
+            .mockResolvedValue({ status: "sent", unconfirmed: false });
+        const composer = (clientId: string) => renderComposer(apiWith(post), drafts, clientId);
+        const first = composer("cl_1");
+        act(() => {
+            first.result.current.setBody("Hello");
+        });
+        act(() => {
+            first.result.current.submit();
+        });
+        await waitFor(() => {
+            expect(first.result.current.error).toBe(strings.messaging.sendError);
+        });
+        first.unmount();
+        expect(composer("cl_2").result.current.body).toBe("");
+        const back = composer("cl_1");
+        expect(back.result.current.body).toBe("Hello");
+        act(() => {
+            back.result.current.submit();
+        });
+        await waitFor(() => {
+            expect(back.result.current.body).toBe("");
+        });
+        expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+        back.unmount();
+        expect(composer("cl_1").result.current.body).toBe("");
+    });
+
+    it("show as sending to a composer opened mid-send, and it gets the failure and the words", async () => {
+        const drafts = new MessageDrafts();
+        const { post, settle } = heldPost();
+        const left = renderComposer(apiWith(post), drafts);
+        act(() => {
+            left.result.current.setBody("Hello");
+        });
+        act(() => {
+            left.result.current.submit();
+        });
+        left.unmount();
+        const back = renderComposer(apiWith(post), drafts);
+        expect(back.result.current).toMatchObject({ body: "Hello", busy: true });
+        act(() => {
+            back.result.current.submit();
+        });
+        expect(post).toHaveBeenCalledTimes(1);
+        await act(() => settle(0, new TypeError("lost response")));
+        expect(back.result.current).toMatchObject({
+            body: "Hello",
+            busy: false,
+            error: strings.messaging.sendError,
+        });
+        act(() => {
+            back.result.current.submit();
+        });
+        expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+        await act(() => settle(1, { status: "sent", unconfirmed: false }));
+        expect(back.result.current).toMatchObject({ body: "", busy: false, error: null });
+    });
+
+    it("keep the warning that a text may have gone out until they change", async () => {
+        const drafts = new MessageDrafts();
+        const post = vi.fn().mockResolvedValue({ status: "failed", unconfirmed: true });
+        const left = renderComposer(apiWith(post), drafts);
+        act(() => {
+            left.result.current.setBody("Hello");
+        });
+        act(() => {
+            left.result.current.submit();
+        });
+        await waitFor(() => {
+            expect(left.result.current.error).toBe(strings.messaging.unconfirmed);
+        });
+        left.unmount();
+        const back = renderComposer(apiWith(post), drafts);
+        expect(back.result.current).toMatchObject({
+            body: "Hello",
+            error: strings.messaging.unconfirmed,
+        });
+        act(() => {
+            back.result.current.setBody("Did you get my text?");
+        });
+        expect(back.result.current.error).toBeNull();
+    });
+
+    it("take a second send while the first is out only to another client, each with its own key", async () => {
+        const drafts = new MessageDrafts();
+        const { post, settle } = heldPost();
+        const send = (clientId: string, body: string) => {
+            const view = renderComposer(apiWith(post), drafts, clientId);
+            act(() => {
+                view.result.current.setBody(body);
+            });
+            act(() => {
+                view.result.current.submit();
+            });
+            return view;
+        };
+        send("cl_1", "First").unmount();
+        const second = send("cl_2", "Second");
+        await act(() => settle(0, { status: "sent", unconfirmed: false }));
+        await act(() => settle(1, new TypeError("lost response")));
+        act(() => {
+            second.result.current.submit();
+        });
+        expect(post.mock.calls[2]).toEqual(post.mock.calls[1]);
+    });
+
+    it("follow a client merged into another, but not over words already written there", () => {
+        const drafts = new MessageDrafts();
+        const write = (clientId: string, body: string) => {
+            drafts.change(drafts.entry(clientId), { body });
+        };
+        write("cl_gone", "Hello");
+        drafts.move("cl_gone", "cl_kept");
+        expect(drafts.entry("cl_kept").draft.body).toBe("Hello");
+        write("cl_other", "Never mind");
+        drafts.move("cl_other", "cl_kept");
+        expect(drafts.entry("cl_kept").draft.body).toBe("Hello");
+        drafts.move("cl_unwritten", "cl_kept");
+        expect(drafts.entry("cl_kept").draft.body).toBe("Hello");
+    });
+
+    it("move when the inbox shows their thread under the client kept in a merge", () => {
+        const view = renderHook(() => useInbox());
+        const drafts = view.result.current.drafts;
+        drafts.change(drafts.entry("cl_th_ann"), { body: "Hello" });
+        const [ann] = inboxRows;
+        if (ann === undefined) throw new Error("no thread");
+        try {
+            inboxRows = [{ ...ann, client_id: "cl_kept" }, ...inboxRows.slice(1)];
+            view.rerender();
+            expect(drafts.entry("cl_kept").draft.body).toBe("Hello");
+            expect(drafts.entry("cl_th_ann").draft.body).toBe("");
+        } finally {
+            inboxRows = [ann, ...inboxRows.slice(1)];
+        }
+    });
+});
+
+it.each([
+    ["Hello and bring the leash", "and bring the leash"],
+    ["And one more thing", "And one more thing"],
+    ["Hello", ""],
+    ["  Hello  ", ""],
+])("leaves only unsent words when the box reads %j as a text goes out", async (box, left) => {
+    const { post, settle } = heldPost();
+    const { result } = renderComposer(apiWith(post));
+    act(() => {
+        result.current.setBody("Hello ");
+    });
+    act(() => {
+        result.current.submit();
+    });
+    act(() => {
+        result.current.setBody(box);
+    });
+    await act(() => settle(0, { status: "sent", unconfirmed: false }));
+    expect(result.current).toMatchObject({ body: left, busy: false });
+});
+
+it("adds a quick reply to typed words and swaps it for another quick reply", () => {
+    const { result } = renderComposer(apiWith(vi.fn()));
+    const [first, second] = strings.messaging.quickReplyOptions;
+    const choose = (key: string) => {
+        act(() => {
+            result.current.quickReply(key);
+        });
+    };
+    choose("0");
+    choose("1");
+    expect(result.current.body).toBe(second.text);
+    act(() => {
+        result.current.setBody("See you soon. ");
+    });
+    choose("0");
+    expect(result.current.body).toBe(`See you soon. ${first.text}`);
+    choose("1");
+    expect(result.current.body).toBe(`See you soon. ${second.text}`);
+});
+
+it("marks a thread read again once the connection is back, but not after a refusal", async () => {
+    vi.useFakeTimers();
+    const post = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("offline"))
+        .mockRejectedValueOnce(Object.assign(new Error("gone"), { status: 404 }))
+        .mockResolvedValue({});
+    const unread = { id: "th_1", unread_count: 1 };
+    const { unmount } = renderHook(() => {
+        useMarkThreadRead(apiWith(post), unread);
+    });
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(20_000);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls.map(([path]: unknown[]) => path)).toEqual([
+        "/v1/threads/th_1/read",
+        "/v1/threads/th_1/read",
+    ]);
+    unmount();
+    vi.useRealTimers();
+});
+
+it("tells a stopped number and a missing one from texts that can go out", () => {
+    const state = strings.messaging.textsState;
+    expect(textsLabel({ phone: "+12505550142" }, true)?.label).toBe(state.off);
+    expect(textsLabel({ phone: "+12505550142" }, false)?.label).toBe(state.on);
+    expect(textsLabel({ phone: null }, false)?.label).toBe(state.noNumber);
+    expect(textsLabel(null, false)).toBeNull();
+    expect(textsLabel(null, true)?.label).toBe(state.off);
+});
+
 it("refuses a text longer than the server takes, without sending it", () => {
     const post = vi.fn();
-    const { result } = renderHook(() => useThreadComposer(apiWith(post), thread));
+    const { result } = renderComposer(apiWith(post));
     act(() => {
         result.current.setBody("a".repeat(1001));
     });
@@ -256,7 +527,7 @@ describe("long texts", () => {
     it("still send from the composer while the note shows", async () => {
         const post = vi.fn().mockResolvedValue({ status: "sent" });
         const api = { post } as unknown as ApiLike;
-        const { result } = renderHook(() => useThreadComposer(api, thread));
+        const { result } = renderComposer(api);
         act(() => {
             result.current.setBody("a".repeat(600));
         });

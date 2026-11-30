@@ -22,9 +22,9 @@ name: Inbox tabs and payment access
 - assertNotVisible:
       id: tab-payments
 - scrollUntilVisible:
-      element: "View all"
+      element: "View payments"
       direction: DOWN
-- tapOn: "View all"
+- tapOn: "View payments"
 - assertVisible: "Search client or number"
 - tapOn: "Back|Go back|Navigate up"
 - assertVisible:
@@ -32,6 +32,10 @@ name: Inbox tabs and payment access
 - tapOn:
       id: tab-inbox
 - assertVisible: "Search name, pet or message"
+# other flows' conversations can push this one under the tab bar
+- tapOn: "Search name, pet or message"
+- inputText: "Tremblay"
+- pressKey: Enter
 - tapOn: "Amélie Tremblay.*"
 - assertVisible: "Client details"
 - tapOn:

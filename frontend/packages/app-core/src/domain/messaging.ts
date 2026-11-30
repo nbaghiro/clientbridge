@@ -3,9 +3,9 @@ import { usePeoplePhotos } from "./files";
 
 import { useBusinessQuery as useQuery } from "../hooks";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { type ApiLike, type Attempt, attemptKey, failureMessage } from "../api";
+import { type ApiLike, type Attempt, attemptKey, failedCode, failureMessage } from "../api";
 import {
     formatDate,
     formatDateTime,
@@ -26,6 +26,8 @@ import { type MarketingConsent, consentFor, smsSegments, useConsents } from "./b
 import { clientOption, mergeById, useClients } from "./clients";
 import { staffNameSql } from "./staff";
 import { useReplicaLoad } from "./sync";
+
+type Schemas = import("@clientbridge/api-client").components["schemas"];
 
 const m = strings.messaging;
 // TextBody in the backend's schemas/messaging.py, which counts code points after trimming
@@ -168,6 +170,57 @@ export function quickReplies(): { key: string; label: string; text: string }[] {
     return m.quickReplyOptions.map((q, i) => ({ key: String(i), label: q.label, text: q.text }));
 }
 
+interface Draft {
+    body: string;
+    sending: boolean;
+    error: string | null;
+}
+
+interface DraftEntry {
+    draft: Draft;
+    attempt: { current: Attempt | null };
+}
+
+/** What is being written to each client, its send and its failure, whichever composer is open. */
+export class MessageDrafts {
+    private readonly entries = new Map<string, DraftEntry>();
+    private readonly listeners = new Set<() => void>();
+
+    readonly subscribe = (listener: () => void): (() => void) => {
+        this.listeners.add(listener);
+        return () => {
+            this.listeners.delete(listener);
+        };
+    };
+
+    entry(clientId: string): DraftEntry {
+        const entry = this.entries.get(clientId) ?? {
+            draft: { body: "", sending: false, error: null },
+            attempt: { current: null },
+        };
+        this.entries.set(clientId, entry);
+        return entry;
+    }
+
+    change(entry: DraftEntry, change: Partial<Draft>): void {
+        entry.draft = { ...entry.draft, ...change };
+        this.notify();
+    }
+
+    /** Follows a client merged into another, unless something is already written to that one. */
+    move(from: string, to: string): void {
+        const moved = this.entries.get(from);
+        if (moved === undefined || this.entry(to).draft.body !== "") return;
+        this.entries.set(to, moved);
+        this.entries.delete(from);
+        this.notify();
+    }
+
+    private notify(): void {
+        for (const listener of this.listeners) listener();
+    }
+}
+
 interface InboxView {
     load: Load;
     threads: InboxThread[];
@@ -177,6 +230,7 @@ interface InboxView {
     q: string;
     setQ: (q: string) => void;
     unread: number;
+    drafts: MessageDrafts;
 }
 
 export function useInbox(): InboxView {
@@ -185,6 +239,15 @@ export function useInbox(): InboxView {
     const zone = useBusinessZone();
     const [filter, setFilter] = useState<InboxFilter>("all");
     const [q, setQ] = useState("");
+    const [drafts] = useState(() => new MessageDrafts());
+    const owners = useRef(new Map<string, string>());
+    useEffect(() => {
+        for (const row of rows.data) {
+            const owner = owners.current.get(row.id);
+            if (owner !== undefined && owner !== row.client_id) drafts.move(owner, row.client_id);
+            owners.current.set(row.id, row.client_id);
+        }
+    }, [rows.data, drafts]);
     const threads = useMemo(() => {
         const now = new Date();
         return rows.data.map((t) => ({
@@ -215,6 +278,7 @@ export function useInbox(): InboxView {
         q,
         setQ,
         unread: filtered.filter((t) => t.unread_count > 0).length,
+        drafts,
     };
 }
 
@@ -396,6 +460,18 @@ export function consentDetail(c: MarketingConsent, zone: string): string | null 
     return null;
 }
 
+/** Whether texts to the client can go out, which a STOP decides and consent to offers doesn't. */
+export function textsLabel(
+    client: { phone: string | null } | null,
+    stopped: boolean,
+): { label: string; intent: Intent } | null {
+    if (stopped) return { label: m.textsState.off, intent: "danger" };
+    if (client === null) return null;
+    return client.phone === null
+        ? { label: m.textsState.noNumber, intent: "neutral" }
+        : { label: m.textsState.on, intent: "success" };
+}
+
 export function consentLabel(c: MarketingConsent): { label: string; intent: Intent } {
     switch (c.state) {
         case "express":
@@ -413,40 +489,62 @@ function markThreadRead(api: ApiLike, threadId: string): Promise<unknown> {
     return api.post(`/v1/threads/${threadId}/read`, {});
 }
 
-/** Marks the open thread read on open, and again when new inbound messages arrive. */
+const READ_RETRY_MS = 15_000;
+
+/** Marks the open thread read on open and as messages arrive, trying again once back online. */
 export function useMarkThreadRead(
     api: ApiLike,
     thread: { id: string; unread_count: number },
 ): void {
     useEffect(() => {
-        if (thread.unread_count > 0) markThreadRead(api, thread.id).catch(() => undefined);
+        if (thread.unread_count === 0) return undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let open = true;
+        const mark = (): void => {
+            markThreadRead(api, thread.id).catch((failure: unknown) => {
+                if (open && isConnectionFailure(failure)) timer = setTimeout(mark, READ_RETRY_MS);
+            });
+        };
+        mark();
+        return () => {
+            open = false;
+            clearTimeout(timer);
+        };
     }, [api, thread.id, thread.unread_count]);
 }
 
-class NotDelivered extends Error {}
+class NotDelivered extends Error {
+    constructor(readonly unconfirmed: boolean) {
+        super();
+    }
+}
 
 async function sendMessage(
     api: ApiLike,
     input: { client_id: string; body: string; booking_id?: string },
     attempt: { current: Attempt | null },
 ): Promise<void> {
-    const sent = await api.post<{ status: string }>("/v1/messages", input, {
+    const sent = await api.post<Schemas["SentMessageOut"]>("/v1/messages", input, {
         idempotencyKey: attemptKey(attempt, input),
     });
     if (sent.status === "failed") {
         // the failed message is recorded, so trying again is a new message rather than a replay
         attempt.current = null;
-        throw new NotDelivered();
+        throw new NotDelivered(sent.unconfirmed);
     }
 }
 
 function sendFailure(e: unknown): string {
-    return e instanceof NotDelivered ? m.notDelivered : failureMessage(e, m.sendError);
+    if (e instanceof NotDelivered) return e.unconfirmed ? m.unconfirmed : m.notDelivered;
+    // the shared reason offers a link to copy, which a conversation has none of
+    if (failedCode(e) === "texts_stopped") return m.smsBlockedNew;
+    return failureMessage(e, m.sendError);
 }
 
 export interface ThreadComposer {
     body: string;
     setBody: (v: string) => void;
+    quickReply: (key: string) => void;
     busy: boolean;
     error: string | null;
     submit: () => void;
@@ -457,34 +555,76 @@ export interface ThreadComposer {
     canSend: boolean;
 }
 
-export function useThreadComposer(api: ApiLike, thread: InboxThread): ThreadComposer {
-    const [body, setBody] = useState("");
-    const { busy, error, setError, run } = useAsyncAction();
-    const attempt = useRef<Attempt | null>(null);
-    const smsBlocked = thread.textsOff;
+/** Words added while a text was sending belong to the next one; the sent ones don't go again. */
+function unsent(written: string, sent: string): string {
+    const typed = written.trimStart();
+    return typed.startsWith(sent) ? typed.slice(sent.length).trimStart() : written;
+}
+
+async function sendDraft(
+    api: ApiLike,
+    drafts: MessageDrafts,
+    clientId: string,
+    onSent: (() => void) | undefined,
+): Promise<void> {
+    const entry = drafts.entry(clientId);
+    const body = entry.draft.body.trim();
+    drafts.change(entry, { sending: true, error: null });
+    try {
+        await sendMessage(api, { client_id: clientId, body }, entry.attempt);
+    } catch (failure) {
+        drafts.change(entry, { sending: false, error: sendFailure(failure) });
+        return;
+    }
+    entry.attempt.current = null;
+    drafts.change(entry, { sending: false, body: unsent(entry.draft.body, body) });
+    onSent?.();
+}
+
+/** The typed words with the canned reply after them, in place of one already there. */
+function withReply(body: string, key: string): string {
+    const replies = quickReplies();
+    const reply = replies.find((q) => q.key === key)?.text ?? "";
+    const typed = body.trim();
+    const canned = replies.find((q) => typed.endsWith(q.text))?.text ?? "";
+    const own = typed.slice(0, typed.length - canned.length).trimEnd();
+    return own === "" ? reply : strings.common.twoSentences(own, reply);
+}
+
+/** The reply box for a client, with or without a thread yet; `drafts` keeps what isn't sent. */
+export function useThreadComposer(
+    api: ApiLike,
+    clientId: string,
+    drafts: MessageDrafts,
+    onSent?: () => void,
+): ThreadComposer {
+    const consents = useConsents();
+    const { body, sending, error } = useSyncExternalStore(
+        drafts.subscribe,
+        () => drafts.entry(clientId).draft,
+    );
+    const smsBlocked = consents.stopped.has(clientId);
     const canSend = !smsBlocked && body.trim().length > 0;
+    const setBody = (text: string): void => {
+        drafts.change(drafts.entry(clientId), { body: text, error: null });
+    };
     return {
         body,
         setBody,
-        busy,
+        quickReply: (key) => {
+            setBody(withReply(body, key));
+        },
+        busy: sending,
         error,
         submit: () => {
-            if (!canSend) return;
+            const entry = drafts.entry(clientId);
+            if (!canSend || entry.draft.sending) return;
             const tooLong = textLengthError(body);
             if (tooLong !== null) {
-                setError(tooLong);
+                drafts.change(entry, { error: tooLong });
                 return;
             }
-            run(
-                () => sendMessage(api, { client_id: thread.client_id, body: body.trim() }, attempt),
-                {
-                    onSuccess: () => {
-                        attempt.current = null;
-                        setBody("");
-                    },
-                    errorMessage: sendFailure,
-                },
-            );
+            sendDraft(api, drafts, clientId, onSent).catch(() => undefined);
         },
         segments: smsSegments(body),
         segmentNote: segmentNote(body),
@@ -528,7 +668,10 @@ export function useNewMessage(
             setError(null);
         },
         body,
-        setBody,
+        setBody: (text) => {
+            setBody(text);
+            setError(null);
+        },
         smsBlocked,
         segments: smsSegments(body),
         segmentNote: segmentNote(body),

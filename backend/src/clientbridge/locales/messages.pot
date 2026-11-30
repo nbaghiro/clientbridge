@@ -193,6 +193,11 @@ msgstr ""
 msgid "gift_card_issued.body"
 msgstr ""
 
+msgid "inbound_message.attachments"
+msgid_plural "inbound_message.attachments"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "inbound_message.push"
 msgstr ""
 

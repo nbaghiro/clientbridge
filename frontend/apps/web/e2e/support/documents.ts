@@ -2,11 +2,12 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { formatPhone, strings } from "@clientbridge/app-core/public";
+import { strings } from "@clientbridge/app-core/public";
 import { runUrl } from "@clientbridge/config/e2e/run";
 import { expect, type Page } from "@playwright/test";
 import { select } from "./db";
 import { type DocumentClient } from "./billing";
+import { type Preview, expectPreview } from "./messaging";
 
 export interface FormEvidence {
     id: string;
@@ -92,7 +93,7 @@ export async function sendToClient(
     action: string,
     path: "/v1/forms/send" | "/v1/contracts/send",
     client: DocumentClient,
-): Promise<{ id: string; token: string }> {
+): Promise<{ id: string; token: string; preview: Preview }> {
     const f = strings.forms;
     await page.getByRole("button", { name: action, exact: true }).click();
     const dialog = page.getByRole("dialog").filter({ hasText: f.sendBody });
@@ -101,10 +102,14 @@ export async function sendToClient(
         .getByRole("option")
         .filter({ has: page.getByText(client.name, { exact: true }) })
         .click();
+    const loaded = page.waitForResponse((response) =>
+        /^\/v1\/previews\/(forms|contracts)\/[^/]+\/send$/.test(new URL(response.url()).pathname),
+    );
     await dialog.getByRole("button", { name: f.sendLink, exact: true }).click();
     // nothing leaves until the owner checks what the client will get
     const review = page.getByRole("dialog", { name: strings.previews.title, exact: true });
-    await expect(review).toContainText(formatPhone(client.phone));
+    const preview = await expectPreview(review, await loaded);
+    expect(preview.text?.to).toBe(client.phone);
     const sending = page.waitForResponse(
         (response) =>
             new URL(response.url()).pathname === path && response.request().method() === "POST",
@@ -114,7 +119,7 @@ export async function sendToClient(
     expect(sent.status(), await sent.text()).toBe(201);
     await expect(dialog.getByText(f.sent(client.name), { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: f.done, exact: true }).click();
-    return (await sent.json()) as { id: string; token: string };
+    return { ...((await sent.json()) as { id: string; token: string }), preview };
 }
 
 export interface SavedFormQuestion {

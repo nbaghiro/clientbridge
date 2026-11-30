@@ -1,0 +1,8 @@
+appId: ${APP_ID}
+---
+- tapOn:
+      text: "Inbox"
+      below: "Messages"
+- extendedWaitUntil:
+      visible: "Search name, pet or message"
+      timeout: 30000

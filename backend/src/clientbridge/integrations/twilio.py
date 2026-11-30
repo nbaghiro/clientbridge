@@ -10,7 +10,7 @@ from typing import Protocol
 import httpx
 
 from clientbridge.core.config import get_settings
-from clientbridge.core.errors import AppError
+from clientbridge.core.errors import Conflict
 from clientbridge.core.phones import reserved_phone
 from clientbridge.integrations.http import http_session
 from clientbridge.integrations.resend import Email, EmailSender, SmtpEmailSender
@@ -34,9 +34,7 @@ class SmsSender(Protocol):
 def sender_number(number: str | None) -> str:
     """The business's assigned number; a text without one fails the same way on every transport."""
     if number is None:
-        raise AppError(
-            "business has no assigned SMS number", code="sms_unassigned", status_code=503
-        )
+        raise Conflict("business has no assigned SMS number", code="sms_unassigned")
     return number
 
 

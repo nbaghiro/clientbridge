@@ -10,10 +10,11 @@ import {
 import { theme } from "@clientbridge/tokens/native";
 import { StatusBar } from "expo-status-bar";
 import { type ReactNode, useEffect, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Lockup, Logo, Notice, Panel, Select, TextField } from "@clientbridge/ui";
 
+import { KeyboardRoom } from "../components/KeyboardRoom";
 import { api, identity } from "../lib/api";
 import { pageUrl } from "../lib/config";
 
@@ -34,10 +35,7 @@ function Start({
     return (
         <SafeAreaView style={styles.screen}>
             <StatusBar style="dark" />
-            <KeyboardAvoidingView
-                behavior={Platform.OS === "ios" ? "padding" : undefined}
-                style={styles.fill}
-            >
+            <KeyboardRoom>
                 <ScrollView
                     contentContainerStyle={styles.content}
                     keyboardShouldPersistTaps="handled"
@@ -58,7 +56,7 @@ function Start({
                         </Button>
                     </View>
                 </ScrollView>
-            </KeyboardAvoidingView>
+            </KeyboardRoom>
         </SafeAreaView>
     );
 }
@@ -196,7 +194,6 @@ export function OnboardingScreen({ onSignOut }: { onSignOut: () => void }) {
 
 const styles = StyleSheet.create({
     screen: { flex: 1, backgroundColor: c.bg },
-    fill: { flex: 1 },
     center: { alignItems: "center", justifyContent: "center", gap: 14 },
     settingUp: { color: c.muted, fontFamily: theme.fonts.ui, fontSize: 14 },
     content: { paddingHorizontal: 28, paddingVertical: 32 },

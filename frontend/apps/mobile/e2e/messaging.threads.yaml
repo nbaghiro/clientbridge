@@ -1,0 +1,202 @@
+appId: ${APP_ID}
+name: NATIVE-MSG-04 A text from the phone and the client's reply share one thread, a refused text keeps its draft and a retry sends it once, a deferred one is sent later, one never confirmed says so, and drafts wait while staff move between conversations
+tags:
+    - lane
+---
+- evalScript: ${output.phone = () => "867" + String(200 + Math.floor(Math.random() * 700)) + String(2000 + Math.floor(Math.random() * 7000))}
+- evalScript: ${output.tag = String(1000 + Math.floor(Math.random() * 9000))}
+- evalScript: "${output.writer = { name: 'Aada Winslow ' + output.tag, phone: output.phone() }}"
+- evalScript: "${output.refused = { name: 'Abel Marchetti ' + output.tag, phone: output.phone() }}"
+- evalScript: "${output.deferred = { name: 'Ada Fontaine ' + output.tag, phone: output.phone() }}"
+- evalScript: "${output.lost = { name: 'Agnes Holloway ' + output.tag, phone: output.phone() }}"
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/clients
+          BODY: ${JSON.stringify(output.writer)}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/clients
+          BODY: ${JSON.stringify(output.deferred)}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/clients
+          BODY: ${JSON.stringify(output.lost)}
+# a number set aside for fiction, which the test tier's mail server refuses like a carrier
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/clients
+          BODY: "${JSON.stringify({ name: output.refused.name, phone: '86755501' + String(10 + Math.floor(Math.random() * 90)) })}"
+- evalScript: ${output.refused.id = output.response.id}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-fault
+          PAYLOAD: ${output.deferred.phone + " defer"}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-fault
+          PAYLOAD: ${output.lost.phone + " lose"}
+- runFlow: helpers/owner.yaml
+- tapOn:
+      id: "tab-inbox"
+
+# the text held back first is sent by the worker's next sweeps while the rest of the flow runs
+- runFlow:
+      file: helpers/text-client.yaml
+      env:
+          NAME: ${output.deferred.name}
+          BODY: "Your kit is packed"
+- extendedWaitUntil:
+      visible: ".*Your kit is packed.*"
+      timeout: 60000
+- tapOn: ".*Your kit is packed.*"
+- extendedWaitUntil:
+      visible: ".*Hannah · Sending"
+      timeout: 30000
+- takeScreenshot: message-sending
+- runFlow: helpers/inbox-list.yaml
+
+- runFlow:
+      file: helpers/text-client.yaml
+      env:
+          NAME: ${output.lost.name}
+          BODY: "Gate code is 4471"
+- extendedWaitUntil:
+      visible: "We couldn't confirm this text went out.*"
+      timeout: 30000
+- assertVisible: ".*Gate code is 4471"
+- takeScreenshot: message-unconfirmed
+- tapOn: "Cancel"
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.lost.phone}
+          WORDS: "Gate code is 4471"
+- assertTrue: ${output.texts === 1}
+
+- runFlow:
+      file: helpers/text-client.yaml
+      env:
+          NAME: ${output.refused.name}
+          BODY: "Parking is behind the shop"
+- extendedWaitUntil:
+      visible: "Your message wasn't delivered. It's still here.*"
+      timeout: 30000
+- assertVisible: ".*Parking is behind the shop"
+- takeScreenshot: message-refused
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: PATCH
+          PATH: ${"/v1/clients/" + output.refused.id}
+          BODY: "${JSON.stringify({ phone: output.refused.phone })}"
+- tapOn: "Send message"
+- extendedWaitUntil:
+      visible: ".*Hannah · Not delivered"
+      timeout: 60000
+- extendedWaitUntil:
+      visible: ".*Hannah · Sent"
+      timeout: 30000
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.refused.phone}
+          WORDS: "Parking is behind the shop"
+- assertTrue: ${output.texts === 1}
+- runFlow: helpers/inbox-list.yaml
+
+- runFlow:
+      file: helpers/text-client.yaml
+      env:
+          NAME: ${output.writer.name}
+          BODY: "Maple is ready at 3"
+- extendedWaitUntil:
+      visible: ".*Maple is ready at 3.*"
+      timeout: 60000
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${output.writer.phone + " On my way"}
+- extendedWaitUntil:
+      visible: ".*On my way.*"
+      timeout: 60000
+- takeScreenshot: message-reply-unread
+- tapOn: ".*On my way.*"
+- extendedWaitUntil:
+      visible: ".*Hannah · Sent"
+      timeout: 30000
+- assertVisible: "Maple is ready at 3"
+- assertVisible: "On my way"
+- tapOn: "Reply by text.*"
+- inputText: "Ring the side bell."
+- tapOn: "Confirmed"
+- assertVisible: "(Reply by text )?Ring the side bell. Yes, you're all set. See you then."
+- runFlow: helpers/inbox-list.yaml
+- tapOn: ".*Parking is behind the shop.*"
+- extendedWaitUntil:
+      visible: "Client details"
+      timeout: 30000
+- assertNotVisible: ".*Ring the side bell.*"
+- runFlow: helpers/inbox-list.yaml
+# the draft also waits while another part of the inbox is open
+- tapOn: "Broadcasts"
+- extendedWaitUntil:
+      visible: "New broadcast"
+      timeout: 30000
+- tapOn: "Messages"
+- extendedWaitUntil:
+      visible: "Search name, pet or message"
+      timeout: 30000
+- tapOn: ".*On my way.*"
+- extendedWaitUntil:
+      visible: "(Reply by text )?Ring the side bell. Yes, you're all set. See you then."
+      timeout: 30000
+- tapOn: "Send"
+- extendedWaitUntil:
+      visible: "Ring the side bell. Yes, you're all set. See you then."
+      timeout: 60000
+- takeScreenshot: message-thread
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.writer.phone}
+          WORDS: "Maple is ready at 3"
+- assertTrue: ${output.texts === 1}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.writer.phone}
+          WORDS: "Ring the side bell. Yes, you're all set. See you then."
+- assertTrue: ${output.texts === 1}
+- runFlow: helpers/inbox-list.yaml
+
+- scrollUntilVisible:
+      element: ".*Your kit is packed.*"
+      direction: DOWN
+- tapOn: ".*Your kit is packed.*"
+- extendedWaitUntil:
+      visible: ".*Hannah · Sent"
+      timeout: 150000
+- takeScreenshot: message-deferred-sent
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.deferred.phone}
+          WORDS: "Your kit is packed"
+- assertTrue: ${output.texts === 1}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.lost.phone}
+          WORDS: "Gate code is 4471"
+- assertTrue: ${output.texts === 1}

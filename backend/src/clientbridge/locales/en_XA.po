@@ -193,6 +193,11 @@ msgstr "[{business} ĥåš åšķéð ýöû ţö çöɱþļéţé ţĥé ƒöŕ
 msgid "gift_card_issued.body"
 msgstr "[Ýöû'ṽé ŕéçéîṽéð å {amount} ĝîƒţ çåŕð ƒŕöɱ {business}. Çöðé: {code}~~~~~~~~~~~~~~~]"
 
+msgid "inbound_message.attachments"
+msgid_plural "inbound_message.attachments"
+msgstr[0] "[(Šéñţ åñ åţţåçĥɱéñţ ţĥåţ çåñ'ţ ƀé šĥöŵñ ĥéŕé)~~~~~~~~~~~~~~~~]"
+msgstr[1] "[(Šéñţ {count} åţţåçĥɱéñţš ţĥåţ çåñ'ţ ƀé šĥöŵñ ĥéŕé)~~~~~~~~~~~~~~~~]"
+
 msgid "inbound_message.push"
 msgstr "[Ṁéššåĝé ƒŕöɱ {client}: {body}~~~~~~]"
 

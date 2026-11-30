@@ -1,7 +1,7 @@
 from collections.abc import Collection, Sequence
 from datetime import datetime
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
@@ -155,6 +155,12 @@ async def record_text_reply(
     db: AsyncSession, business_id: str, client_id: str | None, number: str, *, stop: bool
 ) -> bool:
     """A STOP or START from the number, filed under its client if any; True when it changed."""
+    # one number's replies wait for each other, so a STOP sent twice is recorded once
+    await db.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(f"reply:{business_id}:{number}", 0))
+        )
+    )
     if await number_stopped(db, business_id, number) == stop:
         return False
     await record_consent(

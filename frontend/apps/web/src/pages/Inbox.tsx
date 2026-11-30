@@ -2,9 +2,11 @@ import {
     INBOX_FILTERS,
     type InboxSegmentKey,
     type InboxThread,
+    type MessageDrafts,
     type ThreadComposer,
     formatPhone,
     strings,
+    useClients,
     useConversation,
     useInbox,
     useMarkThreadRead,
@@ -133,6 +135,8 @@ function Messages({
     useEffect(() => {
         if (draftThread !== undefined) pick(draftThread.id);
     });
+    const thread = drafting === null ? open : null;
+    const writingTo = drafting ?? open?.client_id ?? null;
 
     return (
         <div>
@@ -222,7 +226,7 @@ function Messages({
                                             preview={t.last_body ?? ""}
                                             at={t.ago}
                                             unread={t.unread_count}
-                                            selected={t.id === open?.id}
+                                            selected={t.id === thread?.id}
                                             tag={rowFlag(t)}
                                             onPress={() => {
                                                 pick(t.id);
@@ -233,27 +237,21 @@ function Messages({
                             </Loaded>
                         </nav>
                     </aside>
-                    {open !== null ? (
+                    {writingTo !== null ? (
                         <>
-                            <Thread
-                                key={open.id}
-                                thread={open}
+                            <Conversation
+                                key={writingTo}
+                                clientId={writingTo}
+                                thread={thread}
+                                drafts={inbox.drafts}
                                 details={details}
                                 onDetails={setDetails}
                                 wide={wide}
                             />
-                            {wide ? (
-                                <ThreadDetails key={`details-${open.id}`} thread={open} />
+                            {wide && thread !== null ? (
+                                <ThreadDetails key={`details-${thread.id}`} thread={thread} />
                             ) : null}
                         </>
-                    ) : drafting !== null ? (
-                        <NewThread
-                            key={drafting}
-                            clientId={drafting}
-                            onSent={(sent) => {
-                                setSentTo(sent.name);
-                            }}
-                        />
                     ) : (
                         // No conversation opens on its own: someone may be looking at the screen too.
                         <section className="flex flex-1 items-center justify-center bg-bg/60 pb-16">
@@ -282,6 +280,38 @@ function Messages({
     );
 }
 
+/** One client's conversation, keyed by client so a draft outlives the thread it opens. */
+function Conversation({
+    clientId,
+    thread,
+    drafts,
+    details,
+    onDetails,
+    wide,
+}: {
+    clientId: string;
+    thread: InboxThread | null;
+    drafts: MessageDrafts;
+    details: boolean;
+    onDetails: (v: boolean) => void;
+    wide: boolean;
+}) {
+    const [sent, setSent] = useState(false);
+    const composer = useThreadComposer(api, clientId, drafts, () => {
+        setSent(true);
+    });
+    return (
+        <section className="flex min-w-0 flex-1 flex-col bg-bg">
+            {thread === null ? (
+                <NewThread clientId={clientId} sent={sent} blocked={composer.smsBlocked} />
+            ) : (
+                <Thread thread={thread} details={details} onDetails={onDetails} wide={wide} />
+            )}
+            <Composer composer={composer} />
+        </section>
+    );
+}
+
 function Thread({
     thread,
     details,
@@ -295,7 +325,6 @@ function Thread({
 }) {
     const photos = usePeoplePhotos();
     const conversation = useConversation(api, thread);
-    const composer = useThreadComposer(api, thread);
     useMarkThreadRead(api, thread);
     const end = useRef<HTMLDivElement>(null);
     const newest = conversation.days.at(-1)?.items.at(-1)?.id;
@@ -304,75 +333,72 @@ function Thread({
     }, [newest, thread.id]);
     return (
         <>
-            <section className="flex min-w-0 flex-1 flex-col bg-bg">
-                <div className="flex items-center gap-3 border-b border-line bg-surface px-5 py-3">
-                    <Avatar name={thread.title} src={photos.client(thread.client_id)} />
-                    <div className="min-w-0 flex-1">
-                        <h2 className="truncate font-display text-base font-bold text-ink">
-                            {thread.title}
-                        </h2>
-                        <p className="truncate text-xs text-muted">{formatPhone(thread.phone)}</p>
-                    </div>
-                    {wide ? null : (
+            <div className="flex items-center gap-3 border-b border-line bg-surface px-5 py-3">
+                <Avatar name={thread.title} src={photos.client(thread.client_id)} />
+                <div className="min-w-0 flex-1">
+                    <h2 className="truncate font-display text-base font-bold text-ink">
+                        {thread.title}
+                    </h2>
+                    <p className="truncate text-xs text-muted">{formatPhone(thread.phone)}</p>
+                </div>
+                {wide ? null : (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={() => {
+                            onDetails(true);
+                        }}
+                    >
+                        {s.details}
+                    </Button>
+                )}
+            </div>
+            {thread.textsOff ? (
+                <div className="mx-5 mt-4">
+                    <Notice tone="danger" banner>
+                        <span className="font-semibold">
+                            {s.textsOffTitle(thread.title.split(" ")[0] ?? "")}
+                        </span>{" "}
+                        {s.textsOffBody}
+                    </Notice>
+                </div>
+            ) : null}
+            <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4" aria-live="polite">
+                {conversation.earlier.show ? (
+                    <div className="flex flex-col items-center gap-2">
                         <Button
                             size="sm"
-                            variant="outline"
-                            onPress={() => {
-                                onDetails(true);
-                            }}
+                            variant="quiet"
+                            busy={conversation.earlier.busy}
+                            onPress={conversation.earlier.load}
                         >
-                            {s.details}
+                            {s.thread.showEarlier}
                         </Button>
-                    )}
-                </div>
-                {thread.textsOff ? (
-                    <div className="mx-5 mt-4">
-                        <Notice tone="danger" banner>
-                            <span className="font-semibold">
-                                {s.textsOffTitle(thread.title.split(" ")[0] ?? "")}
-                            </span>{" "}
-                            {s.textsOffBody}
-                        </Notice>
+                        {conversation.earlier.error !== null ? (
+                            <Notice tone="danger">{conversation.earlier.error}</Notice>
+                        ) : null}
                     </div>
                 ) : null}
-                <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4" aria-live="polite">
-                    {conversation.earlier.show ? (
-                        <div className="flex flex-col items-center gap-2">
-                            <Button
-                                size="sm"
-                                variant="quiet"
-                                busy={conversation.earlier.busy}
-                                onPress={conversation.earlier.load}
-                            >
-                                {s.thread.showEarlier}
-                            </Button>
-                            {conversation.earlier.error !== null ? (
-                                <Notice tone="danger">{conversation.earlier.error}</Notice>
-                            ) : null}
+                {conversation.days.map((day) => (
+                    <div key={day.label} className="space-y-3">
+                        <div className="flex items-center gap-3 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                            <span className="h-px flex-1 bg-line" />
+                            {day.label}
+                            <span className="h-px flex-1 bg-line" />
                         </div>
-                    ) : null}
-                    {conversation.days.map((day) => (
-                        <div key={day.label} className="space-y-3">
-                            <div className="flex items-center gap-3 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
-                                <span className="h-px flex-1 bg-line" />
-                                {day.label}
-                                <span className="h-px flex-1 bg-line" />
-                            </div>
-                            {day.items.map((item) => (
-                                <MessageBubble
-                                    key={item.id}
-                                    body={item.body}
-                                    direction={item.direction}
-                                    meta={item.meta}
-                                    failed={item.failed}
-                                />
-                            ))}
-                        </div>
-                    ))}
-                    <div ref={end} />
-                </div>
-                <Composer composer={composer} />
-            </section>
+                        {day.items.map((item) => (
+                            <MessageBubble
+                                key={item.id}
+                                body={item.body}
+                                direction={item.direction}
+                                meta={item.meta}
+                                failed={item.failed}
+                            />
+                        ))}
+                    </div>
+                ))}
+                <div ref={end} />
+            </div>
             <DetailView
                 open={details && !wide}
                 title={thread.title}
@@ -394,9 +420,7 @@ function Composer({ composer }: { composer: ThreadComposer }) {
                     label={s.quickReplies}
                     options={quickReplies()}
                     value={null}
-                    onChange={(k) => {
-                        composer.setBody(quickReplies().find((q) => q.key === k)?.text ?? "");
-                    }}
+                    onChange={composer.quickReply}
                 />
             )}
             <TextField
@@ -435,16 +459,17 @@ function Composer({ composer }: { composer: ThreadComposer }) {
 
 function NewThread({
     clientId,
-    onSent,
+    sent,
+    blocked,
 }: {
     clientId: string;
-    onSent: (sent: { clientId: string; name: string }) => void;
+    sent: boolean;
+    blocked: boolean;
 }) {
     const photos = usePeoplePhotos();
-    const msg = useNewMessage(api, onSent, clientId);
-    const name = msg.clients.find((c) => c.key === clientId)?.label ?? "";
+    const name = useClients().find((c) => c.id === clientId)?.name ?? "";
     return (
-        <section className="flex min-w-0 flex-1 flex-col bg-bg">
+        <>
             <div className="flex items-center gap-3 border-b border-line bg-surface px-5 py-3">
                 <Avatar name={name} src={photos.client(clientId)} />
                 <h2 className="min-w-0 flex-1 truncate font-display text-base font-bold text-ink">
@@ -452,40 +477,18 @@ function NewThread({
                 </h2>
             </div>
             <div className="flex flex-1 items-center justify-center px-5 pb-16">
-                <Empty icon="inbox" message={s.noMessagesYet(name)} />
+                {sent ? (
+                    <Notice tone="success">{s.sentNew(name)}</Notice>
+                ) : (
+                    <Empty icon="inbox" message={s.noMessagesYet(name)} />
+                )}
             </div>
-            <div className="space-y-2.5 border-t border-line bg-surface px-5 py-3">
-                {msg.smsBlocked ? <Notice tone="danger">{s.smsBlockedNew}</Notice> : null}
-                <TextField
-                    multiline
-                    rows={2}
-                    name={s.replyPlaceholder}
-                    value={msg.body}
-                    onChange={msg.setBody}
-                    placeholder={s.replyPlaceholder}
-                    disabled={msg.smsBlocked}
-                />
-                {msg.error !== null ? <Notice tone="danger">{msg.error}</Notice> : null}
-                {msg.segmentNote !== null ? <Notice tone="info">{msg.segmentNote}</Notice> : null}
-                <div className="flex flex-wrap items-center gap-3">
-                    {msg.body.length > 0 ? (
-                        <span className="text-xs text-muted">
-                            {s.smsCount(msg.segments.chars, msg.segments.segments)}
-                        </span>
-                    ) : null}
-                    <span className="ml-auto">
-                        <Button
-                            icon="send"
-                            busy={msg.busy}
-                            disabled={msg.smsBlocked}
-                            onPress={msg.submit}
-                        >
-                            {msg.busy ? s.sending : s.send}
-                        </Button>
-                    </span>
+            {blocked ? (
+                <div className="px-5 py-3">
+                    <Notice tone="danger">{s.smsBlockedNew}</Notice>
                 </div>
-            </div>
-        </section>
+            ) : null}
+        </>
     );
 }
 

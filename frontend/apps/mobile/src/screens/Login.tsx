@@ -7,7 +7,7 @@ import {
 import { theme } from "@clientbridge/tokens/native";
 import { StatusBar } from "expo-status-bar";
 import { type ReactNode, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, {
     Circle,
@@ -31,6 +31,7 @@ import {
     useTabletLayout,
 } from "@clientbridge/ui";
 
+import { KeyboardRoom } from "../components/KeyboardRoom";
 import { identity, openAuthSession } from "../lib/api";
 
 const c = theme.colors;
@@ -433,10 +434,7 @@ function Frame({ children }: { children: ReactNode }) {
     const form = (
         <SafeAreaView style={split ? styles.formPane : styles.screen}>
             <StatusBar style="dark" />
-            <KeyboardAvoidingView
-                behavior={Platform.OS === "ios" ? "padding" : undefined}
-                style={styles.fill}
-            >
+            <KeyboardRoom>
                 <ScrollView
                     contentContainerStyle={styles.content}
                     keyboardShouldPersistTaps="handled"
@@ -454,7 +452,7 @@ function Frame({ children }: { children: ReactNode }) {
                         {children}
                     </View>
                 </ScrollView>
-            </KeyboardAvoidingView>
+            </KeyboardRoom>
         </SafeAreaView>
     );
     if (!split) return form;
@@ -523,7 +521,6 @@ export function LoginScreen({
 
 const styles = StyleSheet.create({
     screen: { flex: 1, backgroundColor: c.bg },
-    fill: { flex: 1 },
     content: {
         flexGrow: 1,
         justifyContent: "center",

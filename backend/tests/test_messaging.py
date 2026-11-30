@@ -1,24 +1,41 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
+from clientbridge.core.db import SessionLocal
 from clientbridge.core.deps import Principal
 from clientbridge.core.ids import new_id
 from clientbridge.integrations.twilio import Sms
+from clientbridge.models.business import Business
 from clientbridge.models.clients import Client
 from clientbridge.models.messaging import Broadcast, Delivery, Message, Thread
+from clientbridge.models.platform import Audit, Webhook
 from clientbridge.models.scheduling import Booking
 from clientbridge.schemas.deliveries import SmsDelivery
 from clientbridge.schemas.messaging import MessageSend
-from clientbridge.services.consents import record_consent
+from clientbridge.services.consents import record_consent, record_text_reply
 from clientbridge.services.deliveries import dispatch, enqueue, run_deliveries, send_queued
-from clientbridge.services.messaging import MessageService, run_due_broadcasts, unread_count
+from clientbridge.services.messaging import (
+    MessageService,
+    open_thread,
+    process_inbound_sms,
+    run_due_broadcasts,
+    unread_count,
+)
 from tests.clock import FROZEN
-from tests.conftest import OWNER_USER, Factory, FakeEmailSender, FakePushSender, FakeSmsSender
+from tests.conftest import (
+    OWNER_USER,
+    Factory,
+    FailingSmsSender,
+    FakeEmailSender,
+    FakePushSender,
+    FakeSmsSender,
+)
 from tests.helpers import local_hour, new_client
 
 BIZ = "bz_birchbark"
@@ -57,6 +74,13 @@ async def _client_with_contact(db: AsyncSession, *, phone: str | None = None) ->
     await db.execute(update(Client).where(Client.id == cid).values(phone=phone))
     await db.flush()
     return cid
+
+
+def _provider_answer(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "https://api.twilio.com/Messages.json")
+    return httpx.HTTPStatusError(
+        str(status), request=request, response=httpx.Response(status, request=request)
+    )
 
 
 async def _thread_for(db: AsyncSession, cid: str) -> Thread | None:
@@ -98,6 +122,63 @@ async def test_second_message_reuses_thread(
     )
     assert len(threads) == 1
     assert len(sms.sent) == 2
+
+
+async def test_a_first_text_and_a_first_reply_that_race_share_one_thread(
+    db: AsyncSession,
+) -> None:
+    client = _active_client(name="First Thread", phone="+15145557431", tags=[])
+    client_id = client.id
+    async with SessionLocal() as setup:
+        setup.add(client)
+        await setup.commit()
+    opened = asyncio.Event()
+
+    async def first() -> str:
+        async with SessionLocal() as session:
+            thread = await open_thread(session, BIZ, client_id)
+            opened.set()
+            await asyncio.sleep(0.2)
+            await session.commit()
+            return thread.id
+
+    async def send() -> str:
+        await asyncio.wait_for(opened.wait(), 5)
+        async with SessionLocal() as session:
+            body = MessageSend(client_id=client_id, body="Ready at 3")
+            return (await MessageService(session, OWNER).send_message(body)).thread_id
+
+    async def reply() -> None:
+        await asyncio.wait_for(opened.wait(), 5)
+        async with SessionLocal() as session:
+            await process_inbound_sms(
+                session,
+                from_phone="+15145557431",
+                to_phone="+12365550190",
+                body="Thanks",
+                message_sid="SM_first_thread",
+            )
+
+    try:
+        thread_id, sent_on, _ = await asyncio.gather(first(), send(), reply())
+        async with SessionLocal() as check:
+            threads = await check.scalars(select(Thread.id).where(Thread.client_id == client_id))
+            assert list(threads) == [thread_id] == [sent_on]
+            bodies = await check.scalars(select(Message.body).where(Message.thread_id == thread_id))
+            assert sorted(body or "" for body in bodies) == ["Ready at 3", "Thanks"]
+    finally:
+        async with SessionLocal() as cleanup:
+            ids = select(Message.id).join(Thread).where(Thread.client_id == client_id)
+            found = list(await cleanup.scalars(ids))
+            keys = [Delivery.key.like(f"%:{found_id}%") for found_id in found]
+            if keys:
+                await cleanup.execute(delete(Delivery).where(or_(*keys)))
+            await cleanup.execute(delete(Audit).where(Audit.entity_id.in_(found)))
+            await cleanup.execute(delete(Webhook).where(Webhook.id == "twilio_SM_first_thread"))
+            await cleanup.execute(delete(Message).where(Message.id.in_(found)))
+            await cleanup.execute(delete(Thread).where(Thread.client_id == client_id))
+            await cleanup.execute(delete(Client).where(Client.id == client_id))
+            await cleanup.commit()
 
 
 async def test_missing_contact_is_422(as_owner: httpx.AsyncClient, db: AsyncSession) -> None:
@@ -149,6 +230,88 @@ async def test_failing_sender_marks_failed(
         await db.execute(select(Message.status).where(Message.id == res.json()["id"]))
     ).scalar_one()
     assert status == "failed"
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "unconfirmed"),
+    [
+        (_provider_answer(400), "failed", False),
+        (_provider_answer(429), "queued", False),
+        (_provider_answer(500), "failed", True),
+        (httpx.ConnectTimeout("no route"), "queued", False),
+        (httpx.ReadTimeout("no answer"), "failed", True),
+    ],
+)
+async def test_a_failed_send_says_whether_the_text_may_still_have_gone_out(
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    sms: FakeSmsSender,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    status: str,
+    unconfirmed: bool,
+) -> None:
+    cid = await _client_with_contact(db, phone="+15145551234")
+    monkeypatch.setattr(sms, "send", FailingSmsSender(failure).send)
+    key = {"Idempotency-Key": f"fail-{status}-{unconfirmed}"}
+    body = {"client_id": cid, "body": "Hi"}
+    first = await as_owner.post("/v1/messages", json=body, headers=key)
+    assert first.status_code == 200, first.text
+    assert (first.json()["status"], first.json()["unconfirmed"]) == (status, unconfirmed)
+    again = await as_owner.post("/v1/messages", json=body, headers=key)
+    assert again.json() == first.json()
+
+
+async def test_a_business_without_a_number_is_told_before_anything_is_recorded(
+    as_owner: httpx.AsyncClient, db: AsyncSession, sms: FakeSmsSender
+) -> None:
+    cid = await _client_with_contact(db, phone="+15145551234")
+    await db.execute(update(Business).where(Business.id == BIZ).values(sms_number=None))
+    res = await as_owner.post("/v1/messages", json={"client_id": cid, "body": "Hi"})
+    assert (res.status_code, res.json()["error"]) == (409, "sms_unassigned")
+    assert await _thread_for(db, cid) is None and sms.sent == []
+
+
+async def test_a_nul_in_a_sent_text_is_dropped(
+    as_owner: httpx.AsyncClient, db: AsyncSession, sms: FakeSmsSender
+) -> None:
+    cid = await _client_with_contact(db, phone="+15145551234")
+    res = await as_owner.post("/v1/messages", json={"client_id": cid, "body": "on\0 my way\0 "})
+    assert (res.status_code, res.json()["body"]) == (200, "on my way")
+    assert [text.body for text in sms.sent] == ["on my way"]
+    blank = await as_owner.post("/v1/messages", json={"client_id": cid, "body": "\0"})
+    assert blank.status_code == 422
+
+
+@pytest.mark.parametrize("change", [{"phone": None}, {"deleted_at": clock.now()}])
+async def test_a_repeat_after_the_client_changes_answers_with_the_text_that_went_out(
+    as_owner: httpx.AsyncClient, db: AsyncSession, sms: FakeSmsSender, change: dict[str, object]
+) -> None:
+    cid = await _client_with_contact(db, phone="+15145551234")
+    key = {"Idempotency-Key": "before-change"}
+    body = {"client_id": cid, "body": "Hi"}
+    first = await as_owner.post("/v1/messages", json=body, headers=key)
+    await db.execute(update(Client).where(Client.id == cid).values(**change))
+    again = await as_owner.post("/v1/messages", json=body, headers=key)
+    assert again.status_code == 200 and again.json() == first.json()
+    refused = await as_owner.post("/v1/messages", json=body)
+    assert refused.status_code == (422 if "phone" in change else 404)
+    assert len(sms.sent) == 1
+
+
+async def test_a_repeat_after_a_stop_answers_with_the_text_that_went_out(
+    as_owner: httpx.AsyncClient, db: AsyncSession, sms: FakeSmsSender
+) -> None:
+    cid = await _client_with_contact(db, phone="+15145551234")
+    key = {"Idempotency-Key": "before-stop"}
+    body = {"client_id": cid, "body": "Hi"}
+    first = await as_owner.post("/v1/messages", json=body, headers=key)
+    assert await record_text_reply(db, BIZ, cid, "+15145551234", stop=True)
+    again = await as_owner.post("/v1/messages", json=body, headers=key)
+    assert again.status_code == 200 and again.json() == first.json()
+    blocked = await as_owner.post("/v1/messages", json=body)
+    assert (blocked.status_code, blocked.json()["error"]) == (409, "texts_stopped")
+    assert len(sms.sent) == 1
 
 
 async def test_a_message_reaches_the_provider_only_after_its_command_commits(

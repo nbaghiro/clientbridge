@@ -1,0 +1,60 @@
+appId: ${APP_ID}
+name: NATIVE-MSG-05 Staff text a client from the phone under their own name, with broadcasts and the consent export closed to them
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- evalScript: ${output.phone = "867" + String(200 + Math.floor(Math.random() * 700)) + String(2000 + Math.floor(Math.random() * 7000))}
+- evalScript: ${output.name = "Aaron Castellano " + String(1000 + Math.floor(Math.random() * 9000))}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/clients
+          BODY: "${JSON.stringify({ name: output.name, phone: output.phone })}"
+- runFlow: helpers/owner.yaml
+- tapOn: "Setup"
+- scrollUntilVisible:
+      element: "Sign out"
+      direction: DOWN
+- tapOn: "Sign out"
+- extendedWaitUntil:
+      visible: "Sign in"
+      timeout: 30000
+- tapOn: "you@business.ca"
+- inputText: "diego+${E2E_NAMESPACE}@birchbark.example"
+- tapOn: "••••••••"
+- eraseText
+- inputText: "demo1234"
+- runFlow: helpers/sign-in.yaml
+- runFlow: helpers/decline-save-password.yaml
+- extendedWaitUntil:
+      visible: "Good .*, Diego"
+      timeout: 90000
+- tapOn:
+      id: "tab-inbox"
+- extendedWaitUntil:
+      visible: "Search name, pet or message"
+      timeout: 60000
+- assertNotVisible: "Broadcasts"
+- assertNotVisible: "Export consent log"
+- runFlow:
+      file: helpers/text-client.yaml
+      env:
+          NAME: ${output.name}
+          BODY: "Running ten minutes late"
+- extendedWaitUntil:
+      visible: ".*Running ten minutes late.*"
+      timeout: 60000
+- tapOn: ".*Running ten minutes late.*"
+- extendedWaitUntil:
+      visible: ".*Diego · Sent"
+      timeout: 30000
+- takeScreenshot: message-from-staff
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.phone}
+          WORDS: "Running ten minutes late"
+- assertTrue: ${output.texts === 1}

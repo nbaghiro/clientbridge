@@ -1,6 +1,13 @@
 import { randomUUID, createHmac } from "node:crypto";
-import { strings } from "@clientbridge/app-core/public";
-import { expect, type APIRequestContext, type Page, type APIResponse } from "@playwright/test";
+import { formatPhone, strings } from "@clientbridge/app-core/public";
+import {
+    expect,
+    type APIRequestContext,
+    type APIResponse,
+    type Locator,
+    type Page,
+    type Response,
+} from "@playwright/test";
 import { createClient, type ClientFixture } from "./clients";
 import { select } from "./db";
 import { requireLocalMail } from "./evidence";
@@ -8,6 +15,8 @@ import { navigate } from "./session";
 import { runUrl, demoPhone, runSetting } from "@clientbridge/config/e2e/run";
 import { freshPhone, textInbox, textsTo } from "./auth";
 import { execFile } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { demoPerson } from "@clientbridge/config/e2e/demo";
@@ -75,6 +84,36 @@ export async function composeMessage(page: Page, client: ClientFixture) {
     await option.click();
     return dialog;
 }
+export interface Preview {
+    recipient: string | null;
+    text: { to: string; body: string } | null;
+}
+
+/** The preview the review dialog loaded, shown whole before anything is sent. */
+export async function expectPreview(review: Locator, loaded: Response): Promise<Preview> {
+    expect(loaded.status(), await loaded.text()).toBe(200);
+    const preview = (await loaded.json()) as Preview;
+    const text = preview.text;
+    if (text === null) throw new Error("The preview shows no text");
+    await expect(review.getByText(strings.ui.review.to(preview.recipient ?? ""))).toBeVisible();
+    await expect(
+        review.getByText(strings.ui.review.textTo(formatPhone(text.to)), { exact: true }),
+    ).toBeVisible();
+    for (const line of text.body.split("\n").filter((part) => part.trim() !== ""))
+        await expect(review).toContainText(line);
+    return preview;
+}
+
+/** The one text its number got is the preview word for word, with a link it minted in place of "…". */
+export async function expectDelivered(request: APIRequestContext, preview: Preview): Promise<void> {
+    const { to, body } = preview.text ?? { to: "", body: "" };
+    await expect.poll(async () => (await textsTo(request, to)).length, { timeout: 30_000 }).toBe(1);
+    const [delivered] = await deliveredTexts(request, to);
+    expect(delivered?.to).toEqual([textInbox(to)]);
+    const words = body.split("…").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    expect(delivered?.text).toMatch(new RegExp(`^${words.join("[A-Za-z0-9_-]{16,}")}$`));
+}
+
 export interface DeliveredText {
     id: string;
     to: string[];
@@ -355,6 +394,7 @@ export interface InboundSms {
     to: string;
     body: string;
     sid?: string | null;
+    media?: number;
 }
 
 export async function postInboundSms(
@@ -367,6 +407,7 @@ export async function postInboundSms(
     const sid = sms.sid === undefined ? `SM${randomUUID().replaceAll("-", "")}` : sms.sid;
     const form: Record<string, string> = { From: sms.from, To: sms.to, Body: sms.body };
     if (sid !== null) form.MessageSid = sid;
+    if (sms.media !== undefined) form.NumMedia = String(sms.media);
     const url = `${base.replace(/\/$/, "")}/webhooks/sms`;
     const signature =
         signing === "valid"
@@ -377,6 +418,12 @@ export async function postInboundSms(
         headers: signing === "missing" ? {} : { "X-Twilio-Signature": signature },
     });
     return { response, sid };
+}
+
+/** Fails the run's next text to `phone` once: refused for now, or delivered with no confirmation. */
+export function failNextText(phone: string, fault: "defer" | "lose"): void {
+    const digits = phone.replace(/\D/g, "");
+    writeFileSync(join(runSetting("E2E_CARRIER_FAULTS"), digits), fault);
 }
 
 // The worker's send_deliveries cron fires at second 15 of every minute (tasks/worker.py).
