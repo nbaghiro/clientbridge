@@ -493,7 +493,13 @@ export interface PrintableRecord {
     tip_cents?: number;
     subtotal_cents: number;
     discount_cents?: number;
-    lines: { description: string; amount_cents: number; discount_cents?: number }[];
+    lines: {
+        description: string;
+        amount_cents: number;
+        discount_cents?: number;
+        optional?: boolean;
+        selected?: boolean;
+    }[];
     taxes: { code: string; rate_bps: number; cents: number }[];
 }
 
@@ -501,7 +507,10 @@ export interface PrintableRecord {
 export function printedRecord(record: PrintableRecord): { content: string[]; together: string[] } {
     const money = (cents: number): string => formatMoney(cents, record.currency);
     const total = money(record.total_cents + (record.tip_cents ?? 0));
-    const offLines = record.lines.reduce((sum, line) => sum + (line.discount_cents ?? 0), 0);
+    // an optional line counts only once chosen, as the app's totals count it
+    const offLines = record.lines
+        .filter((line) => line.optional !== true || line.selected === true)
+        .reduce((sum, line) => sum + (line.discount_cents ?? 0), 0);
     const off = offLines + (record.discount_cents ?? 0);
     const labels = strings.billing;
     return {

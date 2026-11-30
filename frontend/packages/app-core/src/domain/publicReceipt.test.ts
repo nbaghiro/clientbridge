@@ -242,13 +242,25 @@ describe("usePublicReceipt", () => {
         );
     });
 
-    it("falls back to the sale when the visit no longer has a receipt of its own", async () => {
-        const client = clientWith(() => Promise.reject(refused("visit_not_held")));
+    it.each(["visit_not_held", "visit_not_billed", "visit_unpaid", "visit_billed_elsewhere"])(
+        "falls back to the sale when the visit has no receipt of its own (%s)",
+        async (code) => {
+            const client = clientWith(() => Promise.reject(refused(code)));
+            const { result } = renderHook(() => usePublicReceipt(client, "tok", "bk_1"));
+            await waitFor(() => {
+                expect(result.current.status).toBe("ready");
+            });
+            expect(labels(result.current)).toEqual([p.forSale, p.issued, p.servedBy]);
+        },
+    );
+
+    it("keeps any other refusal of the visit instead of showing the sale", async () => {
+        const client = clientWith(() => Promise.reject(refused("visit_invoiced")));
         const { result } = renderHook(() => usePublicReceipt(client, "tok", "bk_1"));
         await waitFor(() => {
-            expect(result.current.status).toBe("ready");
+            expect(result.current.status).toBe("error");
         });
-        expect(labels(result.current)).toEqual([p.forSale, p.issued, p.servedBy]);
+        expect(client.getReceipt).not.toHaveBeenCalled();
     });
 
     it("reads as not found when the visit isn't on the sale", async () => {

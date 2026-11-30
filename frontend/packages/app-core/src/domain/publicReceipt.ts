@@ -280,7 +280,14 @@ interface PublicReceiptPage {
     businessLines: string[];
 }
 
-/** A client's receipt from its link; one shared for a visit prints as that visit's receipt. */
+const VISIT_REFUSALS = new Set([
+    "visit_not_held",
+    "visit_not_billed",
+    "visit_unpaid",
+    "visit_billed_elsewhere",
+]);
+
+/** A client's receipt from its link; one shared for a visit shows and prints as that visit's receipt. */
 export function usePublicReceipt(
     client: PublicReceiptClient,
     token: string,
@@ -293,7 +300,7 @@ export function usePublicReceipt(
                 return await client.getSaleVisitReceipt(key, visitId);
             } catch (e) {
                 // the visit no longer has a receipt of its own, but what was paid still does
-                if (failedCode(e)?.startsWith("visit_") !== true) throw e;
+                if (!VISIT_REFUSALS.has(failedCode(e) ?? "")) throw e;
                 return client.getReceipt(key);
             }
         },

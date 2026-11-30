@@ -4225,8 +4225,6 @@ interface Strings {
         readonly errorTitle: string;
         readonly errorBody: string;
         readonly title: (name: string) => string;
-        readonly sale: (n: string) => string;
-        readonly servedBy: (names: string) => string;
         readonly subtotal: string;
         readonly total: string;
         readonly tip: string;

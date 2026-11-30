@@ -11564,12 +11564,6 @@
     "publicReceipt.title": {
         "message": "[Ŕéçéîþţ ƒŕöɱ {name} one two]"
     },
-    "publicReceipt.sale": {
-        "message": "[Šåļé {n} one]"
-    },
-    "publicReceipt.servedBy": {
-        "message": "[Šéŕṽéð ƀý {names} one]"
-    },
     "publicReceipt.subtotal": {
         "message": "[Šûƀţöţåļ one]"
     },

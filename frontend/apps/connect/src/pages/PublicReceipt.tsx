@@ -5,14 +5,19 @@ import {
     strings,
     usePublicReceipt,
     formatParts,
-    formatList,
     printedTitle,
-    saleNumber,
     taxList,
     taxName,
 } from "@clientbridge/app-core/public";
 import { cssVar } from "@clientbridge/tokens";
-import { Button, DocTotals, PrintedDocument, StatusPill, usePrintSheet } from "@clientbridge/ui";
+import {
+    Button,
+    DocTotals,
+    KeyValueList,
+    PrintedDocument,
+    StatusPill,
+    usePrintSheet,
+} from "@clientbridge/ui";
 import { useParams, useSearchParams } from "react-router-dom";
 
 import { PublicDocument } from "../components/PublicDocument";
@@ -22,7 +27,7 @@ import { config } from "../config";
 const receipts = createPublicReceiptClient(config.apiUrl);
 const r = strings.publicReceipt;
 
-/** A client's receipt for a desk sale: what was bought, tax per code, the tip and how it was paid. */
+/** A client's receipt for a desk sale, or for one visit on it: the same facts, lines and totals it prints. */
 export function PublicReceipt() {
     const { token = "" } = useParams<{ token: string }>();
     const [query] = useSearchParams();
@@ -68,12 +73,7 @@ export function PublicReceipt() {
                     <div className="border-b border-line-soft bg-accent-weak px-6 py-5">
                         <div className="flex items-center justify-between gap-3">
                             <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                                {formatParts([
-                                    r.title(receipt.business_name),
-                                    receipt.number !== null
-                                        ? r.sale(saleNumber(receipt.number))
-                                        : null,
-                                ])}
+                                {r.title(receipt.business_name)}
                             </h2>
                             <StatusPill
                                 status={status}
@@ -83,18 +83,8 @@ export function PublicReceipt() {
                         <p className="mt-2 font-display text-4xl font-bold tabular-nums text-ink">
                             {formatMoney(paid, receipt.currency)}
                         </p>
-                        <p className="mt-1 text-sm text-muted">
-                            {formatParts([
-                                shortDate(receipt.created_at, receipt.timezone),
-                                receipt.client_name,
-                            ])}
-                        </p>
-                        {receipt.served_by.length > 0 ? (
-                            <p className="mt-0.5 text-sm text-muted">
-                                {r.servedBy(formatList(receipt.served_by, "unit"))}
-                            </p>
-                        ) : null}
                     </div>
+                    <KeyValueList rows={doc.meta} className="px-6" />
                     <ul className="divide-y divide-line-soft border-t border-line px-6">
                         {page.lines.map((l) => (
                             <li

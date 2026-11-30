@@ -242,17 +242,22 @@ test("DOC-E2E-14 the invoice, estimate and receipt pages print to PDF with the r
         strings.publicReceipt.print,
         false,
     );
+    const visitFacts = [
+        strings.printing.practitioner,
+        deskRecord.practitioner,
+        strings.printing.serviceDate,
+        longDate(deskRecord.visit_at, deskRecord.timezone),
+        strings.printing.service,
+        deskRecord.service,
+    ];
     expectCopy(deskCopy, "receipt", saleNumber(deskRecord.number), deskRecord, {
-        content: [
-            strings.printing.practitioner,
-            deskRecord.practitioner,
-            strings.printing.serviceDate,
-            longDate(deskRecord.visit_at, deskRecord.timezone),
-            strings.printing.service,
-            deskRecord.service,
-        ],
+        content: visitFacts,
     });
     expect(deskCopy.pages).toHaveLength(1);
+    // the page shows the visit's receipt it prints, not the sale's
+    const deskPage = page.getByRole("main");
+    for (const fact of visitFacts) await expect(deskPage).toContainText(fact);
+    await expect(deskPage).not.toContainText(strings.printing.servedBy);
 
     const visits = await select<{ token: string }>`
         SELECT manage_token AS token FROM bookings

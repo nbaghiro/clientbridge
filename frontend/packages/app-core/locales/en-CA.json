@@ -741,13 +741,16 @@
         "message": "Search client or number"
     },
     "billing.itemsTotal": {
-        "message": "Items"
+        "message": "Items",
+        "description": "Totals row on invoices, estimates and receipts that staff and clients see and print: what the items came to before any discount"
     },
     "billing.lineDiscounts": {
-        "message": "Line discounts"
+        "message": "Line discounts",
+        "description": "Totals row on invoices, estimates and receipts that staff and clients see and print: what came off individual items"
     },
     "billing.docDiscount": {
-        "message": "Discount"
+        "message": "Discount",
+        "description": "Totals row on invoices, estimates and receipts that staff and clients see and print: the discount on the whole bill, with its reason underneath"
     },
     "billing.discountTitle": {
         "message": "Discount"
@@ -12495,14 +12498,6 @@
     "publicReceipt.title": {
         "message": "Receipt from {name}",
         "args": ["name"]
-    },
-    "publicReceipt.sale": {
-        "message": "Sale {n}",
-        "args": ["n"]
-    },
-    "publicReceipt.servedBy": {
-        "message": "Served by {names}",
-        "args": ["names"]
     },
     "publicReceipt.subtotal": {
         "message": "Subtotal"
