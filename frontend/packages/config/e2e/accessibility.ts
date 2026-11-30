@@ -152,25 +152,25 @@ export async function unreadableHover(page: Page, scope = "main"): Promise<strin
     const seen: string[] = [];
     const low: string[] = [];
     // The page can re-render while it is measured, so each round marks the next button afresh.
-    for (let round = 0; ; round += 1) {
-        const next = await buttons.evaluateAll(
-            (els, { done, mark }) => {
-                for (const el of els) {
-                    const look = `${el.getAttribute("class") ?? ""}#${el.parentElement?.getAttribute("class") ?? ""}`;
-                    if (done.includes(look)) continue;
-                    el.setAttribute("data-hover-probe", mark);
-                    return {
-                        look,
-                        glyphOnly: !/[\p{L}\p{N}]/u.test(el.textContent),
-                        name: (el.getAttribute("aria-label") ?? el.textContent).trim().slice(0, 40),
-                    };
-                }
-                return null;
-            },
-            { done: seen, mark: String(round) },
-        );
+    for (;;) {
+        const next = await buttons.evaluateAll((els, done) => {
+            // only one button holds the mark, wherever an earlier page or round left it
+            for (const old of document.querySelectorAll("[data-hover-probe]"))
+                old.removeAttribute("data-hover-probe");
+            for (const el of els) {
+                const look = `${el.getAttribute("class") ?? ""}#${el.parentElement?.getAttribute("class") ?? ""}`;
+                if (done.includes(look)) continue;
+                el.setAttribute("data-hover-probe", "");
+                return {
+                    look,
+                    glyphOnly: !/[\p{L}\p{N}]/u.test(el.textContent),
+                    name: (el.getAttribute("aria-label") ?? el.textContent).trim().slice(0, 40),
+                };
+            }
+            return null;
+        }, seen);
         if (next === null) return low;
-        const button = page.locator(`${scope} button[data-hover-probe="${String(round)}"]`);
+        const button = page.locator(`${scope} button[data-hover-probe]`);
         let ratio: number;
         try {
             await button.scrollIntoViewIfNeeded({ timeout: 10_000 });
