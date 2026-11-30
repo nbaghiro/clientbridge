@@ -1914,10 +1914,10 @@ Money goes back correctly, every figure agrees with Stripe and the bank, tax is 
 
 1. Open a test inquiry.
    **Expect:** the owner is emailed and managers' phones get a push, Today asks for an answer and opens it under Disputes; no money moves.
-2. Escalate to a dispute and lose it.
-   **Expect:** the sale is unwound once; the document reads refunded; a part refund made during the inquiry fails.
-3. Lose a dispute on a part-used gift card.
-   **Expect:** only what it still holds is taken back; the rest is a loss.
+2. Make a part refund during the inquiry, then escalate it to a dispute and lose it.
+   **Expect:** the refund, still on its way to the client, is canceled by the dispute: staff are told not to return the money another way and the client gets no text. The sale is unwound once and the document reads refunded.
+3. Sell a gift card with the inquiry test card and spend part of it while the inquiry is open, then escalate the inquiry and lose the dispute.
+   **Expect:** the card pays as usual during the inquiry; once it escalates the card reads On hold and is refused; the lost dispute takes back only what the card still holds, and the spent part is a loss.
 4. Win a dispute.
    **Expect:** the funds come back and the dispute fee stays as Stripe keeps it; the document stays paid.
 5. Try to refund a payment under dispute.

@@ -100,11 +100,9 @@ WHERE p.status = 'succeeded' AND ${since("COALESCE(p.paid_at, p.created_at)")}
   AND (p.kind <> 'payment' OR COALESCE(o.source, '') <> 'online')
 UNION ALL
 SELECT 'rff-' || p.id,
-       CASE WHEN pp.dispute_status IN ('needs_response', 'under_review', 'lost')
-            THEN 'refund_disputed' ELSE 'refund_failed' END,
+       CASE p.status WHEN 'canceled' THEN 'refund_disputed' ELSE 'refund_failed' END,
        p.updated_at, p.client_id, c.name, p.amount_cents, NULL, NULL, NULL, p.parent_payment_id, NULL
 FROM payments p LEFT JOIN clients c ON c.id = p.client_id
-LEFT JOIN payments pp ON pp.id = p.parent_payment_id
 WHERE p.kind = 'refund' AND p.status IN ('failed', 'canceled') AND ${since("p.updated_at")}
 UNION ALL
 SELECT 'ord-' || o.id, 'order_new', o.paid_at, o.client_id, c.name, NULL, NULL, o.number,

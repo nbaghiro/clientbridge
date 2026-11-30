@@ -3810,6 +3810,7 @@ interface Strings {
             readonly inquiryTitle: string;
             readonly disputeDetail: (client: string, amount: string, due: string) => string;
             readonly disputeAction: string;
+            readonly walkIn: string;
             readonly filingTitle: string;
             readonly filingDetail: (amount: string, due: string) => string;
             readonly filingAction: string;

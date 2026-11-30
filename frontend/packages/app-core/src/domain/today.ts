@@ -416,7 +416,7 @@ export function disputeAttention(rows: DisputeDueRow[], zone: string): Attention
         icon: "shield",
         title: d.dispute_status === null ? a.inquiryTitle : a.disputeTitle,
         detail: a.disputeDetail(
-            d.client_name ?? strings.pos.desk.walkIn,
+            d.client_name ?? a.walkIn,
             formatMoney(d.amount_cents, BUSINESS_CURRENCY),
             formatMonthDay(parseTimestamp(d.dispute_respond_by), zone),
         ),

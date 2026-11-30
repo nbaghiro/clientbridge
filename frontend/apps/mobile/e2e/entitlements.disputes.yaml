@@ -51,13 +51,18 @@ tags:
       timeout: 60000
 - tapOn: "${output.name}"
 
-# both read On hold, and the package offers no session to use
+# each reads On hold in its own card, and the package offers no session to use
 - extendedWaitUntil:
       visible: "Hold pack ${output.tag}"
       timeout: 60000
+- scrollUntilVisible:
+      element: "Hold pack ${output.tag}"
+      direction: DOWN
+      centerElement: true
+# the pill sits in the card's header, to the right of its title
 - assertVisible:
       text: "On hold"
-      index: 1
+      rightOf: "Hold pack ${output.tag}"
 - assertNotVisible: "Use a session"
 - takeScreenshot: native-entitlements-on-hold
 - tapOn:
@@ -73,6 +78,9 @@ tags:
       element: "${output.code}"
       direction: DOWN
       centerElement: true
+- assertVisible:
+      text: "On hold"
+      rightOf: "${output.code}"
 - tapOn:
       text: "History"
       below: "${output.code}"

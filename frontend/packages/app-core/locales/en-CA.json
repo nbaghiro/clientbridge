@@ -11343,6 +11343,10 @@
     "today.attention.disputeAction": {
         "message": "Respond"
     },
+    "today.attention.walkIn": {
+        "message": "Walk-in",
+        "description": "Stands in for the client's name on a disputed payment that has no client."
+    },
     "today.attention.filingTitle": {
         "message": "Tax returns to file"
     },

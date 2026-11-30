@@ -2665,9 +2665,15 @@ describe("app-core SQL against the replica schema", () => {
                 "amount_cents",
             ),
         ).toEqual([{ at: "2026-06-26T16:00:00Z", ref_id: "pay_1", amount_cents: 500 }]);
-        // under an open or lost dispute the money went to the dispute, so it says so instead
-        for (const status of ["needs_response", "lost"]) {
+        // a refund the bank turned down stays a failure even while the payment is disputed
+        db.run("UPDATE payments SET dispute_status = 'needs_response' WHERE id = 'pay_1'");
+        expect(run("NOTIFICATION_FEED_SQL", since).find((r) => r.id === "rff-pay_r2")?.kind).toBe(
+            "refund_failed",
+        );
+        // a refund the dispute canceled is stored canceled, and says the dispute took it
+        for (const status of ["needs_response", "won"]) {
             db.run(`UPDATE payments SET dispute_status = '${status}' WHERE id = 'pay_1'`);
+            db.run("UPDATE payments SET status = 'canceled' WHERE id = 'pay_r2'");
             expect(
                 pick(
                     run("NOTIFICATION_FEED_SQL", since).filter((r) => r.id === "rff-pay_r2"),
@@ -2676,11 +2682,8 @@ describe("app-core SQL against the replica schema", () => {
                 ),
             ).toEqual([{ kind: "refund_disputed", ref_id: "pay_1" }]);
         }
-        db.run("UPDATE payments SET dispute_status = 'won' WHERE id = 'pay_1'");
-        expect(run("NOTIFICATION_FEED_SQL", since).find((r) => r.id === "rff-pay_r2")?.kind).toBe(
-            "refund_failed",
-        );
         db.run("UPDATE payments SET dispute_status = NULL WHERE id = 'pay_1'");
+        db.run("UPDATE payments SET status = 'failed' WHERE id = 'pay_r2'");
         expect(run("NOTIFICATION_FEED_SQL", since).find((r) => r.id === "ord-ord_web")?.at).toBe(
             "2026-06-24T09:00:00Z",
         );

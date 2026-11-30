@@ -349,7 +349,7 @@ describe("disputes on Today", () => {
             },
             expect.objectContaining({
                 title: a.inquiryTitle,
-                detail: a.disputeDetail(strings.pos.desk.walkIn, "$20.00", day),
+                detail: a.disputeDetail(a.walkIn, "$20.00", day),
                 refId: "pay_i",
             }),
         ]);
