@@ -103,11 +103,21 @@ onFlowComplete:
       centerElement: true
 - tapOn: "Revoke"
 - extendedWaitUntil:
-      visible: "Revoke"
+      visible: "The link in their email stops working.*"
       timeout: 15000
-- tapOn:
-      text: "Revoke"
-      index: 1
+# iOS keeps the row's Revoke behind the alert; Android's dialog hides it and shows only REVOKE
+- runFlow:
+      when:
+          platform: iOS
+      commands:
+          - tapOn:
+                text: "Revoke"
+                index: 1
+- runFlow:
+      when:
+          platform: Android
+      commands:
+          - tapOn: "REVOKE"
 - extendedWaitUntil:
       notVisible: "Revoke"
       timeout: 60000
