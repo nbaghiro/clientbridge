@@ -2570,6 +2570,50 @@ describe("app-core SQL against the replica schema", () => {
         expect(pick(moved, "id", "at", "ref_id")).toEqual([
             { id: "bkm-bk_1-2026-06-26T08:00:00Z", at: "2026-06-26T08:00:00Z", ref_id: "bk_1" },
         ]);
+        // a place in a class line was never a booking, so the bell neither announces nor cancels it
+        scoped("slots", [
+            {
+                id: "ss_line",
+                item_id: "it_cut",
+                staff_id: "st_amy",
+                starts_at: "2026-07-13T17:00:00Z",
+                ends_at: "2026-07-13T18:00:00Z",
+                capacity: 6,
+                status: "scheduled",
+            },
+        ]);
+        const seat = { ...request, slot_id: "ss_line", canceled_at: "2026-06-27T11:00:00Z" };
+        scoped("bookings", [
+            {
+                ...seat,
+                id: "bk_line",
+                status: "waitlisted",
+                waitlisted_at: TS,
+                canceled_at: null,
+            },
+            { ...seat, id: "bk_left", status: "canceled", waitlisted_at: TS },
+            { ...seat, id: "bk_seat", status: "canceled", waitlisted_at: TS, confirmed_at: TS },
+            // a request for a class seat was one for staff to answer, canceled or not
+            { ...seat, id: "bk_asked", status: "canceled" },
+        ]);
+        const classes = run(
+            "NOTIFICATION_FEED_SQL",
+            Array<string>(8).fill("2026-06-24T00:00:00.000Z"),
+        ).filter((r) => ["bk_line", "bk_left", "bk_seat", "bk_asked"].includes(String(r.ref_id)));
+        expect(classes.map((r) => [r.id, r.kind]).sort()).toEqual([
+            ["bk-bk_asked", "booking_request"],
+            ["bk-bk_seat", "booking_new"],
+            ["bkc-bk_asked", "booking_canceled"],
+            ["bkc-bk_seat", "booking_canceled"],
+        ]);
+        db.run("UPDATE bookings SET status = 'confirmed', confirmed_at = ? WHERE id = 'bk_line'", [
+            TS,
+        ]);
+        expect(
+            run("NOTIFICATION_FEED_SQL", Array<string>(8).fill("2026-06-24T00:00:00.000Z")).find(
+                (r) => r.id === "bk-bk_line",
+            )?.kind,
+        ).toBe("booking_new");
     });
 
     it("feeds the shell: the viewer, counts and setup progress", () => {
@@ -2692,6 +2736,13 @@ describe("app-core SQL against the replica schema", () => {
                 .map((r) => r.client_id)
                 .sort(),
         ).toEqual(["cl_ann", "cl_ben"]);
+        scoped("notification_reads", [
+            { id: "nrd_1", staff_id: "st_owner", seen_at: TS, read_ids: '["bk-bk_1"]' },
+        ]);
+        expect(run("READ_MARKS_SQL", ["st_owner"])).toEqual([
+            { seen_at: TS, read_ids: '["bk-bk_1"]' },
+        ]);
+        expect(run("READ_MARKS_SQL", ["st_cara"])).toEqual([]);
     });
 
     it("searches clients, upcoming bookings, invoices and active items", () => {

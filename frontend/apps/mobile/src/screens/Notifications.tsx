@@ -3,6 +3,7 @@ import { theme } from "@clientbridge/tokens/native";
 import { Button, Choice, Empty, ListRow, LoadFailed, Panel, Skeleton } from "@clientbridge/ui";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { api } from "../lib/api";
 import { useViewer } from "../lib/auth";
 import { useOpenLink } from "../lib/links";
 
@@ -11,7 +12,7 @@ const t = strings.notifications;
 
 /** The bell on a phone: the last week of what happened, grouped by day. */
 export function NotificationsScreen() {
-    const view = useNotifications(useViewer());
+    const view = useNotifications(api, useViewer());
     const openLink = useOpenLink();
 
     return (
@@ -71,10 +72,7 @@ export function NotificationsScreen() {
                                             }
                                             onPress={() => {
                                                 view.markRead(n.id);
-                                                openLink(
-                                                    n.link,
-                                                    n.kind === "message" ? n.refId : n.linkId,
-                                                );
+                                                openLink(n.link, n.linkId);
                                             }}
                                         />
                                     </View>

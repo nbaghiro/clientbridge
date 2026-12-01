@@ -234,7 +234,7 @@ async def waitlist_position(db: AsyncSession, booking: Booking) -> int | None:
     return int(ahead or 0) + 1
 
 
-def _awaiting_deposit(booking: Booking) -> bool:
+def awaiting_deposit(booking: Booking) -> bool:
     """An online request still on its deposit; the reaper releases it if the card never lands."""
     return (
         booking.status == "pending"
@@ -993,7 +993,7 @@ class BookingService:
                 await carry_crew(self.db, self.biz, booking, slot)
                 cmd.record("booking.reschedule", entity_type="booking", entity_id=booking.id)
             if data.status is not None and data.status != booking.status:
-                if data.status == "confirmed" and _awaiting_deposit(booking):
+                if data.status == "confirmed" and awaiting_deposit(booking):
                     raise Conflict(_DEPOSIT_UNPAID, code="deposit_unpaid")
                 held_seat = booking.status in ("pending", "confirmed")
                 booking.status = data.status
@@ -1123,7 +1123,7 @@ class BookingService:
         )
         waiting = [b.id for b in days if b.status == "pending" and b.id != booking.id]
         others = await lock_bookings(self.db, self.biz, waiting)
-        if status == "confirmed" and any(_awaiting_deposit(other) for other in others):
+        if status == "confirmed" and any(awaiting_deposit(other) for other in others):
             raise Conflict(_DEPOSIT_UNPAID, code="deposit_unpaid")
         for other in others:
             other.status = status
@@ -2792,6 +2792,7 @@ class ClassService:
                 client_id=data.client_id,
                 subject_id=data.subject_id,
                 status="waitlisted",
+                waitlisted_at=clock.now() if full else None,
                 source="manual",
                 price_cents=item.price_cents,
                 deposit_amount_cents=deposit,

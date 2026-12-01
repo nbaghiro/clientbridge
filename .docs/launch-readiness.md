@@ -1181,7 +1181,7 @@ Clients find the business, book and pay a deposit, and change their plans withou
 2. Cancel inside the cut-off, and also confirm a cancel the business's cut-off overtook while the page was open.
    **Expect:** refused with the reason in both cases; the page reloads to show Cancel off.
 3. Cancel outside it.
-   **Expect:** the slot opens and a paid deposit is refunded, unless it's already on a bill, which stays with the business; the page says which, also after a reload.
+   **Expect:** the slot opens, the visit's member and the managers get a push, and a paid deposit is refunded, unless it's already on a bill, which stays with the business; the page says which, also after a reload.
 4. On a booking with a deposit due, pay it from the link with two tabs open, paying in one and then the other.
    **Expect:** the deposit is collected once; the second tab says it's paid, and a fresh tab offers no second payment while Stripe confirms it.
 5. Open the receipt and shared photos of a past visit, and send the business a message.
@@ -2491,22 +2491,28 @@ Staff run their day on any phone, tablet or browser tab, online or not, and ever
 
 ### Staff push notifications (CB-59)
 
-**Covers:** Push registration, notifications feed on web and mobile
-**Before you start:** Staging with Stripe in test mode; the staging app on an iPhone and an Android phone
+**Covers:** Push registration on phones, the pushes for online bookings, requests, cancels and client messages and what tapping each opens, the notifications feed on web and mobile
+**Before you start:** Staging with Stripe in test mode; the staging app on an iPhone and an Android phone; Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example and diego@birchbark.example, password demo1234
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api dev-web dev-connect dev-mobile`, with a development build on a real phone, since the simulator gets no push. The web feed is at [http://localhost:8700](http://localhost:8700).
+- **Local:** `make up migrate seed`, then `make dev-api dev-web dev-connect dev-mobile`. The web feed is at [http://localhost:8700](http://localhost:8700). Real pushes need a development build on a real phone; the native lane hands the app's queued pushes to the simulator or emulator itself.
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and the staging app on real phones.
 
 **QA steps**
 
-1. Book online.
-   **Expect:** the member's phone gets a push.
-2. Send a Connect message.
-   **Expect:** a push that opens that client's conversation when tapped.
+1. Book online with Diego, as a new client and as a returning one.
+   **Expect:** the visit's member, the owner and the admin get a push that sounds and shows as a banner, with who booked what and when; Priya's phone gets none. A new client's reads as a booking request, and one with a deposit comes once the deposit is paid. Tapped, it opens the visit. Cancelling from the client's link sends the same phones a push with who cancelled what and when, which opens the Schedule, and cancelling from the app sends none.
+2. Send a Connect message, first from a client with no conversation while the app is closed, then again with it in the background.
+   **Expect:** every member's phone gets a push that opens that client's conversation when tapped.
 3. Open the notifications feed on web and mobile.
-   **Expect:** the same items, marked seen.
+   **Expect:** the same items, each opening its own visit or conversation. Opening one, or Mark all read, marks them read on every device signed in as that member, also after a reload; read offline, they reach the others once it reconnects. A colleague's bell, and the same member's in another business, stay as they were. A place on a class waitlist is not listed as a booking, while a class request stays listed once canceled.
+4. Sign out on one phone, and change the password on web so the other shows Sign in.
+   **Expect:** neither gets another push, the second even if it's never opened after the change or is relaunched at Sign in, and signing in again brings them back. Refuse notifications, then allow them in the phone's settings and return to the app: pushes start without reopening it.
+5. Take a payment at the desk, then pay for an online order.
+   **Expect:** the payment's push goes to the owner and the admin only; the order's goes to everyone, with no price, and opens the orders board.
+6. As a member of two businesses, open one on the phone and message the other from Connect.
+   **Expect:** the push names the other business, and tapping it switches to that business and opens the conversation, with the app in the background or closed. Once removed from it, the phone gets no more of its pushes.
 
 **Done when:** Staff hear about new bookings and messages on their phones.
 
@@ -2516,12 +2522,13 @@ Staff run their day on any phone, tablet or browser tab, online or not, and ever
 
 **Automated by**
 
-- `NATIVE-IOS-03 (native-ios)`
-
-**To automate**
-
-- `NATIVE-PUSH-01` in `apps/mobile/e2e/notifications.yaml`: Run the push tap flow on Android too.
-- A backend test in `tests/test_notifications_push.py` after the fix: a token Expo reports as `DeviceNotRegistered` is retired after one send. `ExpoPushSender.send` (`integrations/expo.py`) posts every token in one request and only checks the HTTP status today, so it needs to send in Expo's batches of 100, read the push tickets and receipts, and retire dead tokens.
+- `PUSH-E2E-01 (journeys)`
+- `NATIVE-PUSH-01 (native-ios, native-android)`
+- `NATIVE-PUSH-02 (native-ios, native-android)`
+- `NATIVE-PUSH-03 (native-ios, native-android)`
+- `backend: test_notifications_push.py`
+- `backend: test_notifications_read.py`
+- `mobile: src/lib/push.test.ts`
 
 **Depends on:** Nothing
 

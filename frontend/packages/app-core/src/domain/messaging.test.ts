@@ -81,11 +81,13 @@ describe("inbox navigation", () => {
             clientId: "client-2",
         });
     });
-    it("does not turn a missing notification thread into a draft or unrelated conversation", () => {
-        expect(resolveInboxTarget(threads, { threadId: "missing", clientId: "client-1" })).toEqual({
-            threadId: null,
-            clientId: null,
-        });
+    it("waits for a notification's thread to sync, never opening a draft or another one", () => {
+        expect(resolveInboxTarget(threads, { threadId: "unsynced", clientId: "client-1" })).toEqual(
+            {
+                threadId: "unsynced",
+                clientId: null,
+            },
+        );
         expect(resolveInboxTarget(threads, {})).toEqual({ threadId: null, clientId: null });
     });
 });

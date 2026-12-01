@@ -1,12 +1,14 @@
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
+from itertools import batched
 from typing import Literal
 from urllib.parse import urlencode
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,7 +31,7 @@ from clientbridge.core.locale import (
 from clientbridge.core.phones import e164
 from clientbridge.core.ratelimit import allow_action, auth_email_limiter, release_action
 from clientbridge.core.scoping import scoped
-from clientbridge.integrations.expo import Push, PushSender
+from clientbridge.integrations.expo import PUSH_BATCH, Push, PushSender
 from clientbridge.integrations.resend import Email, EmailSender
 from clientbridge.integrations.twilio import Sms, SmsSender
 from clientbridge.models.billing import Estimate, Invoice, Order
@@ -39,12 +41,13 @@ from clientbridge.models.clients import Client
 from clientbridge.models.documents import Contract, FormResponse, Signature
 from clientbridge.models.messaging import Message, Thread
 from clientbridge.models.payments import Payment, PayMethod
-from clientbridge.models.platform import Device, DevicePlatform
+from clientbridge.models.platform import Device, DevicePlatform, NotificationRead
 from clientbridge.models.reviews import ReviewRequest
 from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.schemas.auth import AuthEmailIn
 from clientbridge.schemas.deliveries import SmsDelivery
 from clientbridge.schemas.forms import FormDefinition
+from clientbridge.schemas.notifications import READ_KEPT
 from clientbridge.services import ledger
 from clientbridge.services.business import staff_names
 from clientbridge.services.consents import number_stopped, texts_stopped
@@ -350,7 +353,7 @@ def receipt_pickup_line(locale: str, business_name: str) -> str:
 
 
 def online_order_alert_message(locale: str, amount: str) -> Notice:
-    """The owner's email (its subject is also the push body) for a paid online order."""
+    """The owner's email for a paid online order."""
     subject = message(locale, "online_order.subject", amount=amount)
     body = message(locale, "online_order.body", amount=amount)
     return Notice(
@@ -414,8 +417,29 @@ def inbound_message_text(locale: str, body: str, attachments: int) -> str:
     return message(locale, "inbound_message.with_attachments", body=body, note=note)
 
 
+def booking_new_alert_text(locale: str, client_name: str, service: str, when: str) -> str:
+    return message(locale, "booking_new.push", client=client_name, service=service, when=when)
+
+
+def booking_request_alert_text(locale: str, client_name: str, service: str, when: str) -> str:
+    return message(locale, "booking_request.push", client=client_name, service=service, when=when)
+
+
 def booking_moved_alert_text(locale: str, client_name: str, when: str) -> str:
     return message(locale, "booking_moved.push", client=client_name, when=when)
+
+
+def booking_canceled_alert_text(
+    locale: str, client_name: str, service: str, when: str, days: int
+) -> str:
+    return plural(
+        locale, "booking_canceled.push", days, client=client_name, service=service, when=when
+    )
+
+
+def online_order_alert_text(locale: str) -> str:
+    """Staff push body for a paid online order, without the prices its packers don't see."""
+    return message(locale, "online_order.push")
 
 
 def dispute_alert_text(locale: str, amount: str) -> str:
@@ -905,6 +929,19 @@ async def _visits_by_client(
     return [(client, member, visits) for (client, member), visits in groups.items()]
 
 
+async def _enrolment_members(db: AsyncSession, booking: Booking) -> set[str]:
+    """Who teaches a program enrolment's days; empty for any other visit."""
+    from clientbridge.services.bookings import enrolment, is_program_day  # deferred: imports this
+
+    slot = await db.get(Slot, booking.slot_id)
+    if slot is None or slot.recurrence_id is None or not await is_program_day(db, slot):
+        return set()
+    days = await enrolment(
+        db, booking.business_id, slot.recurrence_id, booking.client_id, booking.subject_id
+    )
+    return {day.staff_id for day in days if day.staff_id is not None}
+
+
 class Notifier:
     """Sends every event to its channels; one channel failing never blocks the others."""
 
@@ -924,7 +961,7 @@ class Notifier:
         self.queue = queue
 
     async def on_payment_succeeded(self, db: AsyncSession, payment_id: str) -> None:
-        """A receipt text to the client + a push alert to the provider's staff devices."""
+        """A receipt text to the client and a push to the managers, or to all staff for an order."""
         payment = await db.get(Payment, payment_id)
         if payment is None or payment.kind == "refund":
             return
@@ -945,7 +982,6 @@ class Notifier:
         )
         if online:
             alert = online_order_alert_message(locale, amount)
-            push_body = alert.subject
             if business.billing_email:
                 await self._safe(
                     self.email.send(business_email(business, business.billing_email, alert))
@@ -955,9 +991,17 @@ class Notifier:
             await self._to_client(db, payment.client_id, notice, receipt_of=receipt)
         elif order is not None:
             await self._to_contact(db, order.receipt_phone, notice, business=business)
-        await self._alert_staff(
-            db, business, push_body, {"type": "payment", "payment_id": payment_id}
-        )
+        if online and order is not None:
+            data = {"type": "order", "order_id": order.id}
+            await self._alert_staff(db, business, online_order_alert_text(locale), data)
+        else:
+            data = {"type": "payment", "payment_id": payment_id}
+            await self._alert_staff(db, business, push_body, data, managers=True)
+        if payment.kind == "deposit" and payment.booking_id is not None:
+            booking = await db.get(Booking, payment.booking_id)
+            # the deposit makes an online request staff's to answer
+            if booking is not None and (booking.status, booking.source) == ("pending", "online"):
+                await self.on_booked_online(db, booking.id)
 
     async def on_order_ready(self, db: AsyncSession, order_id: str) -> None:
         order = await db.get(Order, order_id)
@@ -1314,6 +1358,45 @@ class Notifier:
 
     async def on_booking_moved(self, db: AsyncSession, booking_id: str) -> None:
         """Alert the visit's member and the managers that the client moved it from their link."""
+        await self._visit_alert(
+            db,
+            booking_id,
+            lambda locale, client, _, when: booking_moved_alert_text(locale, client, when),
+        )
+
+    async def on_booked_online(self, db: AsyncSession, booking_id: str) -> None:
+        """Alert the managers and whoever does the visit, or any program day, that it was booked."""
+        booking = await db.get(Booking, booking_id)
+        if booking is None:
+            return
+        asked = booking.status == "pending"
+        text = booking_request_alert_text if asked else booking_new_alert_text
+        members = await _enrolment_members(db, booking)
+        await self._visit_alert(db, booking_id, text, members=members)
+
+    async def on_canceled_online(self, db: AsyncSession, booking_ids: list[str]) -> None:
+        """Alert the managers and whoever did the visits that the client canceled them."""
+        for _, _, rows in await _visits_by_client(db, booking_ids, by_member=False):
+
+            def build(
+                locale: str, client: str, service: str, when: str, days: int = len(rows)
+            ) -> str:
+                return booking_canceled_alert_text(locale, client, service, when, days)
+
+            members = {slot.staff_id for _, slot in rows}
+            await self._visit_alert(
+                db, rows[0][0].id, build, kind="booking_canceled", members=members
+            )
+
+    async def _visit_alert(
+        self,
+        db: AsyncSession,
+        booking_id: str,
+        build: Callable[[str, str, str, str], str],
+        *,
+        kind: Literal["booking", "booking_canceled"] = "booking",
+        members: Collection[str] = (),
+    ) -> None:
         booking = await db.get(Booking, booking_id)
         if booking is None:
             return
@@ -1322,12 +1405,16 @@ class Notifier:
         if slot is None or business is None:
             return
         client = await db.get(Client, booking.client_id)
+        item = await db.get(Item, slot.item_id)
         locale = locale_for(business=business)
-        body = booking_moved_alert_text(
-            locale, client.name if client is not None else "", _when(locale, business, slot)
+        body = build(
+            locale,
+            client.name if client is not None else "",
+            item.name if item is not None else "",
+            _when(locale, business, slot),
         )
-        data = {"type": "booking", "booking_id": booking.id}
-        await self._alert_staff(db, business, body, data, member=slot.staff_id)
+        data = {"type": kind, "booking_id": booking.id}
+        await self._alert_staff(db, business, body, data, members=members or {slot.staff_id})
 
     async def on_booking_canceled(self, db: AsyncSession, booking_id: str) -> None:
         await self._visit_notice(db, booking_id, _by_name(booking_canceled_message))
@@ -1639,31 +1726,32 @@ class Notifier:
         data: dict[str, str],
         mail: Notice | None = None,
         *,
-        member: str | None = None,
+        managers: bool = False,
+        members: Collection[str] = (),
     ) -> None:
-        """Push to staff phones; a money alert, with mail, goes to managers and the owner."""
-        members = (
+        """Push to staff phones; a money alert, with mail, also goes to the owner's address."""
+        team = (
             await db.execute(
                 scoped(Staff, business.id)
                 .with_only_columns(Staff.id, Staff.user_id, Staff.role)
                 .where(Staff.status == "active")
             )
         ).all()
-        # a visit's alert reaches its member and the managers, who can all see the visit
+        # a visit's alert reaches whoever leads it and the managers, who can all see the visit
+        everyone = not managers and mail is None and not members
         users = [
             user_id
-            for staff_id, user_id, role in members
-            if is_manager(role) or (mail is None and member in (None, staff_id))
+            for staff_id, user_id, role in team
+            if is_manager(role) or everyone or staff_id in members
         ]
-        rows = (
-            (await db.execute(scoped(Device, business.id).where(Device.user_id.in_(users))))
-            .scalars()
-            .all()
+        # a phone is its person's, whichever of their businesses the app has open
+        tokens = await db.scalars(
+            select(Device.token).where(Device.user_id.in_(users)).order_by(Device.id)
         )
-        tokens = [r.token for r in rows]
-        if tokens:
+        about = {**data, "business_id": business.id}
+        for batch in batched(tokens, PUSH_BATCH):
             await self._safe(
-                self.push.send(Push(tokens=tokens, title=business.name, body=body, data=data))
+                self.push.send(Push(tokens=list(batch), title=business.name, body=body, data=about))
             )
         if mail is None:
             return
@@ -1683,7 +1771,7 @@ class Notifier:
 
 
 class DeviceService:
-    """Registers the caller's push token, upserted by token."""
+    """Registers the caller's push token, upserted by token, for every team they are on."""
 
     def __init__(self, db: AsyncSession, principal: Principal) -> None:
         self.db = db
@@ -1706,6 +1794,7 @@ class DeviceService:
                     user_id=self.principal.user_id,
                     token=token,
                     platform=platform,
+                    updated_at=clock.now(),
                 )
             )
         try:
@@ -1725,6 +1814,51 @@ class DeviceService:
         if device is not None:
             await self.db.delete(device)
             await self.db.commit()
+
+
+async def forget_devices(db: AsyncSession, user_id: str, keep: str | None) -> None:
+    """Drop a person's phones after a password change, which ended their sessions, but `keep`."""
+    gone = delete(Device).where(Device.user_id == user_id)
+    if keep is not None:
+        gone = gone.where(Device.token != keep)
+    await db.execute(gone)
+    await db.commit()
+
+
+class NotificationReadService:
+    """What the caller has read in the bell, so their other devices show it read too."""
+
+    def __init__(self, db: AsyncSession, principal: Principal) -> None:
+        self.db = db
+        self.principal = principal
+
+    async def mark(self, ids: list[str], seen_at: datetime | None) -> None:
+        """Add to the caller's marks, which only move forward, so a repeated call is safe."""
+        principal = self.principal
+        await self.db.execute(
+            insert(NotificationRead)
+            .values(
+                id=new_id("notification_read"),
+                business_id=principal.business_id,
+                staff_id=principal.staff_id,
+            )
+            .on_conflict_do_nothing(index_elements=[NotificationRead.staff_id])
+        )
+        row = (
+            await self.db.execute(
+                scoped(NotificationRead, principal.business_id)
+                .where(NotificationRead.staff_id == principal.staff_id)
+                .with_for_update()
+            )
+        ).scalar_one()
+        # a device's clock can run ahead, and nothing still to come has been read
+        seen = min(seen_at, clock.now()) if seen_at is not None else None
+        if seen is not None and (row.seen_at is None or seen > row.seen_at):
+            row.seen_at = seen
+        merged = list(dict.fromkeys([*ids, *row.read_ids]))[:READ_KEPT]
+        if merged != row.read_ids:
+            row.read_ids = merged
+        await self.db.commit()
 
 
 _DEVICE_TTL = timedelta(days=60)

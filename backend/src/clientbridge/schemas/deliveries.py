@@ -29,9 +29,19 @@ class SmsDelivery(BaseModel):
 class PushDelivery(BaseModel):
     channel: Literal["push"] = "push"
     message: Push
+    # how many times Expo has asked for these phones to be sent to again later
+    attempt: int = 0
 
 
-type DeliveryPayload = EmailDelivery | SmsDelivery | PushDelivery
+class PushReceipts(BaseModel):
+    """The check on an accepted push: Expo reports a phone gone only some time after taking it."""
+
+    channel: Literal["push_receipts"] = "push_receipts"
+    tokens: dict[str, str] = Field(description="Each phone's push token by Expo's ticket")
+    sent_at: datetime
+
+
+type DeliveryPayload = EmailDelivery | SmsDelivery | PushDelivery | PushReceipts
 DELIVERY_PAYLOAD: TypeAdapter[DeliveryPayload] = TypeAdapter(
     Annotated[DeliveryPayload, Field(discriminator="channel")]
 )

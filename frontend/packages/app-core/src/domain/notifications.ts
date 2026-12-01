@@ -1,8 +1,8 @@
 import { useBusinessQuery as useQuery } from "../hooks";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 
-import type { ApiLike } from "../api";
+import { type ApiLike, failedStatus } from "../api";
 import {
     addDays,
     parseTimestamp,
@@ -22,9 +22,12 @@ import { awaitingDepositSql, requestAtSql } from "./bookings";
 import { invoiceStatusSql } from "./ledger";
 import type { ShellTarget } from "./navigation";
 import { canManagePayments } from "./payments";
-import { useDeviceList, useDevicePref, useReplicaLoad } from "./sync";
+import { useDeviceList, useDevicePref, useReplicaLoad, useSyncStatus } from "./sync";
 
 export type DevicePlatform = "ios" | "android" | "web";
+
+/** The Android channel staff alerts arrive on, named in every push the backend sends. */
+export const PUSH_CHANNEL = "alerts";
 
 export function registerDevice(
     api: ApiLike,
@@ -38,21 +41,49 @@ export function unregisterDevice(api: ApiLike, token: string): Promise<unknown> 
     return api.post("/v1/devices/unregister", { token });
 }
 
-/** Where a tapped push leads: a client's message to its thread, a dispute to its case. */
-export function pushLink(data: unknown): { target: ShellTarget; refId: string | null } | null {
+/** Stops pushes to every phone of this person's after a password change, but the one in use. */
+export function forgetDevices(api: ApiLike, keep: string | null): Promise<unknown> {
+    return api.post("/v1/devices/forget", { keep });
+}
+
+interface PushLink {
+    businessId: string | null;
+    target: ShellTarget;
+    refId: string | null;
+}
+
+/** Where a tapped push leads: a client's message to its thread, a booking to its visit, a dispute to its case. */
+export function pushLink(data: unknown): PushLink | null {
     if (typeof data !== "object" || data === null) return null;
     const fields = data as Record<string, unknown>;
     const id = (key: string): string | null => {
         const value = fields[key];
         return typeof value === "string" && value !== "" ? value : null;
     };
+    const businessId = id("business_id");
+    const to = (target: ShellTarget, refId: string | null = null): PushLink => ({
+        businessId,
+        target,
+        refId,
+    });
     switch (fields.type) {
         case "message": {
             const thread = id("thread_id");
-            return thread === null ? null : { target: "inbox", refId: thread };
+            return thread === null ? null : to("inbox", thread);
         }
+        case "booking": {
+            const booking = id("booking_id");
+            return booking === null ? null : to("booking", booking);
+        }
+        // a canceled visit has no record to open, as in the bell
+        case "booking_canceled":
+            return to("schedule");
+        case "order":
+            return to("orders");
+        case "payment":
+            return to("payments");
         case "dispute":
-            return { target: "disputes", refId: id("payment_id") };
+            return to("disputes", id("payment_id"));
         default:
             return null;
     }
@@ -86,6 +117,10 @@ interface FeedRow {
     starts_at: string | null;
 }
 
+// A place in a class line, waiting or let go: no booking was made, so none is new or cancelled.
+const heldNoSeatSql = `(b.status = 'waitlisted'
+  OR (b.status = 'canceled' AND b.waitlisted_at IS NOT NULL AND b.confirmed_at IS NULL))`;
+
 const since = (column: string): string => `${utcSql(column)} >= datetime(?)`;
 
 // Derived from synced rows, so each member only sees what their sync bucket holds. Eight `since` params.
@@ -118,13 +153,14 @@ SELECT 'bk-' || b.id,
 FROM bookings b JOIN slots s ON s.id = b.slot_id JOIN items i ON i.id = s.item_id
 LEFT JOIN clients c ON c.id = b.client_id
 WHERE b.source = 'online' AND b.deleted_at IS NULL AND ${since(requestAtSql)}
-  AND NOT ${awaitingDepositSql}
+  AND NOT ${awaitingDepositSql} AND NOT ${heldNoSeatSql}
 UNION ALL
 SELECT 'bkc-' || b.id, 'booking_canceled', b.canceled_at, b.client_id, c.name, NULL, i.name, NULL,
        NULL, b.id, s.starts_at
 FROM bookings b JOIN slots s ON s.id = b.slot_id JOIN items i ON i.id = s.item_id
 LEFT JOIN clients c ON c.id = b.client_id
 WHERE b.status = 'canceled' AND b.canceled_at IS NOT NULL AND ${since("b.canceled_at")}
+  AND NOT ${heldNoSeatSql}
 UNION ALL
 SELECT 'bkm-' || b.id || '-' || b.rescheduled_at, 'booking_moved', b.rescheduled_at, b.client_id,
        c.name, NULL, i.name, NULL, NULL, b.id, s.starts_at
@@ -155,8 +191,8 @@ const META: Record<
         icon: IconName;
         intent: Intent;
         link: ShellTarget;
-        // the link opens this row's own record
-        withId?: true;
+        // the link opens this row's own record, or its client's conversation
+        withId?: "record" | "client";
     }
 > = {
     payment: { category: "payments", icon: "dollar", intent: "success", link: "payments" },
@@ -167,14 +203,14 @@ const META: Record<
         icon: "alert",
         intent: "danger",
         link: "refunds",
-        withId: true,
+        withId: "record",
     },
     refund_disputed: {
         category: "payments",
         icon: "shield",
         intent: "danger",
         link: "disputes",
-        withId: true,
+        withId: "record",
     },
     order_new: { category: "payments", icon: "bag", intent: "accent", link: "orders" },
     booking_new: {
@@ -182,14 +218,14 @@ const META: Record<
         icon: "calendar",
         intent: "accent",
         link: "booking",
-        withId: true,
+        withId: "record",
     },
     booking_request: {
         category: "bookings",
         icon: "calendar",
         intent: "warning",
         link: "booking",
-        withId: true,
+        withId: "record",
     },
     booking_canceled: {
         category: "bookings",
@@ -202,15 +238,21 @@ const META: Record<
         icon: "calendar",
         intent: "accent",
         link: "booking",
-        withId: true,
+        withId: "record",
     },
-    message: { category: "messages", icon: "inbox", intent: "accent", link: "inbox" },
+    message: {
+        category: "messages",
+        icon: "inbox",
+        intent: "accent",
+        link: "message",
+        withId: "client",
+    },
     invoice_overdue: {
         category: "payments",
         icon: "receipt",
         intent: "danger",
         link: "invoice",
-        withId: true,
+        withId: "record",
     },
 };
 
@@ -226,7 +268,6 @@ interface NotificationItem {
     at: Date;
     read: boolean;
     link: ShellTarget;
-    refId: string;
     linkId: string | null;
 }
 
@@ -293,12 +334,12 @@ function notificationItems(
                 id: row.id,
                 kind: row.kind,
                 ...meta,
-                linkId: withId ? row.ref_id : null,
+                linkId:
+                    withId === "record" ? row.ref_id : withId === "client" ? row.client_id : null,
                 ...describeRow(row, zone),
                 when: stampLabel(at, zone, now),
                 at,
                 read: read.has(row.id) || (seenAt !== null && at <= seenAt),
-                refId: row.ref_id,
             };
         })
         .filter((n) => n.at <= now)
@@ -317,28 +358,136 @@ export interface NotificationsView {
 
 const FEED_DAYS = 7;
 
-/** The bell: what happened in the last week, from this member's synced rows, read state per device. */
-export function useNotifications(viewer: Viewer | null): NotificationsView {
+export const READ_MARKS_SQL = "SELECT seen_at, read_ids FROM notification_reads WHERE staff_id = ?";
+
+function parseIds(raw: string | null | undefined): string[] {
+    if (!raw) return [];
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        return Array.isArray(parsed)
+            ? parsed.filter((v): v is string => typeof v === "string")
+            : [];
+    } catch {
+        return [];
+    }
+}
+
+const latest = (a: Date | null, b: Date | null): Date | null =>
+    a === null || (b !== null && b > a) ? b : a;
+
+interface ReadMarks {
+    read_ids: string[];
+    seen_at: string | null;
+}
+
+// each mark is sent once while the app runs: the bell shows in several places, and the server keeps only the newest
+const sent = new Set<string>();
+const RETRY_FIRST_MS = 30_000;
+const RETRY_MOST_MS = 5 * 60_000;
+let refusals = 0;
+// the bell that sent a failed mark may be gone by the retry, so every one still showing is told
+const retries = new Set<() => void>();
+
+function retryLater(): void {
+    const wait = Math.min(RETRY_FIRST_MS * 2 ** refusals, RETRY_MOST_MS);
+    refusals += 1;
+    setTimeout(() => {
+        for (const retry of retries) retry();
+    }, wait);
+}
+
+// an answer that would be the same again: a session or a body the server refuses
+function refused(e: unknown): boolean {
+    const status = failedStatus(e);
+    return status !== null && status < 500 && status !== 408 && status !== 429;
+}
+
+/** Sends the marks other devices don't have yet, again after a failure and whenever the connection returns. */
+function useSendMarks(api: ApiLike, staffId: string | null, unsent: string | null): void {
+    const connected = useSyncStatus().connected;
+    const [attempt, retry] = useReducer((n: number) => n + 1, 0);
+    useEffect(() => {
+        retries.add(retry);
+        return () => {
+            retries.delete(retry);
+        };
+    }, []);
+    useEffect(() => {
+        if (staffId === null || unsent === null || !connected) return;
+        const marks = JSON.parse(unsent) as ReadMarks;
+        const fresh = (mark: string | null): mark is string =>
+            mark !== null && !sent.has(`${staffId} ${mark}`);
+        const body: ReadMarks = {
+            read_ids: marks.read_ids.filter(fresh),
+            seen_at: fresh(marks.seen_at) ? marks.seen_at : null,
+        };
+        const sending = [...body.read_ids, body.seen_at].filter(fresh);
+        if (sending.length === 0) return;
+        for (const mark of sending) sent.add(`${staffId} ${mark}`);
+        api.post("/v1/notifications/read", body).then(
+            () => {
+                refusals = 0;
+            },
+            (e: unknown) => {
+                for (const mark of sending) sent.delete(`${staffId} ${mark}`);
+                if (!refused(e)) retryLater();
+            },
+        );
+        // the api is rebuilt for each business, and the member's id already tells those apart
+    }, [staffId, unsent, connected, attempt]);
+}
+
+/** The bell: what happened in the last week, from this member's synced rows, read on any device. */
+export function useNotifications(api: ApiLike, viewer: Viewer | null): NotificationsView {
     const clock = useNow();
     const zone = useBusinessZone();
     const from = addDays(startOfDay(clock, zone), -FEED_DAYS, zone).toISOString();
     const feed = useQuery<FeedRow>(NOTIFICATION_FEED_SQL, Array<string>(8).fill(from));
     const manager = canManagePayments(viewer?.role ?? null);
     const mine = useQuery<{ client_id: string }>(MY_CLIENTS_SQL, [viewer?.staffId ?? ""]).data;
-    const [readIds, setReadIds] = useDeviceList("notifications.read", 200);
-    const [seenRaw, setSeen] = useDevicePref("notifications.seenAt");
+    const staffId = viewer?.staffId ?? null;
+    const shared = useQuery<{ seen_at: string | null; read_ids: string | null }>(READ_MARKS_SQL, [
+        staffId ?? "",
+    ]).data[0];
+    const [readIds, setReadIds] = useDeviceList(`notifications.read:${staffId ?? ""}`, 200);
+    const [seenRaw, setSeen] = useDevicePref(`notifications.seenAt:${staffId ?? ""}`);
     const [filter, setFilter] = useState<"all" | "unread">("all");
     // the shell stays mounted all day, so what is new is measured against the latest sync
     const now = useMemo(() => new Date(), [feed.data, clock]);
+    const sharedIds = useMemo(() => parseIds(shared?.read_ids), [shared?.read_ids]);
+    const sharedSeen = useMemo(
+        () => (shared?.seen_at ? parseTimestamp(shared.seen_at) : null),
+        [shared?.seen_at],
+    );
+    const hereSeen = useMemo(() => (seenRaw === null ? null : new Date(seenRaw)), [seenRaw]);
     const items = useMemo(() => {
         const clients = new Set(mine.map((r) => r.client_id));
         const rows = manager
             ? feed.data
             : feed.data.filter((r) => r.kind !== "message" || clients.has(r.client_id ?? ""));
-        // Before the first "mark all read" on this device, only the last day counts as new.
-        const seen = seenRaw === null ? addDays(now, -1, zone) : new Date(seenRaw);
-        return notificationItems(rows, new Set(readIds), seen, now, zone);
-    }, [feed.data, mine, manager, readIds, seenRaw, now, zone]);
+        // Before the first "mark all read" on any device, only the last day counts as new.
+        const seen = latest(hereSeen, sharedSeen) ?? addDays(now, -1, zone);
+        return notificationItems(rows, new Set([...readIds, ...sharedIds]), seen, now, zone);
+    }, [feed.data, mine, manager, readIds, sharedIds, hereSeen, sharedSeen, now, zone]);
+    const unsent = useMemo(() => {
+        const listed = new Map(items.map((n) => [n.id, n.at]));
+        const ids = readIds.filter((id) => {
+            const at = listed.get(id);
+            return (
+                at !== undefined &&
+                !sharedIds.includes(id) &&
+                (sharedSeen === null || at > sharedSeen)
+            );
+        });
+        const seen = hereSeen !== null && latest(sharedSeen, hereSeen) !== sharedSeen;
+        return ids.length === 0 && !seen
+            ? null
+            : JSON.stringify({
+                  read_ids: ids,
+                  seen_at: seen ? hereSeen.toISOString() : null,
+              } satisfies ReadMarks);
+    }, [items, readIds, sharedIds, hereSeen, sharedSeen]);
+    useSendMarks(api, staffId, unsent);
     const shown = filter === "all" ? items : items.filter((n) => !n.read);
     const today = startOfDay(now, zone).getTime();
     const yesterday = addDays(now, -1, zone).getTime();
@@ -362,7 +511,10 @@ export function useNotifications(viewer: Viewer | null): NotificationsView {
             if (!readIds.includes(id)) setReadIds([id, ...readIds]);
         },
         markAllRead: () => {
-            setSeen(new Date().toISOString());
+            // the newest listed item's own time, so a clock set ahead never hides what comes next
+            const newest = items[0];
+            if (newest === undefined) return;
+            setSeen(newest.at.toISOString());
             setReadIds([]);
         },
     };

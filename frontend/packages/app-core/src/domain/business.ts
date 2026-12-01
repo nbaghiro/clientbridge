@@ -1217,6 +1217,25 @@ export function useBusinessSwitch(): BusinessSwitch | null {
     return picker !== null && picker.options.length > 1 ? picker : null;
 }
 
+/** Whether a business is the open one, another of the viewer's, or none of theirs. */
+export function useBusinessReach(): {
+    of: (id: string | null) => "open" | "other" | "none";
+    choose: (id: string) => void;
+} {
+    const picker = useContext(BusinessSwitchContext);
+    return {
+        of: (id) =>
+            picker === null || id === null || id === picker.selectedId
+                ? "open"
+                : picker.options.some((o) => o.key === id)
+                  ? "other"
+                  : "none",
+        choose: (id) => {
+            picker?.choose(id);
+        },
+    };
+}
+
 export function useBusinessSelection(bindApi: (businessId: string | null) => void) {
     const db = usePowerSync();
     const businesses = useGlobalQuery<{ id: string; name: string }>(

@@ -315,6 +315,15 @@
         "created_at",
         "updated_at"
       ],
+      "notification_reads": [
+        "staff_id",
+        "seen_at",
+        "read_ids",
+        "id",
+        "business_id",
+        "created_at",
+        "updated_at"
+      ],
       "accounts": [
         "owner_type",
         "owner_id",
@@ -755,6 +764,7 @@
         "deposit_amount_cents",
         "deposit_status",
         "confirmed_at",
+        "waitlisted_at",
         "departed_at",
         "checked_in_at",
         "order_id",
@@ -802,6 +812,7 @@
         "deposit_amount_cents",
         "deposit_status",
         "confirmed_at",
+        "waitlisted_at",
         "departed_at",
         "checked_in_at",
         "order_id",
@@ -904,6 +915,9 @@
           "staff_id IN own"
         ],
         "recurrences": [
+          "staff_id IN own"
+        ],
+        "notification_reads": [
           "staff_id IN own"
         ],
         "accounts": [

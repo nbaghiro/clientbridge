@@ -2924,6 +2924,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/devices/forget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Forget */
+        post: operations["forget_v1_devices_forget_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark Read */
+        post: operations["mark_read_v1_notifications_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/previews/invoices/{invoice_id}/send": {
         parameters: {
             query?: never;
@@ -5762,6 +5796,11 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** DevicesForget */
+        DevicesForget: {
+            /** Keep */
+            keep?: string | null;
+        };
         /** DiscountIn */
         DiscountIn: {
             /**
@@ -7431,6 +7470,21 @@ export interface components {
             body?: string | null;
             /** Pinned */
             pinned?: boolean | null;
+        };
+        /** NotificationReadIn */
+        NotificationReadIn: {
+            /**
+             * Read Ids
+             * @default []
+             */
+            read_ids: string[];
+            /** Seen At */
+            seen_at?: string | null;
+        };
+        /** NotificationReadOut */
+        NotificationReadOut: {
+            /** Saved */
+            saved: boolean;
         };
         /** OnboardBody */
         OnboardBody: {
@@ -17160,6 +17214,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeviceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_v1_devices_forget_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DevicesForget"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_read_v1_notifications_read_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationReadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationReadOut"];
                 };
             };
             /** @description Validation Error */

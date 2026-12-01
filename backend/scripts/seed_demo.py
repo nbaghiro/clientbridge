@@ -2377,6 +2377,17 @@ async def date_seed_writes(session: AsyncSession, business_id: str, as_of: datet
             if column in table.c:
                 stamped = table.c[column] == func.transaction_timestamp()
                 await session.execute(update(table).where(scope, stamped).values({column: as_of}))
+    # a demo place in line was taken when its booking was made
+    line = or_(
+        Booking.status == "waitlisted",
+        and_(Booking.status == "canceled", Booking.confirmed_at.is_(None), Slot.capacity > 1),
+    )
+    await session.execute(
+        update(Booking)
+        .where(Booking.business_id == business_id, Slot.id == Booking.slot_id, line)
+        .values(waitlisted_at=Booking.created_at, updated_at=Booking.updated_at)
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def write_business(graph: Graph, url: str) -> None:

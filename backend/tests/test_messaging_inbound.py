@@ -399,7 +399,12 @@ async def test_a_routed_reply_alerts_only_that_business_staff(
     assert msg is not None
     assert alert.tokens == ["Rival"] and alert.title == "Rival Alerts"
     assert alert.body == "Message from Rival Client: See you at 3"
-    assert alert.data == {"type": "message", "thread_id": msg.thread_id, "client_id": theirs.id}
+    assert alert.data == {
+        "type": "message",
+        "thread_id": msg.thread_id,
+        "client_id": theirs.id,
+        "business_id": rival.id,
+    }
 
 
 async def test_an_unmatched_or_repeated_text_alerts_no_one(

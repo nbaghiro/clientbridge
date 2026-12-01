@@ -1,22 +1,52 @@
 appId: ${APP_ID}
-name: NATIVE-IOS-03 Tapping a message push opens that client's conversation
+name: NATIVE-PUSH-01 A new client's first Connect message reaches the owner's closed phone and opens their conversation, and the next one opens it from the background
 tags:
     - lane
-    - ios
 ---
+- runFlow: helpers/push-phone.yaml
+- runFlow:
+      file: helpers/online-visit.yaml
+      env:
+          NAME: Wren Halvorsen
 - runFlow: helpers/owner.yaml
 - tapOn: "Clients"
+# the conversation is made while the app is closed, so the tap that opens the app waits for it to sync
+- stopApp
 - runScript:
-      file: helpers/control.js
+      file: helpers/manage-link.js
       env:
-          ACTION: push
-          PAYLOAD: '{"client_id": "cl_sophie", "preview": "Can Mochi come in on Friday?"}'
-- extendedWaitUntil:
-      visible: ".*Can Mochi come in on Friday\\?.*"
-      timeout: 30000
-- tapOn: ".*Can Mochi come in on Friday\\?.*"
+          TOKEN: ${output.booking.manage_token}
+          ACTION: message
+          WORDS: "First time here, where do we park?"
+- runFlow:
+      file: helpers/tap-push.yaml
+      env:
+          KEY: ${"inbound:" + output.messageId}
+          TEXT: ".*Message from Wren Halvorsen: First time here, where do we park\\?.*"
 - extendedWaitUntil:
       visible: "Client details"
+      timeout: 60000
+- assertVisible: "Wren Halvorsen"
+- assertVisible: "First time here, where do we park\\?"
+- takeScreenshot: push-opened-new-conversation
+- tapOn:
+      id: "tab-today"
+- pressKey: home
+- runScript:
+      file: helpers/manage-link.js
+      env:
+          TOKEN: ${output.booking.manage_token}
+          ACTION: message
+          WORDS: "Found it, see you then"
+- runFlow:
+      file: helpers/tap-push.yaml
+      env:
+          KEY: ${"inbound:" + output.messageId}
+          TEXT: ".*Message from Wren Halvorsen: Found it, see you then.*"
+- extendedWaitUntil:
+      visible: "Client details"
+      timeout: 60000
+- extendedWaitUntil:
+      visible: "Found it, see you then"
       timeout: 30000
-- assertVisible: "Sophie Nguyen"
 - takeScreenshot: push-opened-conversation

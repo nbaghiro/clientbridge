@@ -462,7 +462,7 @@ async def test_a_refund_a_dispute_canceled_tells_staff_not_to_pay_it_back_and_te
         "A refund of $10.00 was canceled because the client disputed the payment. "
         "Don't return the money another way while the dispute is open."
     ]
-    assert alerts[0].data == {"type": "dispute", "payment_id": pay_id}
+    assert alerts[0].data == {"type": "dispute", "payment_id": pay_id, "business_id": BIZ}
     [mail] = [e for e in email.sent if "canceled by a dispute" in e.subject]
     assert mail.to == "owner@birchbark.ca" and "return the money another way" in mail.body
     assert mail.html is not None and "A refund was canceled by a dispute" in mail.html
@@ -508,7 +508,7 @@ async def test_a_pending_refund_a_dispute_canceled_tells_staff_and_texts_nobody(
         "A refund of $10.00 was canceled because the client disputed the payment. "
         "Don't return the money another way while the dispute is open."
     ]
-    assert alerts[0].data == {"type": "dispute", "payment_id": pay_id}
+    assert alerts[0].data == {"type": "dispute", "payment_id": pay_id, "business_id": BIZ}
     assert len(sms.sent) == texts
     preview = await as_owner.get(f"/v1/payments/{pay_id}/refund-preview")
     assert preview.json()["blocked"] == "payment_disputed"

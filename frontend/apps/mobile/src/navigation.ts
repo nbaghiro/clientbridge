@@ -24,7 +24,11 @@ export type TabParamList = {
 export type RootStackParamList = {
     Tabs: NavigatorScreenParams<TabParamList> | undefined;
     Payments:
-        | { tab?: PaymentsTabKey; view?: SalesView | undefined; dispute?: string | undefined }
+        | {
+              tab?: PaymentsTabKey | undefined;
+              view?: SalesView | undefined;
+              dispute?: string | undefined;
+          }
         | undefined;
     Search: undefined;
     Notifications: undefined;

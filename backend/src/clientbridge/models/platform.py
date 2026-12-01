@@ -100,6 +100,20 @@ class Device(PKMixin, BusinessScoped, TimestampMixin, Base):
     platform: Mapped[DevicePlatform] = mapped_column(String, nullable=False)
 
 
+class NotificationRead(PKMixin, BusinessScoped, TimestampMixin, Base):
+    """What one member has read in the bell, on any of their devices."""
+
+    __tablename__ = "notification_reads"
+    __table_args__ = (UniqueConstraint("staff_id", name="uq_notification_reads_staff"),)
+
+    staff_id: Mapped[str] = mapped_column(ForeignKey("staff.id"), nullable=False)
+    # everything up to here is read; a newer item is read once opened
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    read_ids: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default="[]", nullable=False
+    )
+
+
 class IdempotencyKey(PKMixin, BusinessScoped, TimestampMixin, Base):
     """Command replay guard: a repeated (business, scope, key) with the same request replays."""
 

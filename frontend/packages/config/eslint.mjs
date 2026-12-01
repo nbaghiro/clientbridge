@@ -48,6 +48,7 @@ const MAESTRO_GLOBALS = {
         "DEFAULT",
         "PROVINCE",
         "PAYMENTS",
+        "BUSINESS",
         "LOGIN",
         "PREFIX",
         "STAFF_ID",

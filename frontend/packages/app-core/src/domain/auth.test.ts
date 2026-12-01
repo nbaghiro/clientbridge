@@ -1370,6 +1370,29 @@ describe("useSecuritySettings", () => {
         });
     }
 
+    it.each([
+        ["success", 1],
+        ["show_form", 0],
+    ])("tells the app a new password is saved, only once it is (%s)", async (state, times) => {
+        const onPasswordSaved = vi.fn();
+        const { result } = render([{ kind: "flow", flow: flow([], state) }], settings, {
+            onPasswordSaved,
+        });
+        await waitFor(() => {
+            expect(result.current.ready).toBe(true);
+        });
+        act(() => {
+            result.current.setNewPassword("a-new-password");
+        });
+        act(() => {
+            result.current.savePassword();
+        });
+        await waitFor(() => {
+            expect(result.current.busy).toBe(false);
+        });
+        expect(onPasswordSaved).toHaveBeenCalledTimes(times);
+    });
+
     it("reads the account back after a saved profile so the new name is stored at once", async () => {
         const get = vi.fn(() => Promise.resolve({}));
         const api = { get } as unknown as ApiLike;

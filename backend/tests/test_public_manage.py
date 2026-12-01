@@ -148,7 +148,11 @@ async def test_a_client_move_alerts_the_visit_member_and_the_managers_once(
     assert len(push.sent) == 1  # the replay does not alert staff again
     assert push.sent[0].tokens == ["Own"]
     assert push.sent[0].body.startswith("Visit moved by Web Booker: Wednesday, December 2 at ")
-    assert push.sent[0].data == {"type": "booking", "booking_id": booking.id}
+    assert push.sent[0].data == {
+        "type": "booking",
+        "booking_id": booking.id,
+        "business_id": BIZ,
+    }
 
 
 async def test_a_client_move_alerts_a_member_who_isnt_a_manager_on_their_own_visit(
@@ -445,6 +449,7 @@ async def test_manage_message_is_token_scoped_and_idempotent(
         "type": "message",
         "thread_id": message.thread_id,
         "client_id": thread.client_id if thread is not None else "",
+        "business_id": BIZ,
     }
     booking = (await db.execute(select(Booking).where(Booking.manage_token == token))).scalar_one()
     assert (

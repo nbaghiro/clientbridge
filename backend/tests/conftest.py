@@ -36,7 +36,13 @@ from clientbridge.core.ratelimit import (
     public_invite_rate_limit,
     public_pay_rate_limit,
 )
-from clientbridge.integrations.expo import Push, PushSender, get_push_sender
+from clientbridge.integrations.expo import (
+    Push,
+    PushReceiptReport,
+    PushSender,
+    PushTickets,
+    get_push_sender,
+)
 from clientbridge.integrations.identity import Credential, Identity, Login, unavailable
 from clientbridge.integrations.jobs import get_jobs
 from clientbridge.integrations.kratos import get_identity_provider
@@ -224,9 +230,26 @@ class FailingSmsSender(FakeSmsSender):
 class FakePushSender:
     def __init__(self) -> None:
         self.sent: list[Push] = []
+        # what Expo answers for a token at once, and later for the phones it took a push for
+        self.refusals: dict[str, str] = {}
+        self.gone_later: set[str] = set()
+        self.unanswered: set[str] = set()
+        self._taken: dict[str, str] = {}
 
-    async def send(self, push: Push) -> None:
+    async def send(self, push: Push) -> PushTickets:
         self.sent.append(push)
+        refused = {t: self.refusals[t] for t in push.tokens if t in self.refusals}
+        accepted = {t: f"ticket-{len(self.sent)}-{t}" for t in push.tokens if t not in refused}
+        self._taken |= {ticket: token for token, ticket in accepted.items()}
+        return PushTickets(accepted, refused)
+
+    async def receipts(self, tickets: Sequence[str]) -> PushReceiptReport:
+        return PushReceiptReport(
+            refused={
+                t: "DeviceNotRegistered" for t in tickets if self._taken.get(t) in self.gone_later
+            },
+            waiting=[t for t in tickets if self._taken.get(t) in self.unanswered],
+        )
 
 
 @pytest.fixture

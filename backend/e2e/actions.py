@@ -36,11 +36,10 @@ from clientbridge.core import clock
 from clientbridge.core.config import get_settings
 from clientbridge.core.db import SessionLocal, engine
 from clientbridge.core.ids import new_id
-from clientbridge.core.locale import SOURCE_LOCALE
 from clientbridge.core.namespaces import confine_to_namespace
 from clientbridge.core.zones import zone
-from clientbridge.integrations.expo import get_push_sender
-from clientbridge.integrations.resend import get_email_sender
+from clientbridge.integrations.expo import expo_message, get_push_sender
+from clientbridge.integrations.resend import ConsoleEmailSender, get_email_sender
 from clientbridge.integrations.stripe import (
     STRIPE_API_VERSION,
     GatewayEvent,
@@ -50,23 +49,33 @@ from clientbridge.integrations.stripe import (
     SubscribedItem,
     get_payment_gateway,
 )
-from clientbridge.integrations.twilio import get_sms_sender, twilio_signature
+from clientbridge.integrations.twilio import (
+    ConsoleSmsSender,
+    get_sms_sender,
+    twilio_signature,
+)
 from clientbridge.models.billing import Invoice, Line, Order
 from clientbridge.models.business import Business, Staff
 from clientbridge.models.catalog import GiftCard, Item, Package, Subscription
 from clientbridge.models.clients import Client, Subject
 from clientbridge.models.documents import Form
-from clientbridge.models.messaging import Broadcast
+from clientbridge.models.messaging import Broadcast, Delivery
 from clientbridge.models.payments import Payment
 from clientbridge.models.scheduling import Booking, Recurrence, Slot
+from clientbridge.schemas.deliveries import PushDelivery
 from clientbridge.services import ledger
 from clientbridge.services.billing import sweep_overdue
 from clientbridge.services.bookings import settle_deposit
-from clientbridge.services.deliveries import send_queued
+from clientbridge.services.deliveries import (
+    DeliveryQueue,
+    QueuedPush,
+    delivery_key,
+    send_queued,
+)
 from clientbridge.services.entitlements import run_expiry_sweeps
 from clientbridge.services.forms import run_intake_forms
 from clientbridge.services.messaging import run_due_broadcasts
-from clientbridge.services.notifications import Notifier, inbound_message_alert_text
+from clientbridge.services.notifications import Notifier
 from clientbridge.services.payments import apply_stripe_event, sync_order
 from clientbridge.services.plans import (
     PLAN_PRICES,
@@ -586,39 +595,67 @@ def payment_account_main(argv: list[str]) -> None:
     print(json.dumps(asyncio.run(payment_account(args.state))))
 
 
-async def payload(client_id: str, preview: str) -> dict[str, object]:
-    async with engine.connect() as db:
-        await db.execute(text("SET TRANSACTION READ ONLY"))
-        row = (
-            (
-                await db.execute(
-                    text(
-                        "SELECT t.id AS thread, c.name AS client, b.name AS business "
-                        "FROM threads t JOIN clients c ON c.id = t.client_id "
-                        "JOIN businesses b ON b.id = t.business_id WHERE t.client_id = :client "
-                        "ORDER BY t.updated_at DESC LIMIT 1"
-                    ),
-                    {"client": client_id},
+async def queued_push(key: str, phone: str) -> dict[str, object]:
+    """The push the app queued for a phone under a delivery key, as Expo takes it."""
+    namespace = _run_namespace(key)
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        rows = await db.scalars(
+            select(Delivery)
+            .where(
+                Delivery.key.startswith(f"{key}:", autoescape=True),
+                Delivery.payload["channel"].astext == "push",
+            )
+            .order_by(Delivery.id)
+        )
+        for row in rows:
+            push = PushDelivery.model_validate(row.payload).message
+            if phone in push.tokens:
+                return expo_message(push, phone)
+    raise RuntimeError(f"no push was queued under {key} for {phone}")
+
+
+async def order_alert(number: int) -> dict[str, object]:
+    """Queues staff's push for a seeded paid online order, as its payment settling does."""
+    business_id = run_id(FIXTURE_BUSINESS)
+    if business_id == FIXTURE_BUSINESS:
+        raise RuntimeError("only a run's own business")
+    async with SessionLocal() as db:
+        order, payment = (
+            await db.execute(
+                select(Order.id, Payment.id)
+                .join(Payment, Payment.order_id == Order.id)
+                .where(
+                    Order.business_id == business_id,
+                    Order.number == number,
+                    Order.source == "online",
+                    Payment.kind == "payment",
+                    Payment.status == "succeeded",
                 )
             )
-            .mappings()
-            .one()
+        ).one()
+        queue = DeliveryQueue(db, delivery_key("order-alert", order), business_id)
+        notifier = Notifier(
+            ConsoleEmailSender(), ConsoleSmsSender(), QueuedPush(queue), raise_errors=True
         )
-    body = inbound_message_alert_text(SOURCE_LOCALE, row["client"], preview)
-    # Expo puts a push's data under "body" on iOS, beside the alert
-    return {
-        "aps": {"alert": {"title": row["business"], "body": body}},
-        "body": {"type": "message", "thread_id": row["thread"], "client_id": client_id},
-    }
+        await notifier.on_payment_succeeded(db, payment)
+        await db.commit()
+        return {"order": order}
+
+
+def order_alert_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions order-alert")
+    parser.add_argument("number", type=int)
+    print(json.dumps(asyncio.run(order_alert(parser.parse_args(argv).number))))
 
 
 def native_push_main(argv: list[str]) -> None:
-    """The push a client's next message sends staff, as Expo hands it to an iPhone."""
+    """A queued push, as the app hands it to Expo."""
     parser = argparse.ArgumentParser(prog="python -m e2e.actions native-push")
-    parser.add_argument("client_id")
-    parser.add_argument("preview")
+    parser.add_argument("key")
+    parser.add_argument("phone")
     args = parser.parse_args(argv)
-    print(json.dumps(asyncio.run(payload(args.client_id, args.preview))))
+    print(json.dumps(asyncio.run(queued_push(args.key, args.phone))))
 
 
 Row = dict[str, object]
@@ -1466,6 +1503,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "trial-clock": lambda argv: asyncio.run(trial_clock_main(argv)),
     "trial-reminders": lambda argv: asyncio.run(trial_reminders_main(argv)),
     "native-push": native_push_main,
+    "order-alert": order_alert_main,
     "payment-account": payment_account_main,
     "billing": billing_main,
     "card-paid": card_paid_main,
