@@ -5,6 +5,7 @@ import { openInvoice } from "../../../web/e2e/support/billing";
 import { openBooking } from "../../../web/e2e/support/bookings";
 import { createClient } from "../../../web/e2e/support/clients";
 import { redeemGift } from "../../../web/e2e/support/entitlements";
+import { disputeAlerts } from "../../../web/e2e/support/refunds";
 import { signIn } from "../../../web/e2e/support/session";
 import { issueStripeInvoice } from "./support/bridge";
 import { depositEvidence, linkStripeDepositInvoice } from "./support/depositContract";
@@ -60,7 +61,7 @@ async function sendVisitInvoice(page: Page, invoice: { id: string; name: string;
     expect(await response.json()).toMatchObject({ status: "sent", balance_cents: 11200 });
 }
 
-test("STR-E02 a part refund made during an inquiry fails when it escalates, and losing the dispute unwinds the invoice once", async ({
+test("STR-E02 a part refund made during an inquiry is canceled when it escalates, and losing the dispute unwinds the invoice once", async ({
     browser,
 }, info) => {
     test.setTimeout(420_000);
@@ -150,11 +151,23 @@ test("STR-E02 a part refund made during an inquiry fails when it escalates, and 
             .toEqual({
                 payments: [
                     ["payment", "succeeded", "needs_response"],
-                    ["refund", "failed", null],
+                    ["refund", "canceled", null],
                 ],
                 unmatched: 0,
             });
         expectLedgerMatchesStripe(disputed.entries, escalated);
+        // the dispute canceled the refund, so staff are told so and the client is not texted
+        const refundId = disputed.payments.find((p) => p.kind === "refund")?.id ?? "";
+        await expect
+            .poll(async () => {
+                const alerts = await disputeAlerts(refundId);
+                return {
+                    notices: [...new Set(alerts.map((a) => a.notice))],
+                    email: alerts.some((a) => a.channel === "email"),
+                    sms: alerts.filter((a) => a.channel === "sms").length,
+                };
+            })
+            .toEqual({ notices: ["refund_disputed"], email: true, sms: 0 });
         await expectRefundBlocked(owner, paid);
         await expectDisputeListed(owner, fixture.client, "needs_response");
 
@@ -182,6 +195,12 @@ test("STR-E02 a part refund made during an inquiry fails when it escalates, and 
         ).toEqual([]);
         await expectRefundBlocked(owner, paid, "dispute_lost");
         await expectDisputeListed(owner, fixture.client, "lost");
+        // the client's own copy of the invoice reads refunded, with nothing left to pay
+        await customer.goto(fixture.url);
+        await expect(
+            customer.getByText(strings.publicPay.closedTitle, { exact: true }),
+        ).toBeVisible({ timeout: 60_000 });
+        await expect(customer.getByRole("button", { name: /^Pay / })).toHaveCount(0);
         await info.attach("str-e02", {
             body: JSON.stringify({ inquiry, escalated, lost, ledger: final }, null, 2),
             contentType: "application/json",
@@ -192,43 +211,69 @@ test("STR-E02 a part refund made during an inquiry fails when it escalates, and 
     }
 });
 
-test("STR-E03 a lost dispute on a part-used gift card gives back only what it still holds and books the rest as a loss", async ({
+test("STR-E03 a gift card spent during an inquiry is held once it escalates, and losing the dispute gives back only what the card still holds", async ({
     browser,
 }, info) => {
-    test.setTimeout(360_000);
+    test.setTimeout(420_000);
     const ownerContext = await browser.newContext({ baseURL: web() });
     try {
         const owner = await ownerContext.newPage();
         await signIn(owner);
         const client = await createClient(owner);
         await registerPurchaser(client.id);
-        await sellGiftCardByCard(owner, client, 2000, DISPUTE_CARD);
+        await sellGiftCardByCard(owner, client, 2000, INQUIRY_CARD);
         await expect
             .poll(
                 async () => {
                     const money = await clientMoney(client.id);
-                    return money.payments.map((p) => [p.kind, p.status, p.dispute_status]);
+                    return money.payments.map((p) => [p.kind, p.status]);
                 },
                 { timeout: 90_000 },
             )
-            .toEqual([["payment", "succeeded", "needs_response"]]);
+            .toEqual([["payment", "succeeded"]]);
         const sold = await clientMoney(client.id);
         const intentId = sold.payments[0]?.provider_ref;
         if (!intentId) throw new Error("the gift card payment has no intent");
+        await expect
+            .poll(async () => (await stripeDispute("show", intentId)).disputes, {
+                timeout: 90_000,
+            })
+            .toEqual([expect.objectContaining({ status: "warning_needs_response", amount: 2000 })]);
         const card = await giftCard(client.id);
         expect(card).toMatchObject({ status: "active", balance_cents: 2000 });
-        const opened = await stripeDispute("show", intentId);
-        expect(opened.disputes).toEqual([
-            expect.objectContaining({
-                status: "needs_response",
-                amount: 2000,
-                reason: "fraudulent",
-            }),
-        ]);
-        expectLedgerMatchesStripe(sold.entries, opened);
 
+        // an inquiry moves no money and holds nothing, so the card is spent before any dispute opens
         await redeemGift(owner, card.code, 800, { leftCents: 1200 });
         await expect.poll(async () => (await giftCard(client.id)).balance_cents).toBe(1200);
+        expect((await clientMoney(client.id)).payments[0]?.dispute_status).toBeNull();
+
+        expect((await stripeDispute("escalate", intentId)).disputes).toEqual([
+            expect.objectContaining({ status: "needs_response", amount: 2000 }),
+        ]);
+        let opened = await stripeDispute("show", intentId);
+        let disputed = await clientMoney(client.id);
+        // Stripe books the withdrawal a moment after the escalation, so both sides are reread
+        await expect
+            .poll(
+                async () => {
+                    opened = await stripeDispute("show", intentId);
+                    disputed = await clientMoney(client.id);
+                    return {
+                        dispute: disputed.payments[0]?.dispute_status,
+                        unmatched:
+                            (categoryTotals(disputed.entries).stripe ?? 0) - opened.net_cents,
+                    };
+                },
+                { timeout: 90_000 },
+            )
+            .toEqual({ dispute: "needs_response", unmatched: 0 });
+        expectLedgerMatchesStripe(disputed.entries, opened);
+        // the escalated dispute holds what is left on the card
+        await redeemGift(owner, card.code, 100, {
+            status: 409,
+            refused: strings.api.giftCardUnusable("disputed"),
+        });
+        expect(await giftCard(client.id)).toMatchObject({ status: "active", balance_cents: 1200 });
 
         const lost = await stripeDispute("lose", intentId);
         expect(lost.disputes).toEqual([expect.objectContaining({ status: "lost" })]);
@@ -388,7 +433,7 @@ test("STR-E24 a won dispute gives back the sale and books the fee as Stripe sett
 
         await test.step("a won dispute reverses the withdrawal", async () => {
             const client = await createClient(owner);
-            await payInvoiceByLink(owner, customer, client, DISPUTE_CARD, info);
+            const invoiceId = await payInvoiceByLink(owner, customer, client, DISPUTE_CARD, info);
             await expect
                 .poll(
                     async () =>
@@ -465,6 +510,17 @@ test("STR-E24 a won dispute gives back the sale and books the fee as Stripe sett
                 expect([category, totals[category] ?? 0]).toEqual([category, 0]);
             await expectRefundOpen(owner, { client, paymentId });
             await expectDisputeListed(owner, client, "won");
+            // the invoice stays paid, and its history says how the dispute ended
+            await openInvoice(owner, { id: invoiceId, name: client.name, phone: client.phone });
+            const record = owner.getByRole("dialog").first();
+            await expect(
+                record.getByText(strings.billing.statusLabel.paid, { exact: true }).first(),
+            ).toBeVisible();
+            await expect(
+                record.getByText(strings.billing.event.disputeWon(formatMoney(2000, "CAD")), {
+                    exact: true,
+                }),
+            ).toBeVisible({ timeout: 60_000 });
             await info.attach("str-e24-won", {
                 body: JSON.stringify({ opened, settled, ledger: final }, null, 2),
                 contentType: "application/json",

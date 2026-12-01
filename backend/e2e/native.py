@@ -477,6 +477,9 @@ def run_native(
     def billing(body: bytes) -> None:
         e2e_action("billing", body.decode().split())
 
+    def entitlement(body: bytes) -> None:
+        e2e_action("entitlement", body.decode().split())
+
     def trial(body: bytes) -> None:
         business, email, hours = body.decode().split()
         e2e_action("trial-clock", [business, email, "--hours-left", hours])
@@ -519,6 +522,7 @@ def run_native(
                 "/photo": lambda body: device.add_photo(body.decode()),
                 "/bank": authorized_bank,
                 "/billing": billing,
+                "/entitlement": entitlement,
                 "/deposit": deposit,
                 "/trial": trial,
                 "/plan": plan,

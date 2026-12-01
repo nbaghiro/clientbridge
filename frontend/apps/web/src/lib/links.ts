@@ -24,6 +24,7 @@ const PATHS: Record<ShellTarget, string> = {
     payments: "/payments",
     giftCards: "/payments/gift-cards",
     refunds: "/payments/refunds",
+    disputes: "/payments/refunds?view=disputes",
     clients: "/clients",
     client: "/clients",
     inbox: "/inbox",

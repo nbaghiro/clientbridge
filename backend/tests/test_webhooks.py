@@ -328,9 +328,10 @@ async def test_charge_dispute_alerts_the_owners_by_push_and_email(
     assert res.status_code == 200
     alerts = [p for p in push.sent if "disput" in p.body.lower()]
     assert [p.tokens for p in alerts] == [["OwnerTok"]]  # owners and admins, not every member
+    assert alerts[0].data == {"type": "dispute", "payment_id": "pay_disp"}
     mail = [e for e in email.sent if "disputed" in e.subject]
     assert [e.to for e in mail] == ["owner@birchbark.ca"]
-    assert "October 20" in mail[0].body and "/payments/refunds" in mail[0].body
+    assert "October 20" in mail[0].body and "/payments/refunds?view=disputes" in mail[0].body
 
 
 async def test_bad_signature_rejected(api: httpx.AsyncClient) -> None:
@@ -454,6 +455,13 @@ async def _dispute_entries(db: AsyncSession, payment_id: str) -> int:
     return len(rows.scalars().all())
 
 
+def _at_stripe(gateway: FakePaymentGateway, event: str) -> str:
+    """Stripe holds the event's dispute as the event shows it, for the app to read back."""
+    dispute = json.loads(event)["data"]["object"]
+    gateway.objects[(None, "dispute", dispute["id"])] = dispute
+    return event
+
+
 def _dispute_event(
     event_id: str, event_type: str, pi: str, status: str, *, withdrawn: bool = False
 ) -> str:
@@ -464,10 +472,13 @@ def _dispute_event(
     return json.dumps({"id": event_id, "type": event_type, "data": {"object": obj}})
 
 
-async def test_dispute_inquiry_withdraws_nothing(api: httpx.AsyncClient, db: AsyncSession) -> None:
+async def test_dispute_inquiry_withdraws_nothing(
+    api: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
     payment = await _succeeded_payment(db, "pi_inq")
     before = await ledger.balance(db, BIZ, owner_type="business", owner_id=BIZ, category="stripe")
     opened = _dispute_event("evt_inq", "charge.dispute.created", "pi_inq", "warning_needs_response")
+    _at_stripe(gateway, opened)
     assert (await api.post("/webhooks/stripe", content=opened, headers=GOOD)).status_code == 200
     closed = _dispute_event("evt_inq_c", "charge.dispute.closed", "pi_inq", "warning_closed")
     assert (await api.post("/webhooks/stripe", content=closed, headers=GOOD)).status_code == 200
@@ -477,7 +488,7 @@ async def test_dispute_inquiry_withdraws_nothing(api: httpx.AsyncClient, db: Asy
 
 
 async def test_a_bank_inquiry_keeps_and_mails_the_date_its_answer_is_due(
-    api: httpx.AsyncClient, db: AsyncSession, email: FakeEmailSender
+    api: httpx.AsyncClient, db: AsyncSession, email: FakeEmailSender, gateway: FakePaymentGateway
 ) -> None:
     payment = await _succeeded_payment(db, "pi_ask")
     await db.execute(
@@ -488,7 +499,9 @@ async def test_a_bank_inquiry_keeps_and_mails_the_date_its_answer_is_due(
         _dispute_event("evt_ask", "charge.dispute.created", "pi_ask", "warning_needs_response")
     )
     event["data"]["object"]["evidence_details"] = {"due_by": int(due.timestamp())}
-    res = await api.post("/webhooks/stripe", content=json.dumps(event), headers=GOOD)
+    res = await api.post(
+        "/webhooks/stripe", content=_at_stripe(gateway, json.dumps(event)), headers=GOOD
+    )
     assert res.status_code == 200
     await db.refresh(payment)
     assert (payment.dispute_status, payment.dispute_respond_by) == (None, due)
@@ -602,7 +615,7 @@ async def test_a_dispute_stripe_delivers_days_late_still_alerts(
 
 
 async def test_an_inquiry_that_escalates_books_the_dispute(
-    api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender
+    api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender, gateway: FakePaymentGateway
 ) -> None:
     """Stripe withdraws the funds when an inquiry becomes a chargeback, not when it opened."""
     payment = await _succeeded_payment(db, "pi_esc")
@@ -610,6 +623,7 @@ async def test_an_inquiry_that_escalates_books_the_dispute(
     await db.flush()
     before = await ledger.balance(db, BIZ, owner_type="business", owner_id=BIZ, category="stripe")
     opened = _dispute_event("evt_esc", "charge.dispute.created", "pi_esc", "warning_needs_response")
+    _at_stripe(gateway, opened)
     assert (await api.post("/webhooks/stripe", content=opened, headers=GOOD)).status_code == 200
     assert await _dispute_entries(db, payment.id) == 0
     assert ["bank asked" in p.body for p in push.sent] == [True]

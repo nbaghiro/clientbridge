@@ -10,7 +10,7 @@ import {
     formatParts,
     BUSINESS_CURRENCY,
 } from "@clientbridge/app-core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import {
     Button,
@@ -36,10 +36,16 @@ import { api } from "../lib/api";
 const s = strings.refunds;
 type Tab = "payments" | "notes" | "disputes";
 
-export function Refunds() {
-    const [tab, setTab] = useState<Tab>("payments");
+export function Refunds({ dispute }: { dispute?: string | undefined }) {
+    const [tab, setTab] = useState<Tab>(dispute === undefined ? "payments" : "disputes");
     const desk = useRefundDesk();
     const disputes = useDisputes();
+    const selectDispute = disputes.select;
+    useEffect(() => {
+        if (dispute === undefined) return;
+        setTab("disputes");
+        selectDispute(dispute);
+    }, [dispute, selectDispute]);
     const account = usePaymentAccount(api);
 
     if (account.props !== null) return <PaymentAccount {...account.props} />;

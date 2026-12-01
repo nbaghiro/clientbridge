@@ -568,6 +568,9 @@ interface DisputeRow {
     package_name: string | null;
     booking_id: string | null;
     withdrawn_cents: number;
+    // what Stripe put back: the whole amount on a win, or a part refunded first on a loss
+    returned_cents: number;
+    // the dispute fee net of any part Stripe gave back
     fee_cents: number;
     opened_at: string | null;
 }
@@ -580,7 +583,11 @@ SELECT p.id, c.name AS client_name, p.method, p.amount_cents, p.paid_at, p.creat
        COALESCE((SELECT -SUM(de.amount_cents) FROM entries de
                  JOIN accounts da ON da.id = de.account_id
                  WHERE de.event = 'dispute' AND de.source_id = p.id
-                   AND da.category = 'stripe'), 0) AS withdrawn_cents,
+                   AND da.category = 'stripe' AND de.amount_cents < 0), 0) AS withdrawn_cents,
+       COALESCE((SELECT SUM(re.amount_cents) FROM entries re
+                 JOIN accounts ra ON ra.id = re.account_id
+                 WHERE re.event = 'dispute' AND re.source_id = p.id
+                   AND ra.category = 'stripe' AND re.amount_cents > 0), 0) AS returned_cents,
        COALESCE((SELECT SUM(fe.amount_cents) FROM entries fe
                  JOIN accounts fa ON fa.id = fe.account_id
                  WHERE fe.ref LIKE 'dispute_fee:%' AND fe.source_id = p.id
@@ -665,25 +672,40 @@ export function disputeView(d: DisputeRow, now: Date, zone: string): DisputeView
                 ]),
             },
             { label: s.forLabel, value: subject },
-            {
-                label: s.opened,
-                value: d.opened_at === null ? "" : formatDate(parseTimestamp(d.opened_at), zone),
-            },
+            ...(d.opened_at === null
+                ? []
+                : [{ label: s.opened, value: formatDate(parseTimestamp(d.opened_at), zone) }]),
         ],
-        held: inquiry
-            ? []
-            : [
-                  { key: "withdrawn", label: s.withdrawn, cents: withdrawn, kind: "subtotal" },
-                  {
-                      key: "fee",
-                      label: s.disputeFee,
-                      cents: d.fee_cents,
-                      kind: "subtotal",
-                      hint: s.returnedIfWon,
-                  },
-                  { key: "held", label: s.held, cents: withdrawn + d.fee_cents, kind: "total" },
-              ],
+        held: inquiry ? [] : disputeMoney(d, open, withdrawn),
     };
+}
+
+/** What an open dispute holds, or what a closed one gave back and finally took. */
+function disputeMoney(d: DisputeRow, open: boolean, withdrawn: number): DocTotalLine[] {
+    if (open)
+        return [
+            { key: "withdrawn", label: s.withdrawn, cents: withdrawn, kind: "subtotal" },
+            { key: "fee", label: s.disputeFee, cents: d.fee_cents, kind: "subtotal" },
+            { key: "held", label: s.held, cents: withdrawn + d.fee_cents, kind: "total" },
+        ];
+    const won = d.dispute_status === "won";
+    const returned = d.returned_cents;
+    const lines: DocTotalLine[] = [];
+    if (!won)
+        lines.push({ key: "withdrawn", label: s.withdrawn, cents: withdrawn, kind: "subtotal" });
+    if (returned > 0)
+        lines.push({ key: "returned", label: s.returned, cents: returned, kind: "subtotal" });
+    if (d.fee_cents > 0)
+        lines.push({
+            key: "fee",
+            label: won ? s.disputeFeeKept : s.disputeFee,
+            cents: d.fee_cents,
+            kind: "subtotal",
+        });
+    // a win shows only what the ledger booked, so a case that withdrew nothing gives nothing back
+    const taken = Math.max(0, (won ? d.withdrawn_cents : withdrawn) - returned) + d.fee_cents;
+    lines.push({ key: "taken", label: s.taken, cents: taken, kind: "total" });
+    return lines;
 }
 
 export interface DisputeDesk {

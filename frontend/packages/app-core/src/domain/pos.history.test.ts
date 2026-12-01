@@ -36,6 +36,7 @@ vi.mock("../hooks", async (importOriginal) => ({
             sale("ord_kept", 5000, 0, 0),
             sale("ord_back", 5376, 0, 5376),
             sale("ord_half", 4000, 1000, 2500),
+            { ...sale("ord_lost", 2128, 0, 0), dispute_lost: 1 },
         ],
         isLoading: false,
         error: null,
@@ -51,7 +52,7 @@ const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(BusinessZoneContext.Provider, { value: "America/Vancouver" }, children);
 
 describe("the day's takings", () => {
-    it("count what stays after refunds, and a sale refunded in full no longer counts as a sale", () => {
+    it("count what stays after refunds, and a sale refunded in full or lost to a dispute no longer counts", () => {
         const { result } = renderHook(() => useSalesHistory(), { wrapper });
         expect(result.current.today).toMatchObject({
             salesCents: 5000 + 2000,
@@ -60,5 +61,6 @@ describe("the day's takings", () => {
             averageCents: 3500,
         });
         expect(result.current.days[0]).toMatchObject({ totalCents: 5000 + 2500, count: 2 });
+        expect(result.current.days[0]?.rows.map((r) => r.status)).toContain("dispute_lost");
     });
 });

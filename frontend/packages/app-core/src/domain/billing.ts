@@ -38,7 +38,13 @@ import { invoiceStatusSql, settledSql, subjectNetSql } from "./ledger";
 import { afterReview, outgoing } from "./previews";
 import { taxOptions } from "./catalog";
 import { mediaUrl } from "./files";
-import { type PaymentRow, invoiceBalanceKey, payLinkUrl, useInvoicePayments } from "./payments";
+import {
+    type PaymentRow,
+    disputeBarsRefund,
+    invoiceBalanceKey,
+    payLinkUrl,
+    useInvoicePayments,
+} from "./payments";
 import {
     type Letterhead,
     type PostalParts,
@@ -237,8 +243,11 @@ FROM entries e JOIN accounts a ON a.id = e.account_id
 WHERE a.category = 'tax' AND e.ref = ?
 GROUP BY a.code ORDER BY a.code`;
 
+// a dispute's receivable legs say when the bank opened it and how it ended, for the history
 export const INVOICE_CREDITS_SQL = `
-SELECT e.id, e.event,
+SELECT e.id,
+       CASE WHEN e.ref LIKE 'dispute:%:lost' THEN 'dispute_lost'
+            WHEN e.ref LIKE 'dispute:%:won' THEN 'dispute_won' ELSE e.event END AS event,
        -e.amount_cents + CASE WHEN e.event = 'payment' THEN ${netTipSql(
            `te.source_type = 'payment' AND (te.source_id = p.id OR te.source_id IN
               (SELECT rp.id FROM payments rp WHERE rp.parent_payment_id = p.id))`,
@@ -250,7 +259,8 @@ JOIN accounts a ON a.id = e.account_id
 LEFT JOIN payments p ON e.source_type = 'payment' AND p.id = e.source_id
 WHERE a.category = 'receivable' AND e.subject_type = 'invoice' AND e.subject_id = ?
   AND ((e.amount_cents < 0 AND e.event IN ('payment', 'application'))
-    OR (e.amount_cents > 0 AND e.event = 'reversal' AND e.ref LIKE 'application:%'))
+    OR (e.amount_cents > 0 AND e.event = 'reversal' AND e.ref LIKE 'application:%')
+    OR e.event = 'dispute')
 ORDER BY e.occurred_at, e.id`;
 
 export const LETTERHEAD_SQL = `
@@ -745,6 +755,24 @@ export function issuedTaxes(
         });
 }
 
+function creditLabel(c: CreditRow, currency: string): string {
+    const amount = formatMoney(Math.abs(c.cents), currency);
+    switch (c.event) {
+        case "reversal":
+            return s.event.depositReturned(amount);
+        case "application":
+            return s.event.depositApplied(amount);
+        case "dispute":
+            return s.event.disputed(amount);
+        case "dispute_won":
+            return s.event.disputeWon(amount);
+        case "dispute_lost":
+            return s.event.disputeLost(amount);
+        default:
+            return s.event.payment(amount, methodLabel(c.method));
+    }
+}
+
 export function useInvoiceRecord(id: string | null, payBase: string): InvoiceRecord | null {
     const row = useQuery<InvoiceRow>(INVOICE_SQL, [id ?? ""]).data[0] ?? null;
     const lines = useQuery<LineRow>(LINES_SQL, [id ?? ""]).data;
@@ -778,7 +806,9 @@ export function useInvoiceRecord(id: string | null, payBase: string): InvoiceRec
     const taxes = draft ? pricing.taxes : issuedTaxes(pricing, journal);
     const balanceCents = row.balance_cents ?? 0;
     // a deposit refunded after it was applied no longer pays the invoice down
-    const credits = entries.filter((c) => c.event !== "reversal" && c.reversed === 0);
+    const credits = entries.filter(
+        (c) => (c.event === "payment" || c.event === "application") && c.reversed === 0,
+    );
     const totals: DocTotalLine[] = [
         ...discountTotals(row.subtotal_cents ?? 0, storedDiscounts(lines, row.discount_reason)),
         { key: "subtotal", label: s.subtotal, cents: row.subtotal_cents ?? 0, kind: "subtotal" },
@@ -857,6 +887,7 @@ export function useInvoiceRecord(id: string | null, payBase: string): InvoiceRec
             refundable:
                 pm.kind !== "refund" &&
                 pm.status === "succeeded" &&
+                !disputeBarsRefund(pm.dispute_status) &&
                 !processing(pm.id) &&
                 refundedOf(pm.id) < pm.amount_cents,
             payment: pm,
@@ -887,14 +918,12 @@ export function useInvoiceRecord(id: string | null, payBase: string): InvoiceRec
     for (const c of entries.filter((x) => !voidedOff(x)))
         timeline.push({
             key: `c-${c.id}`,
-            label:
-                c.event === "reversal"
-                    ? s.event.depositReturned(formatMoney(-c.cents, currency))
-                    : c.event === "application"
-                      ? s.event.depositApplied(formatMoney(c.cents, currency))
-                      : s.event.payment(formatMoney(c.cents, currency), methodLabel(c.method)),
+            label: creditLabel(c, currency),
             at: c.occurred_at === null ? "" : stampLabel(parseTimestamp(c.occurred_at), zone, now),
-            intent: c.event === "reversal" ? "danger" : "success",
+            intent:
+                c.event === "reversal" || c.event === "dispute" || c.event === "dispute_lost"
+                    ? "danger"
+                    : "success",
         });
     for (const pm of payments.filter((x) => x.kind === "refund" && x.status === "succeeded"))
         timeline.push({

@@ -55,7 +55,13 @@ import { type ItemRow, ITEMS_SQL, sellableItems, stockState } from "./catalog";
 import { type Checkout, NEW_CARD, useCheckout } from "./checkout";
 import { parseTags } from "./clients";
 import { giftCardAppliedSql, orderStatusSql } from "./ledger";
-import { canManagePayments, type SavedCardRow, savedCardLabel } from "./payments";
+import {
+    canManagePayments,
+    disputeBarsRefund,
+    purchaseHeldSql,
+    type SavedCardRow,
+    savedCardLabel,
+} from "./payments";
 import { discountReason, saleNumber } from "./printing";
 import { staffName, staffNameSql } from "./staff";
 import { useReplicaLoad } from "./sync";
@@ -1745,6 +1751,7 @@ SELECT b.id AS booking_id, b.client_id, c.name AS client_name, b.staff_id, ${sta
           AND (pi.covers_item_id IS NULL OR pi.covers_item_id = s.item_id)
           AND (p.subject_id IS NULL OR p.subject_id = b.subject_id)
           AND (p.expires_at IS NULL OR ${utcSql("p.expires_at")} > datetime('now'))
+          AND NOT ${purchaseHeldSql("p")}
         ORDER BY p.subject_id IS NULL, p.created_at LIMIT 1) AS cover_package_id,
        (SELECT json_group_array(name) FROM (
           SELECT DISTINCT sj.name FROM packages p JOIN items pi ON pi.id = p.item_id
@@ -1753,6 +1760,7 @@ SELECT b.id AS booking_id, b.client_id, c.name AS client_name, b.staff_id, ${sta
             AND (pi.covers_item_id IS NULL OR pi.covers_item_id = s.item_id)
             AND p.subject_id IS NOT b.subject_id
             AND (p.expires_at IS NULL OR ${utcSql("p.expires_at")} > datetime('now'))
+            AND NOT ${purchaseHeldSql("p")}
           ORDER BY sj.name)) AS other_subject_names,
        (SELECT json_group_array(json_object('item_id', a.item_id, 'description', a.description,
           'quantity', a.quantity, 'unit_amount_cents', a.unit_amount_cents, 'staff_id', a.staff_id,
@@ -2372,8 +2380,12 @@ function keptBeforeTip(r: SaleSummary): number {
     return Math.round(((r.totalCents - r.tipCents) * kept) / r.totalCents);
 }
 
+// a lost dispute sent the money back through the client's bank, so it no longer counts either
 const countsAsSale = (r: SaleSummary): boolean =>
-    r.status !== "void" && r.status !== "open" && r.status !== "refunded";
+    r.status !== "void" &&
+    r.status !== "open" &&
+    r.status !== "refunded" &&
+    r.status !== "dispute_lost";
 
 /** Every sale, newest first, grouped by day with the day's takings after refunds. */
 export function useSalesHistory(): SalesHistory {
@@ -2457,7 +2469,7 @@ WHERE l.order_id = ? ORDER BY l.position`;
 
 export const SALE_PAYMENTS_SQL = `
 SELECT p.id, p.kind, p.method, p.amount_cents, p.tip_cents, p.tip_split, p.status, p.paid_at,
-       p.credit_note, p.reason, p.tendered_cents, p.parent_payment_id
+       p.credit_note, p.reason, p.tendered_cents, p.parent_payment_id, p.dispute_status
 FROM payments p WHERE p.order_id = ? AND p.status IN ('succeeded', 'pending')
 ORDER BY p.paid_at`;
 
@@ -2553,6 +2565,7 @@ interface SalePaymentRow {
     reason: string | null;
     tendered_cents: number | null;
     parent_payment_id: string | null;
+    dispute_status: string | null;
 }
 
 export function discountFrom(
@@ -2685,7 +2698,12 @@ export function useSaleDetail(
         const refundable =
             [...pays]
                 .reverse()
-                .find((p) => p.kind === "payment" && givenBack(p.id) < p.amount_cents) ?? null;
+                .find(
+                    (p) =>
+                        p.kind === "payment" &&
+                        !disputeBarsRefund(p.dispute_status) &&
+                        givenBack(p.id) < p.amount_cents,
+                ) ?? null;
         const splits: { staff_id: string; cents: number }[] =
             lastPaid?.tip_split != null
                 ? ((JSON.parse(lastPaid.tip_split) as

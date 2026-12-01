@@ -102,6 +102,7 @@ def _builders() -> dict[str, Render]:
         "dispute_alert_text": lambda c: n.dispute_alert_text(c, amount(c)),
         "dispute_inquiry_alert_text": lambda c: n.dispute_inquiry_alert_text(c, amount(c)),
         "refund_failed_alert_text": lambda c: n.refund_failed_alert_text(c, amount(c)),
+        "refund_disputed_alert_text": lambda c: n.refund_disputed_alert_text(c, amount(c)),
         "dispute_email": lambda c: (
             n.dispute_email(c, amount(c), when(c), LINK),
             n.dispute_email(c, amount(c), None, LINK),
@@ -111,6 +112,7 @@ def _builders() -> dict[str, Render]:
             n.dispute_inquiry_email(c, amount(c), None, LINK),
         ),
         "refund_failed_email": lambda c: n.refund_failed_email(c, amount(c), LINK),
+        "refund_disputed_email": lambda c: n.refund_disputed_email(c, amount(c), LINK),
         "invoice_sent_message": lambda c: (
             n.invoice_sent_message(c, 1001, amount(c), NAME, LINK),
             n.invoice_sent_message(c, 1001, amount(c), NAME, ""),
@@ -253,6 +255,8 @@ def test_english_builders_render_complete_text() -> None:
     for name, render in _builders().items():
         for text in _texts(render(SOURCE_LOCALE)):
             assert "[" not in text and "{" not in text and "~" not in text, (name, text)
+            # a time such as "4:59 p.m." ending a sentence must not take a second period
+            assert re.search(r"(?<!\.)\.\.(?!\.)", text) is None, (name, text)
 
 
 def test_sms_opt_out_keeps_the_carrier_keyword() -> None:

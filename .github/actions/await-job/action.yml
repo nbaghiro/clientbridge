@@ -34,8 +34,10 @@ runs:
         # one request every 20 seconds keeps a lane's polling well inside the token's hourly limit
         deadline=$((SECONDS + MINUTES * 60))
         while [ "$SECONDS" -lt "$deadline" ]; do
+          # a failed or cut-off API response is asked again on the next poll, not taken as the job's state
           state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" \
-            --jq "[.jobs[] | select(.name == env.JOB) | .status + \" \" + (.conclusion // \"\")][0] // \"\"")
+            --jq "[.jobs[] | select(.name == env.JOB) | .status + \" \" + (.conclusion // \"\")][0] // \"\"") \
+            || state=""
           case "$state" in
             "completed success")
               echo "passed=true" >> "$GITHUB_OUTPUT"
