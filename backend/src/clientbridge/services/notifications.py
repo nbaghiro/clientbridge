@@ -409,7 +409,9 @@ def inbound_message_text(locale: str, body: str, attachments: int) -> str:
     if attachments == 0:
         return body
     note = plural(locale, "inbound_message.attachments", attachments)
-    return f"{body}\n{note}" if body.strip() else note
+    if not body.strip():
+        return note
+    return message(locale, "inbound_message.with_attachments", body=body, note=note)
 
 
 def booking_moved_alert_text(locale: str, client_name: str, when: str) -> str:

@@ -201,6 +201,9 @@ msgstr[1] ""
 msgid "inbound_message.push"
 msgstr ""
 
+msgid "inbound_message.with_attachments"
+msgstr ""
+
 msgid "invoice_line.program"
 msgid_plural "invoice_line.program"
 msgstr[0] ""
