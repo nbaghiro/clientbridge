@@ -107,7 +107,8 @@ it("shows and accepts the total the server quotes for the ticked add-on", async 
     });
     expect(result.current.busy).toBe(false);
     expect(result.current.totals.map((t) => [t.key, t.cents])).toEqual([
-        ["discount", 2000],
+        ["gross", 20000],
+        ["docDisc", 2000],
         ["subtotal", 18000],
         ["GST", 900],
         ["total", 18900],
@@ -173,6 +174,38 @@ it("prints an unpicked add-on as offered while the estimate is open, and only th
     ).toEqual([
         ["base", false],
         ["addon", false],
+    ]);
+});
+
+it("takes off the discounts of counted lines only, printing every line at its price", async () => {
+    const estimate = {
+        ...sent,
+        discount_cents: 0,
+        subtotal_cents: 9000,
+        lines: [
+            { ...line("base", false, false, 450), amount_cents: 9000, discount_cents: 1000 },
+            { ...line("addon", true, false, 450), amount_cents: 9000, discount_cents: 1000 },
+        ],
+    };
+    const client = {
+        getEstimate: vi.fn().mockResolvedValue(estimate),
+        quote: vi.fn(),
+        accept: vi.fn(),
+        decline: vi.fn(),
+    };
+    const { result } = renderHook(() => usePublicEstimatePage(client, "tok"));
+    await waitFor(() => {
+        expect(result.current.status).toBe("open");
+    });
+    expect(result.current.totals.slice(0, 3).map((t) => [t.label, t.cents])).toEqual([
+        [strings.billing.itemsTotal, 10000],
+        [strings.billing.lineDiscounts, 1000],
+        [strings.publicEstimate.subtotal, 9000],
+    ]);
+    const printed = result.current.printed("https://pay.test/e/tok", "#000");
+    expect(printed?.lines.map((l) => [l.description, l.amountCents])).toEqual([
+        ["base", 10000],
+        ["addon", 10000],
     ]);
 });
 

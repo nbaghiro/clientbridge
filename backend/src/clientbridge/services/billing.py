@@ -525,7 +525,7 @@ class BillingService:
             if isinstance(document, Invoice) and document.pay_token is not None:
                 link = pay_link(document.pay_token)
             elif isinstance(document, Order) and document.receipt_token is not None:
-                link = receipt_link(document.receipt_token)
+                link = receipt_link(document.receipt_token, booking.id)
         return BookingReceipt(**dict(receipt), link=link)
 
     async def _booking(self, booking_id: str, *, lock: bool = False) -> Booking:

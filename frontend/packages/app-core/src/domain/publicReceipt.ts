@@ -1,20 +1,26 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { formatList, formatParts, formatPhone } from "../format";
 import { useAsyncAction } from "../hooks";
 import { strings } from "../strings";
 import type { DocTotalLine, PrintedDoc, PrintedDocLine } from "../ui";
-import { type PublicDocLine, type PublicDocTax, publicDocLines, publicDocTaxes } from "./publicPay";
+import {
+    type PublicDocLine,
+    type PublicDocTax,
+    publicDiscounts,
+    publicDocLines,
+    publicDocTaxes,
+} from "./publicPay";
 import {
     type PostalParts,
-    discountReason,
+    discountTotals,
     longDate,
     printedDoc,
     publicAddressLines,
     saleNumber,
 } from "./printing";
 import { type PublicBrand, usePublicResource } from "./publicResource";
-import { failureMessage, refusal } from "../api";
+import { failedCode, failureMessage, refusal } from "../api";
 
 interface PublicReceiptPayment {
     kind: "payment" | "deposit" | "refund";
@@ -66,6 +72,7 @@ export interface BookingReceipt extends VisitReceipt {
 interface PublicReceiptClient {
     getReceipt: (token: string) => Promise<PublicReceipt>;
     getVisitReceipt: (manageToken: string) => Promise<VisitReceipt>;
+    getSaleVisitReceipt: (token: string, visitId: string) => Promise<VisitReceipt>;
 }
 
 export function createPublicReceiptClient(baseUrl: string): PublicReceiptClient {
@@ -78,6 +85,10 @@ export function createPublicReceiptClient(baseUrl: string): PublicReceiptClient 
         getReceipt: (token) => get<PublicReceipt>(`/receipt/${encodeURIComponent(token)}`),
         getVisitReceipt: (token) =>
             get<VisitReceipt>(`/manage/${encodeURIComponent(token)}/receipt`),
+        getSaleVisitReceipt: (token, visitId) =>
+            get<VisitReceipt>(
+                `/receipt/${encodeURIComponent(token)}/visits/${encodeURIComponent(visitId)}`,
+            ),
     };
 }
 
@@ -214,18 +225,13 @@ export function useVisitReceipt(
     };
 }
 
-/** The receipt's money summary: discount, subtotal, tax per code, tip and what was paid. */
+/** The receipt's money summary: discounts, subtotal, tax per code, tip and what was paid. */
 export function publicReceiptTotals(receipt: PublicReceipt): DocTotalLine[] {
     const r = strings.publicReceipt;
-    const rows: DocTotalLine[] = [];
-    if (receipt.discount_cents > 0)
-        rows.push({
-            key: "discount",
-            label: r.discount,
-            cents: receipt.discount_cents,
-            kind: "credit",
-            hint: discountReason(receipt.discount_reason) ?? undefined,
-        });
+    const rows = discountTotals(
+        receipt.subtotal_cents,
+        publicDiscounts(receipt.lines, receipt.discount_cents, receipt.discount_reason),
+    );
     rows.push({
         key: "subtotal",
         label: r.subtotal,
@@ -266,6 +272,7 @@ export function publicReceiptTotals(receipt: PublicReceipt): DocTotalLine[] {
 interface PublicReceiptPage {
     status: "loading" | "not-found" | "error" | "ready";
     receipt: PublicReceipt | null;
+    printed: (fallbackColor: string) => PrintedDoc | null;
     lines: PrintedDocLine[];
     totals: DocTotalLine[];
     taxNumbers: string[];
@@ -273,13 +280,43 @@ interface PublicReceiptPage {
     businessLines: string[];
 }
 
-/** A client's receipt from its link: the sale's lines, tax per code, tip and payments. */
-export function usePublicReceipt(client: PublicReceiptClient, token: string): PublicReceiptPage {
-    const { status, data } = usePublicResource(client.getReceipt, token);
+const VISIT_REFUSALS = new Set([
+    "visit_not_held",
+    "visit_not_billed",
+    "visit_unpaid",
+    "visit_billed_elsewhere",
+]);
+
+/** A client's receipt from its link; one shared for a visit shows and prints as that visit's receipt. */
+export function usePublicReceipt(
+    client: PublicReceiptClient,
+    token: string,
+    visitId: string | null,
+): PublicReceiptPage {
+    const load = useCallback(
+        async (key: string): Promise<PublicReceipt | VisitReceipt> => {
+            if (visitId === null) return client.getReceipt(key);
+            try {
+                return await client.getSaleVisitReceipt(key, visitId);
+            } catch (e) {
+                // the visit no longer has a receipt of its own, but what was paid still does
+                if (!VISIT_REFUSALS.has(failedCode(e) ?? "")) throw e;
+                return client.getReceipt(key);
+            }
+        },
+        [client, visitId],
+    );
+    const { status, data } = usePublicResource(load, token);
     const r = strings.publicReceipt;
     return {
         status,
         receipt: data,
+        printed: (fallbackColor) =>
+            data === null
+                ? null
+                : "source" in data
+                  ? printedVisitReceipt(data, fallbackColor)
+                  : printedSaleReceipt(data, fallbackColor),
         lines: data === null ? [] : publicDocLines(data.lines),
         totals: data === null ? [] : publicReceiptTotals(data),
         taxNumbers:

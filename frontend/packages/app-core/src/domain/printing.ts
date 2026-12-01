@@ -129,6 +129,46 @@ export function discountReason(stored: string | null | undefined): string | null
     return preset === -1 ? stored : (strings.pos.desk.reasons[preset] ?? stored);
 }
 
+export interface DocDiscounts {
+    lineCents: number;
+    docCents: number;
+    reason: string | null | undefined;
+}
+
+/** The rows that take a document from its items to its subtotal, shown only when something was taken off. */
+export function discountTotals(subtotalCents: number, d: DocDiscounts): DocTotalLine[] {
+    if (d.lineCents + d.docCents <= 0) return [];
+    return [
+        {
+            key: "gross",
+            label: strings.billing.itemsTotal,
+            cents: subtotalCents + d.lineCents + d.docCents,
+            kind: "subtotal",
+        },
+        ...(d.lineCents > 0
+            ? [
+                  {
+                      key: "lineDisc",
+                      label: strings.billing.lineDiscounts,
+                      cents: d.lineCents,
+                      kind: "credit" as const,
+                  },
+              ]
+            : []),
+        ...(d.docCents > 0
+            ? [
+                  {
+                      key: "docDisc",
+                      label: strings.billing.docDiscount,
+                      cents: d.docCents,
+                      kind: "credit" as const,
+                      hint: discountReason(d.reason) ?? undefined,
+                  },
+              ]
+            : []),
+    ];
+}
+
 /** A sale's number as printed: "S-1044", or empty before it has one. */
 export function saleNumber(n: number | null): string {
     return n === null ? "" : s.saleNumber(n);

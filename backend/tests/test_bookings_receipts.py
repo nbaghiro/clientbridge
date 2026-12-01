@@ -63,6 +63,17 @@ async def _invoiced(api: httpx.AsyncClient, booking: Booking) -> dict[str, objec
     return ok(await api.post(f"/v1/invoices/{created['id']}/send")).json()
 
 
+async def _on_sale(api: httpx.AsyncClient, db: AsyncSession, booking: Booking) -> dict[str, object]:
+    """The visit rung up on a desk sale, with no manage link of its own."""
+    booking.manage_token = None
+    await db.flush()
+    line = {"description": "Visit", "unit_amount_cents": 8000, "booking_id": booking.id}
+    return ok(
+        await api.post("/v1/orders", json={"client_id": booking.client_id, "lines": [line]}),
+        201,
+    ).json()
+
+
 async def test_an_invoice_paid_visit_prints_the_invoice_with_its_practitioner(
     as_owner: httpx.AsyncClient, db: AsyncSession
 ) -> None:
@@ -140,16 +151,10 @@ async def test_a_visit_without_its_own_page_shares_the_invoice_it_was_paid_on(
 
 
 async def test_a_visit_without_its_own_page_shares_the_sale_it_was_paid_on(
-    as_owner: httpx.AsyncClient, db: AsyncSession
+    as_owner: httpx.AsyncClient, unauth: httpx.AsyncClient, db: AsyncSession
 ) -> None:
     booking = await _visit(db)
-    booking.manage_token = None
-    await db.flush()
-    line = {"description": "Visit", "unit_amount_cents": 8000, "booking_id": booking.id}
-    sale = ok(
-        await as_owner.post("/v1/orders", json={"client_id": booking.client_id, "lines": [line]}),
-        201,
-    ).json()
+    sale = await _on_sale(as_owner, db, booking)
     ok(
         await as_owner.post(
             f"/v1/orders/{sale['id']}/cash",
@@ -160,11 +165,57 @@ async def test_a_visit_without_its_own_page_shares_the_sale_it_was_paid_on(
     order = await db.get(Order, sale["id"], populate_existing=True)
     assert order is not None and order.receipt_token is not None
     token = order.receipt_token
-    link = f"{get_settings().pay_base_url}/r/{token}"
-    assert ok(await as_owner.get(f"/v1/bookings/{booking.id}/receipt")).json()["link"] == link
+    link = f"{get_settings().pay_base_url}/r/{token}?visit={booking.id}"
+    receipt = ok(await as_owner.get(f"/v1/bookings/{booking.id}/receipt")).json()
+    assert receipt.pop("link") == link
+    page = ok(await unauth.get(f"/receipt/{token}/visits/{booking.id}")).json()
+    assert page == receipt and page["source"] == "sale"
+    other = (
+        await db.execute(
+            select(Booking.id).where(
+                Booking.business_id == BIZ, Booking.id != booking.id, Booking.deleted_at.is_(None)
+            )
+        )
+    ).scalars()
+    foreign = new_id("booking")
+    for path in (f"{token}/visits/{next(other)}", f"{token}/visits/{foreign}"):
+        assert (await unauth.get(f"/receipt/{path}")).status_code == 404
+    assert (await unauth.get(f"/receipt/missing/visits/{booking.id}")).status_code == 404
     ok(await as_owner.post(f"/v1/orders/{sale['id']}/receipt", json={"to": "+16045550123"}))
     await db.refresh(order)
     assert order.receipt_token == token
+    await db.execute(update(Booking).where(Booking.id == booking.id).values(status="no_show"))
+    refused = await unauth.get(f"/receipt/{token}/visits/{booking.id}")
+    assert (refused.status_code, refused.json()["error"]) == (409, "visit_not_held")
+    assert ok(await unauth.get(f"/receipt/{token}")).json()["number"] == sale["number"]
+
+
+async def test_a_shared_visit_link_on_an_unpaid_sale_has_no_receipt_yet(
+    as_owner: httpx.AsyncClient, unauth: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    booking = await _visit(db)
+    sale = await _on_sale(as_owner, db, booking)
+    order = await db.get(Order, sale["id"])
+    assert order is not None and order.receipt_token is not None
+    refused = await unauth.get(f"/receipt/{order.receipt_token}/visits/{booking.id}")
+    assert (refused.status_code, refused.json()["error"]) == (409, "visit_unpaid")
+
+
+async def test_a_shared_visit_link_whose_visit_was_billed_again_keeps_the_sale_receipt(
+    as_owner: httpx.AsyncClient, unauth: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    booking = await _visit(db)
+    sale = await _on_sale(as_owner, db, booking)
+    order = await db.get(Order, sale["id"])
+    assert order is not None and order.receipt_token is not None
+    token = order.receipt_token
+    ok(await as_owner.post(f"/v1/orders/{sale['id']}/void"))
+    unbilled = await unauth.get(f"/receipt/{token}/visits/{booking.id}")
+    assert (unbilled.status_code, unbilled.json()["error"]) == (409, "visit_not_billed")
+    await _invoiced(as_owner, booking)
+    moved = await unauth.get(f"/receipt/{token}/visits/{booking.id}")
+    assert (moved.status_code, moved.json()["error"]) == (409, "visit_billed_elsewhere")
+    assert ok(await unauth.get(f"/receipt/{token}")).json()["number"] == sale["number"]
 
 
 async def test_a_visit_without_an_invoice_or_sale_has_no_receipt(

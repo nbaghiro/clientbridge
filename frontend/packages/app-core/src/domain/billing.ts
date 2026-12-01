@@ -43,7 +43,8 @@ import {
     type Letterhead,
     type PostalParts,
     addressLines,
-    discountReason,
+    type DocDiscounts,
+    discountTotals,
     MEMBER_DISCOUNT_REASON,
     longDate,
     printedDoc,
@@ -147,12 +148,6 @@ interface LineRow {
     sale_discount_cents?: number | null;
 }
 
-interface DocDiscounts {
-    lineCents: number;
-    docCents: number;
-    reason: string | null | undefined;
-}
-
 /** What a document's counted lines took off, line discounts apart from the document's own. */
 function storedDiscounts(
     lines: readonly LineRow[],
@@ -165,40 +160,6 @@ function storedDiscounts(
         docCents: kept.reduce((sum, l) => sum + (l.sale_discount_cents ?? 0), 0),
         reason,
     };
-}
-
-/** The rows that take a document from its items to its subtotal, shown only when something was taken off. */
-function discountTotals(subtotalCents: number, d: DocDiscounts): DocTotalLine[] {
-    if (d.lineCents + d.docCents <= 0) return [];
-    return [
-        {
-            key: "gross",
-            label: s.itemsTotal,
-            cents: subtotalCents + d.lineCents + d.docCents,
-            kind: "subtotal",
-        },
-        ...(d.lineCents > 0
-            ? [
-                  {
-                      key: "lineDisc",
-                      label: s.lineDiscounts,
-                      cents: d.lineCents,
-                      kind: "credit" as const,
-                  },
-              ]
-            : []),
-        ...(d.docCents > 0
-            ? [
-                  {
-                      key: "docDisc",
-                      label: s.docDiscount,
-                      cents: d.docCents,
-                      kind: "credit" as const,
-                      hint: discountReason(d.reason) ?? undefined,
-                  },
-              ]
-            : []),
-    ];
 }
 
 // a tip's staff_cost contra, less what refunds and lost disputes returned (tip journals excluded)
