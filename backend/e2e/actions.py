@@ -41,7 +41,15 @@ from clientbridge.core.namespaces import confine_to_namespace
 from clientbridge.core.zones import zone
 from clientbridge.integrations.expo import get_push_sender
 from clientbridge.integrations.resend import get_email_sender
-from clientbridge.integrations.stripe import PlanSubscription, SubscribedItem, get_payment_gateway
+from clientbridge.integrations.stripe import (
+    STRIPE_API_VERSION,
+    GatewayEvent,
+    PlanSubscription,
+    StripeGateway,
+    StripeResource,
+    SubscribedItem,
+    get_payment_gateway,
+)
 from clientbridge.integrations.twilio import get_sms_sender, twilio_signature
 from clientbridge.models.billing import Invoice, Line, Order
 from clientbridge.models.business import Business, Staff
@@ -59,7 +67,7 @@ from clientbridge.services.entitlements import run_expiry_sweeps
 from clientbridge.services.forms import run_intake_forms
 from clientbridge.services.messaging import run_due_broadcasts
 from clientbridge.services.notifications import Notifier, inbound_message_alert_text
-from clientbridge.services.payments import sync_order
+from clientbridge.services.payments import apply_stripe_event, sync_order
 from clientbridge.services.plans import (
     PLAN_PRICES,
     apply_plan_subscription,
@@ -260,6 +268,212 @@ async def card_attempt(invoice_id: str, state: str) -> dict[str, object]:
         return {"invoice": invoice.id, "state": state}
 
 
+DISPUTE_FEE = 1500
+DISPUTE_STEPS = ("card-paid", "inquiry", "escalate", "lose", "win")
+
+
+def _dispute_object(
+    key: str, amount: int, currency: str, step: str
+) -> tuple[str, dict[str, object]]:
+    """Stripe's dispute on a lane card payment, as each step's event carries it."""
+    withdrawn = {"amount": -amount, "fee": DISPUTE_FEE, "net": -amount - DISPUTE_FEE}
+    reinstated = {"amount": amount, "fee": 0, "net": amount}
+    event, status, reason, moves = {
+        "inquiry": ("charge.dispute.created", "warning_needs_response", "general", []),
+        "escalate": ("charge.dispute.updated", "needs_response", "fraudulent", [withdrawn]),
+        "lose": ("charge.dispute.closed", "lost", "fraudulent", [withdrawn]),
+        "win": ("charge.dispute.closed", "won", "fraudulent", [withdrawn, reinstated]),
+    }[step]
+    return event, {
+        "id": f"du_lane_{key}",
+        "object": "dispute",
+        "payment_intent": f"pi_lane_{key}",
+        "amount": amount,
+        "currency": currency.lower(),
+        "status": status,
+        "reason": reason,
+        "evidence_details": {"due_by": int((clock.now() + timedelta(days=7)).timestamp())},
+        "balance_transactions": moves,
+    }
+
+
+class _LaneGateway(StripeGateway):
+    """The lane has no Stripe, so reading back the dispute it delivers returns that dispute."""
+
+    def __init__(self, dispute: dict[str, object]) -> None:
+        s = get_settings()
+        super().__init__(
+            s.stripe_secret_key,
+            s.stripe_webhook_secret,
+            s.stripe_connect_country,
+            s.stripe_thin_webhook_secret,
+            s.stripe_platform_webhook_secret,
+            s.stripe_portal_configuration,
+            s.stripe_api_base,
+        )
+        self._dispute = dispute
+
+    async def retrieve(
+        self, account_id: str | None, resource: StripeResource, identity: str
+    ) -> dict[str, object]:
+        if resource == "dispute" and identity == self._dispute["id"]:
+            return self._dispute
+        return await super().retrieve(account_id, resource, identity)
+
+
+async def _apply_dispute(
+    db: AsyncSession, key: str, amount: int, currency: str, step: str
+) -> str | None:
+    """Delivers the step's dispute event as the lane's absent Stripe would, and its alerts."""
+    kind, dispute = _dispute_object(key, amount, currency, step)
+    event = GatewayEvent(
+        id=f"evt_lane_{step}_{key}",
+        type=kind,
+        data=dispute,
+        created=clock.now(),
+        api_version=STRIPE_API_VERSION,
+    )
+    await apply_stripe_event(db, _LaneGateway(dispute), event)
+    await send_queued(db, get_email_sender(), get_sms_sender(), get_push_sender())
+    return await db.scalar(
+        select(Payment.dispute_status).where(Payment.provider_ref == f"pi_lane_{key}")
+    )
+
+
+def _lane_business() -> str:
+    business_id = run_id(FIXTURE_BUSINESS)
+    if business_id == FIXTURE_BUSINESS or get_settings().stripe_secret_key:
+        raise RuntimeError("only a run's own business on a lane without Stripe keys")
+    return business_id
+
+
+async def card_dispute(invoice_id: str, step: str) -> dict[str, object]:
+    """A card payment on the invoice, then the bank's inquiry, dispute and verdict on it."""
+    business_id = _lane_business()
+    async with SessionLocal() as db:
+        invoice = await db.get(Invoice, invoice_id)
+        if invoice is None or invoice.business_id != business_id or not _fresh(invoice.created_at):
+            raise RuntimeError("only an invoice this case made")
+        if step == "card-paid":
+            payment = _lane_card_payment(business_id, invoice.client_id, invoice.total_cents)
+            payment.invoice_id = invoice.id
+            payment.provider_ref = f"pi_lane_{invoice.id}"
+            db.add(payment)
+            await db.flush()
+            await ledger.post_payment(db, payment)
+            await db.commit()
+            return {"invoice": invoice.id, "payment": payment.id}
+        status = await _apply_dispute(db, invoice.id, invoice.total_cents, invoice.currency, step)
+        return {"invoice": invoice.id, "dispute_status": status}
+
+
+def _lane_card_payment(business_id: str, client_id: str | None, amount: int) -> Payment:
+    payment_id = new_id("payment")
+    return Payment(
+        id=payment_id,
+        business_id=business_id,
+        client_id=client_id,
+        kind="payment",
+        amount_cents=amount,
+        currency="CAD",
+        method="card",
+        provider="stripe",
+        provider_ref=f"pi_lane_{payment_id}",
+        status="succeeded",
+        paid_at=clock.now(),
+    )
+
+
+ENTITLEMENT_STEPS = ("card-gift-card", "card-package", *DISPUTE_STEPS[1:])
+
+
+async def _lane_purchase(db: AsyncSession, business_id: str, target: str) -> Payment | None:
+    """The charge a step names: its payment id, a gift card's code, or a client's package."""
+    paid = await db.get(Payment, target)
+    if paid is not None:
+        return paid
+    payment_id = await db.scalar(
+        select(GiftCard.payment_id).where(
+            GiftCard.business_id == business_id, GiftCard.code == target.upper()
+        )
+    ) or await db.scalar(
+        select(Package.payment_id)
+        .where(Package.business_id == business_id, Package.client_id == target)
+        .order_by(Package.created_at.desc())
+        .limit(1)
+    )
+    return None if payment_id is None else await db.get(Payment, payment_id)
+
+
+async def card_entitlement(
+    step: str, target: str, extra: str | None, code: str | None = None
+) -> dict[str, object]:
+    """A gift card or package bought by card for a case's client, then a dispute on that charge."""
+    business_id = _lane_business()
+    async with SessionLocal() as db:
+        if step in ("card-gift-card", "card-package"):
+            client = await db.get(Client, target)
+            if client is None or client.business_id != business_id or not _fresh(client.created_at):
+                raise RuntimeError("only a client this case made")
+            if step == "card-gift-card":
+                payment = _lane_card_payment(business_id, client.id, int(extra or "5000"))
+                db.add(payment)
+                await db.flush()
+                card = GiftCard(
+                    id=new_id("gift_card"),
+                    business_id=business_id,
+                    code=(code or f"LANE{secrets.token_hex(4)}").upper(),
+                    initial_cents=payment.amount_cents,
+                    purchaser_client_id=client.id,
+                    status="active",
+                    payment_id=payment.id,
+                )
+                db.add(card)
+                await db.flush()
+                await ledger.post_payment(db, payment)
+                await db.commit()
+                return {"gift_card": card.id, "code": card.code, "payment": payment.id}
+            item = await db.get(Item, extra or "")
+            if item is None or item.business_id != business_id or item.kind != "package":
+                raise RuntimeError("only a package item of the run's business")
+            payment = _lane_card_payment(business_id, client.id, item.price_cents)
+            db.add(payment)
+            await db.flush()
+            package = Package(
+                id=new_id("package"),
+                business_id=business_id,
+                client_id=client.id,
+                item_id=item.id,
+                sessions_total=item.session_count or 1,
+                status="active",
+                payment_id=payment.id,
+                expires_at=(
+                    clock.now() + timedelta(days=item.validity_days) if item.validity_days else None
+                ),
+            )
+            db.add(package)
+            await db.flush()
+            await ledger.post_payment(db, payment)
+            await db.commit()
+            return {"package": package.id, "payment": payment.id}
+        paid = await _lane_purchase(db, business_id, target)
+        if paid is None or paid.business_id != business_id or not _fresh(paid.created_at):
+            raise RuntimeError("only a purchase this case made")
+        status = await _apply_dispute(db, paid.id, paid.amount_cents, paid.currency, step)
+        return {"payment": paid.id, "dispute_status": status}
+
+
+def entitlement_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions entitlement")
+    parser.add_argument("action", choices=ENTITLEMENT_STEPS)
+    parser.add_argument("target")
+    parser.add_argument("extra", nargs="?")
+    parser.add_argument("code", nargs="?")
+    args = parser.parse_args(argv)
+    done = card_entitlement(args.action, args.target, args.extra, args.code)
+    print(json.dumps(asyncio.run(done)))
+
+
 async def card_deposit(booking_id: str) -> dict[str, object]:
     """A visit's deposit paid by card, booked as the lane's absent Stripe would confirm it."""
     business_id = run_id(FIXTURE_BUSINESS)
@@ -351,11 +565,15 @@ def card_paid_main(argv: list[str]) -> None:
 
 def billing_main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(prog="python -m e2e.actions billing")
-    parser.add_argument("action", choices=("overdue-sweep", "card-open", "card-close"))
+    disputes = tuple(f"dispute-{step}" for step in DISPUTE_STEPS)
+    parser.add_argument("action", choices=("overdue-sweep", "card-open", "card-close", *disputes))
     parser.add_argument("invoice_id")
     args = parser.parse_args(argv)
     if args.action == "overdue-sweep":
         print(json.dumps(asyncio.run(overdue_sweep(args.invoice_id))))
+    elif args.action in disputes:
+        step = args.action.removeprefix("dispute-")
+        print(json.dumps(asyncio.run(card_dispute(args.invoice_id, step))))
     else:
         state = "open" if args.action == "card-open" else "close"
         print(json.dumps(asyncio.run(card_attempt(args.invoice_id, state))))
@@ -1251,6 +1469,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "payment-account": payment_account_main,
     "billing": billing_main,
     "card-paid": card_paid_main,
+    "entitlement": entitlement_main,
     "outreach": lambda argv: asyncio.run(outreach_main(argv)),
     "files": lambda argv: asyncio.run(files_main(argv)),
     "notes": notes_main,

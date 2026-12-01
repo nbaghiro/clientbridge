@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { parseTimestamp, relativeDayTime } from "../datetime";
+import { formatMonthDay, parseTimestamp, relativeDayTime } from "../datetime";
 import { formatList, formatParts } from "../format";
 import { strings } from "../strings";
 import {
     arrivalWords,
     buildAgenda,
+    disputeAttention,
     firstRunLayout,
     greeting,
     requestAttention,
@@ -307,5 +308,50 @@ describe("an agenda row's title", () => {
         expect(pet?.title).toBe(formatParts(["Biscuit", "Ann Lee"]));
         expect(pet?.clientName).toBe("Ann Lee");
         expect(buildAgenda([row({})], now, ZONE, "pet")[0]?.title).toBe("Ann Lee");
+    });
+});
+
+describe("disputes on Today", () => {
+    it("asks for a response to each open dispute and unanswered inquiry, by the bank's date", () => {
+        const due = "2026-12-06T00:59:59Z";
+        const items = disputeAttention(
+            [
+                {
+                    id: "pay_d",
+                    client_name: "Grace Lin",
+                    amount_cents: 7875,
+                    dispute_status: "needs_response",
+                    dispute_respond_by: due,
+                },
+                {
+                    id: "pay_i",
+                    client_name: null,
+                    amount_cents: 2000,
+                    dispute_status: null,
+                    dispute_respond_by: due,
+                },
+            ],
+            ZONE,
+        );
+        const a = strings.today.attention;
+        const day = formatMonthDay(parseTimestamp(due), ZONE);
+        expect(items).toEqual([
+            {
+                key: "dsp-pay_d",
+                intent: "danger",
+                icon: "shield",
+                title: a.disputeTitle,
+                detail: a.disputeDetail("Grace Lin", "$78.75", day),
+                action: a.disputeAction,
+                act: "open",
+                target: "disputes",
+                refId: "pay_d",
+            },
+            expect.objectContaining({
+                title: a.inquiryTitle,
+                detail: a.disputeDetail(a.walkIn, "$20.00", day),
+                refId: "pay_i",
+            }),
+        ]);
     });
 });

@@ -1,6 +1,6 @@
 import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
-import { type ReactElement, type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 import {
     type BusinessSwitch,
     BusinessSwitchProvider,
@@ -84,14 +84,7 @@ const navTheme = {
 function Tabs() {
     const open = useOpenLink();
     const tablet = useTabletLayout();
-    usePushTaps(
-        useCallback(
-            (threadId: string) => {
-                open("inbox", threadId);
-            },
-            [open],
-        ),
-    );
+    usePushTaps(open);
     return (
         <Tab.Navigator
             initialRouteName="Today"

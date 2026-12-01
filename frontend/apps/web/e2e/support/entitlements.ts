@@ -350,3 +350,39 @@ export async function expirySweep(offset: number, ids: string[], sweeps = 2): Pr
     );
     return JSON.parse(stdout) as ExpirySweep;
 }
+
+export type EntitlementDisputeStep = "inquiry" | "escalate" | "lose" | "win";
+
+interface EntitlementAction {
+    gift_card?: string;
+    code?: string;
+    package?: string;
+    payment?: string;
+    dispute_status?: string | null;
+}
+
+/** A gift card or package bought by card for this case's client, or a dispute step on that charge. */
+export async function entitlementAction(
+    action: "card-gift-card" | "card-package" | EntitlementDisputeStep,
+    target: string,
+    extra?: string,
+): Promise<EntitlementAction> {
+    const { stdout } = await promisify(execFile)(
+        "uv",
+        [
+            "run",
+            "python",
+            "-m",
+            "e2e.actions",
+            "entitlement",
+            action,
+            target,
+            ...(extra === undefined ? [] : [extra]),
+        ],
+        {
+            cwd: fileURLToPath(new URL("../../../../../backend", import.meta.url)),
+            timeout: 60_000,
+        },
+    );
+    return JSON.parse(stdout) as EntitlementAction;
+}

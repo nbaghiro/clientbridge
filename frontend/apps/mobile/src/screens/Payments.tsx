@@ -30,20 +30,32 @@ export function PaymentsScreen() {
         if (params?.view !== undefined) nav.setParams({ view: undefined });
     }, [nav, params?.view]);
     const current = tabs.find((t) => t.key === tab) ?? tabs[0];
+    const shown = current?.key;
+    // tabs wait on the role, so the dispute is cleared only once Refunds has rendered and taken it
+    useEffect(() => {
+        if (params?.dispute !== undefined && shown === "refunds")
+            nav.setParams({ dispute: undefined });
+    }, [nav, params?.dispute, shown]);
 
     return (
         <SafeAreaView style={styles.screen} edges={["bottom"]}>
             {current === undefined ? null : (
                 <>
                     <Tabs items={tabs} active={current.key} onSelect={setTab} />
-                    <View style={styles.body}>{tabBody(current.key, params?.view)}</View>
+                    <View style={styles.body}>
+                        {tabBody(current.key, params?.view, params?.dispute)}
+                    </View>
                 </>
             )}
         </SafeAreaView>
     );
 }
 
-function tabBody(key: PaymentsTabKey, view: SalesView | undefined): ReactElement {
+function tabBody(
+    key: PaymentsTabKey,
+    view: SalesView | undefined,
+    dispute: string | undefined,
+): ReactElement {
     switch (key) {
         case "invoices":
             return <Invoices />;
@@ -52,7 +64,7 @@ function tabBody(key: PaymentsTabKey, view: SalesView | undefined): ReactElement
         case "giftCards":
             return <GiftCards />;
         case "refunds":
-            return <Refunds />;
+            return <Refunds dispute={dispute} />;
         case "staffPay":
             return <Earnings />;
         case "taxReturns":

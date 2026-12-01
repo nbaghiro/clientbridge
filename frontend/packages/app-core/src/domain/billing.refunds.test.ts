@@ -47,6 +47,7 @@ const pay = (
     status: string,
     parent: string | null = null,
     note: string | null = null,
+    dispute: string | null = null,
 ) => ({
     id,
     kind,
@@ -62,6 +63,7 @@ const pay = (
     tendered_cents: null,
     tip_cents: 0,
     credit_note: note,
+    dispute_status: dispute,
 });
 
 const PAYMENTS = [
@@ -71,6 +73,9 @@ const PAYMENTS = [
     pay("ref_b", "refund", 500, "pending", "pay_b"),
     pay("pay_c", "payment", 1000, "succeeded"),
     pay("ref_c", "refund", 400, "failed", "pay_c"),
+    pay("pay_d", "payment", 1000, "succeeded", null, null, "needs_response"),
+    pay("pay_e", "payment", 1000, "succeeded", null, null, "lost"),
+    pay("pay_f", "payment", 1000, "succeeded", null, null, "won"),
 ];
 
 vi.mock("../hooks", async (importOriginal) => ({
@@ -102,7 +107,7 @@ function record() {
 }
 
 describe("an invoice's refunds", () => {
-    it("name each credit note, and offer a refund only on a payment with money left and none processing", () => {
+    it("name each credit note, and offer a refund only on a payment with money left, none processing and no dispute holding it", () => {
         const rec = record();
         expect(rec.payments.map((p) => [p.id, p.label, p.refundable])).toEqual([
             ["pay_a", expect.any(String), false],
@@ -110,6 +115,9 @@ describe("an invoice's refunds", () => {
             ["pay_b", expect.any(String), false],
             ["ref_b", s.refundBadge, false],
             ["pay_c", expect.any(String), true],
+            ["pay_d", expect.any(String), false],
+            ["pay_e", expect.any(String), false],
+            ["pay_f", expect.any(String), true],
         ]);
         expect(rec.totals.slice(-2).map((t) => [t.key, t.label, t.cents])).toEqual([
             ["balance", s.balanceDue, 0],

@@ -391,6 +391,42 @@ function useRequestAttention(now: Date, staffId: string | null, zone: string): A
 
 const OPEN_INVOICE = new Set(["sent", "partial", "overdue"]);
 
+// a dispute waiting on evidence, or a bank inquiry not yet answered (it has a date and no case)
+export const TODAY_DISPUTES_SQL = `
+SELECT p.id, c.name AS client_name, p.amount_cents, p.dispute_status, p.dispute_respond_by
+FROM payments p LEFT JOIN clients c ON c.id = p.client_id
+WHERE p.dispute_respond_by IS NOT NULL
+  AND (p.dispute_status = 'needs_response' OR p.dispute_status IS NULL)
+ORDER BY p.dispute_respond_by`;
+
+interface DisputeDueRow {
+    id: string;
+    client_name: string | null;
+    amount_cents: number;
+    dispute_status: string | null;
+    dispute_respond_by: string;
+}
+
+/** Each dispute or bank inquiry the owner must answer, with the bank's date. */
+export function disputeAttention(rows: DisputeDueRow[], zone: string): AttentionItem[] {
+    const a = strings.today.attention;
+    return rows.map((d) => ({
+        key: `dsp-${d.id}`,
+        intent: "danger",
+        icon: "shield",
+        title: d.dispute_status === null ? a.inquiryTitle : a.disputeTitle,
+        detail: a.disputeDetail(
+            d.client_name ?? a.walkIn,
+            formatMoney(d.amount_cents, BUSINESS_CURRENCY),
+            formatMonthDay(parseTimestamp(d.dispute_respond_by), zone),
+        ),
+        action: a.disputeAction,
+        act: "open",
+        target: "disputes",
+        refId: d.id,
+    }));
+}
+
 function ownerAttention(input: {
     agenda: AgendaItem[];
     invoices: ReturnType<typeof useInvoices>;
@@ -684,6 +720,7 @@ export function useOwnerToday(api: ApiLike, viewer: Viewer | null): OwnerToday {
         startOfDay(now, zone).toISOString(),
     ]);
     const taxes = useQuery<{ id: string; balance_cents: number }>(TODAY_TAX_SQL);
+    const disputes = useQuery<DisputeDueRow>(TODAY_DISPUTES_SQL).data;
     const returns = useQuery<{ journal_id: string }>(TODAY_RETURNS_SQL);
     const s = summary.data;
     const filingDue = s?.gst_hst_filing_due
@@ -708,6 +745,7 @@ export function useOwnerToday(api: ApiLike, viewer: Viewer | null): OwnerToday {
     }, [moneyKey, payments.isLoading, taxes.isLoading, returns.isLoading, reloadSummary]);
     const pending = earnings.filter((e) => e.status === "pending");
     const attention = [
+        ...disputeAttention(disputes, zone),
         ...requests,
         ...ownerAttention({
             agenda,

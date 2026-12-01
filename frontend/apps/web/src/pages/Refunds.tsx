@@ -23,7 +23,8 @@ import {
     StatusPill,
     Tabs,
 } from "@clientbridge/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { DeskBar, DeskPanel } from "../components/Desk";
 import { RefundPanel } from "../components/RefundPanel";
@@ -41,16 +42,36 @@ const DISPUTE_GRID =
     "grid grid-cols-[minmax(0,1.5fr)_minmax(0,1.4fr)_minmax(0,1.3fr)_8rem_6.5rem] items-center gap-4";
 
 export function Refunds() {
-    const [tab, setTab] = useState<Tab>("payments");
+    const [search, setSearch] = useSearchParams();
+    const toDisputes = search.get("view") === "disputes";
+    const opening = search.get("open") !== null;
+    const [tab, setTab] = useState<Tab>(toDisputes ? "disputes" : "payments");
     const desk = useRefundDesk();
     const notes = useCreditNotes(desk.refunds);
+    const disputes = useDisputes();
     useLinkIntent({
         onOpen: (id) => {
+            if (toDisputes) {
+                setTab("disputes");
+                disputes.select(id);
+                return;
+            }
             setTab("payments");
             desk.select(id);
         },
     });
-    const disputes = useDisputes();
+    // dropped only after useLinkIntent has taken `open`, since both rewrite the same params
+    useEffect(() => {
+        if (!toDisputes || opening) return;
+        setTab("disputes");
+        setSearch(
+            (p) => {
+                p.delete("view");
+                return p;
+            },
+            { replace: true },
+        );
+    }, [toDisputes, opening, setSearch]);
     const account = usePaymentAccount(api);
 
     if (account.props !== null) return <PaymentAccount {...account.props} />;

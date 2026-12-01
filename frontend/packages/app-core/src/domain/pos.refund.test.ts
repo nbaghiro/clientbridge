@@ -68,6 +68,7 @@ const row = (
     reason: null,
     tendered_cents: null,
     parent_payment_id: parent,
+    dispute_status: null as string | null,
 });
 
 function detail() {
@@ -89,5 +90,21 @@ describe("refunding a sale from its panel", () => {
         const processing = detail();
         expect(processing?.refundablePaymentId).toBeNull();
         expect(processing?.actions.map((a) => a.key)).not.toContain("refund");
+    });
+
+    it("offers no refund while the client's bank disputes the payment", () => {
+        replica.payments = [
+            {
+                ...row("pay_card", "payment", "card", 5000, "succeeded"),
+                dispute_status: "needs_response",
+            },
+        ];
+        const disputed = detail();
+        expect(disputed?.refundablePaymentId).toBeNull();
+        expect(disputed?.actions.map((a) => a.key)).not.toContain("refund");
+        replica.payments = [
+            { ...row("pay_card", "payment", "card", 5000, "succeeded"), dispute_status: "won" },
+        ];
+        expect(detail()?.refundablePaymentId).toBe("pay_card");
     });
 });

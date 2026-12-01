@@ -46,6 +46,7 @@ from clientbridge.services.business import (
 )
 from clientbridge.services.clients import assert_client_active
 from clientbridge.services.deliveries import delivery_key
+from clientbridge.services.entitlements import assert_gift_card_undisputed, gift_card_disputed
 from clientbridge.services.inventory import assert_parent_stock
 from clientbridge.services.lines import (
     discount_of,
@@ -363,6 +364,7 @@ class OrderService:
             order, due = await self._chargeable(order_id)
             if await self._has_active_payment(order.id):
                 raise Conflict("this sale already has a payment")
+            disputed = await gift_card_disputed(self.db, self.biz, data.code)
             card = (
                 await self.db.execute(
                     scoped(GiftCard, self.biz)
@@ -374,6 +376,7 @@ class OrderService:
                 raise NotFound("gift card not found", code="gift_card_not_found")
             balance = await ledger.gift_card_balance(self.db, card)
             ledger.assert_gift_card_usable(card, balance)
+            assert_gift_card_undisputed(disputed)
             amount = min(balance, due)
             if amount <= 0:
                 raise Conflict("nothing is left to pay on this sale")

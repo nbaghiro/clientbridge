@@ -296,6 +296,7 @@ export type ShellTarget =
     | "payments"
     | "giftCards"
     | "refunds"
+    | "disputes"
     | "clients"
     | "client"
     | "inbox"

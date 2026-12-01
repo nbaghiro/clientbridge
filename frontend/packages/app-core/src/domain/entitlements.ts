@@ -40,7 +40,7 @@ import {
 import { type Checkout, type CheckoutMethod, NEW_CARD, useCheckout } from "./checkout";
 import { clientOption, packageBalance, useClients } from "./clients";
 import { ownedLiabilitySql, sessionsUsedSql } from "./ledger";
-import { cardNoun, checkoutMethods, useSavedCards } from "./payments";
+import { cardNoun, checkoutMethods, purchaseHeldSql, useSavedCards } from "./payments";
 import { CLIENT_SUBJECTS_SQL, type SubjectDbRow, kindWord, useSubjectKind } from "./subjects";
 import { useReplicaLoad } from "./sync";
 import { asTaxClass, useTaxSetup } from "./taxes";
@@ -63,7 +63,9 @@ const lapsedSql = (alias: string): string =>
 export const CLIENT_PACKAGES_SQL = `
 SELECT p.id, p.client_id, p.item_id, i.name AS item_name, sj.name AS subject_name,
        p.sessions_total, ${sessionsUsedSql("p.id")} AS sessions_used,
-       CASE WHEN p.status = 'active' AND ${lapsedSql("p")} THEN 'expired' ELSE p.status END AS status
+       CASE WHEN p.status = 'active' AND ${lapsedSql("p")} THEN 'expired'
+            WHEN p.status = 'active' AND ${purchaseHeldSql("p")} THEN 'disputed'
+            ELSE p.status END AS status
 FROM packages p LEFT JOIN items i ON i.id = p.item_id
 LEFT JOIN subjects sj ON sj.id = p.subject_id
 WHERE p.client_id = ? ORDER BY p.created_at DESC`;
@@ -80,6 +82,8 @@ export function packageStatusIntent(status: string): Intent {
             return "accent";
         case "expired":
             return "danger";
+        case "disputed":
+            return "warning";
         default:
             return "neutral"; // used, canceled
     }
@@ -339,7 +343,7 @@ SELECT 'package' AS kind, p.id, p.client_id, i.name AS item_name, p.status, p.se
        (SELECT -SUM(de.amount_cents) FROM entries de JOIN accounts da ON da.id = de.account_id
         WHERE da.category = 'deferred' AND de.event = 'payment'
           AND de.subject_type = 'package' AND de.subject_id = p.id) AS deferred_paid_cents,
-       ${lapsedSql("p")} AS lapsed
+       ${lapsedSql("p")} AS lapsed, ${purchaseHeldSql("p")} AS held
 FROM packages p LEFT JOIN items i ON i.id = p.item_id
 LEFT JOIN payments pay ON pay.id = p.payment_id
 LEFT JOIN subjects sj ON sj.id = p.subject_id
@@ -351,7 +355,7 @@ SELECT 'membership', s.id, s.client_id, i.name, s.status, NULL, NULL, s.ends_at,
         WHERE inv.client_id = s.client_id AND l.item_id = s.item_id AND inv.number IS NULL
           AND inv.status = 'sent' AND ${utcSql("inv.created_at")} >= ${utcSql("s.created_at")}
         ORDER BY inv.issued_at DESC LIMIT 1),
-       s.created_at, NULL, NULL, 0
+       s.created_at, NULL, NULL, 0, 0
 FROM subscriptions s LEFT JOIN items i ON i.id = s.item_id
 LEFT JOIN payment_methods pm ON pm.id = s.payment_method_id
 WHERE ${sub}
@@ -359,7 +363,8 @@ UNION ALL
 SELECT 'gift_card', g.id, g.purchaser_client_id, NULL, g.status, NULL, NULL, g.expires_at,
        g.code, g.recipient, g.initial_cents,
        ${ownedLiabilitySql("gift_card", "gift_card", "g.id")}, NULL, NULL, NULL,
-       g.payment_id, pay.amount_cents, g.created_at, NULL, NULL, ${lapsedSql("g")}
+       g.payment_id, pay.amount_cents, g.created_at, NULL, NULL, ${lapsedSql("g")},
+       ${purchaseHeldSql("g")}
 FROM gift_cards g LEFT JOIN payments pay ON pay.id = g.payment_id
 WHERE ${gift}`;
 
@@ -397,6 +402,7 @@ interface WalletRow {
     subject_name: string | null;
     deferred_paid_cents: number | null;
     lapsed: number;
+    held: number;
 }
 
 export const ENTITLEMENT_ICON: Record<WalletKind, IconName> = {
@@ -408,7 +414,8 @@ export const ENTITLEMENT_ICON: Record<WalletKind, IconName> = {
 function walletStatus(r: WalletRow): string {
     if (r.kind === "gift_card" && r.status === "active" && (r.balance_cents ?? 0) <= 0)
         return "redeemed";
-    return r.status === "active" && r.lapsed === 1 ? "expired" : r.status;
+    if (r.status === "active" && r.lapsed === 1) return "expired";
+    return r.status === "active" && r.held === 1 ? "disputed" : r.status;
 }
 
 function entitlementIntent(status: string): Intent {
@@ -421,6 +428,7 @@ function entitlementIntent(status: string): Intent {
         case "past_due":
             return "danger";
         case "expired":
+        case "disputed":
             return "warning";
         default:
             return "neutral";
@@ -449,6 +457,9 @@ const membershipDates = (r: WalletRow): Parameters<typeof membershipPhase>[0] =>
     ends_at: r.expires_at,
 });
 
+// a card on hold for a dispute is still owed to the client until the dispute is lost
+const owed = (x: EntitlementSummary): boolean => x.status === "active" || x.status === "disputed";
+
 function summarizeEntitlement(r: WalletRow, zone: string): EntitlementSummary {
     const status = walletStatus(r);
     const base = {
@@ -461,7 +472,7 @@ function summarizeEntitlement(r: WalletRow, zone: string): EntitlementSummary {
     if (r.kind === "package") {
         const total = r.sessions_total ?? 0;
         const used = r.sessions_used ?? 0;
-        const left = status === "expired" ? 0 : Math.max(0, total - used);
+        const left = status === "expired" || status === "canceled" ? 0 : Math.max(0, total - used);
         return {
             ...base,
             title: r.item_name ?? w.kindNoun.package,
@@ -584,7 +595,7 @@ export function useEntitlementWallet(initialClientId: string | null = null): Ent
                 .filter((x) => x.row.kind === "package")
                 .reduce((sum, x) => sum + x.valueCents, 0),
             giftCents: summaries
-                .filter((x) => x.row.kind === "gift_card" && x.status === "active")
+                .filter((x) => x.row.kind === "gift_card" && owed(x))
                 .reduce((sum, x) => sum + x.valueCents, 0),
             monthlyCents: summaries
                 .filter((x) => x.row.kind === "membership" && live(x))
@@ -593,12 +604,17 @@ export function useEntitlementWallet(initialClientId: string | null = null): Ent
     };
 }
 
+// a dispute's fee and any funds Stripe hands back move only the business's cash, never the balance
 export const ENTITLEMENT_HISTORY_SQL = `
-SELECT e.journal_id, e.event, MIN(e.occurred_at) AS at,
+SELECT e.journal_id,
+       CASE WHEN e.ref LIKE 'dispute:%:lost' THEN 'dispute_lost'
+            WHEN e.ref LIKE 'dispute:%:won' THEN 'dispute_won' ELSE e.event END AS event,
+       MIN(e.occurred_at) AS at,
        SUM(CASE WHEN a.category IN ('deferred', 'gift_card') THEN e.amount_cents ELSE 0 END) AS cents
 FROM entries e JOIN accounts a ON a.id = e.account_id
-WHERE e.subject_type = ? AND e.subject_id = ?
-GROUP BY e.journal_id, e.event ORDER BY at`;
+WHERE e.subject_type = ? AND e.subject_id = ? AND e.event <> 'fee'
+  AND e.ref NOT LIKE 'dispute:%:reinstated%'
+GROUP BY e.journal_id, e.ref, e.event ORDER BY at`;
 
 interface HistoryRow {
     journal_id: string;
@@ -616,6 +632,7 @@ export interface EntitlementDetail {
     ledgerNote: string;
     actions: EntitlementActionKey[];
     notYet: string | null;
+    held: string | null;
     busy: boolean;
     error: string | null;
     run: (action: EntitlementActionKey) => void;
@@ -713,6 +730,7 @@ export function useEntitlementDetail(
         ledgerNote,
         actions,
         notYet: r.kind === "membership" ? w.notYet : null,
+        held: summary.status === "disputed" ? w.heldNote : null,
         timeline: history.map((h) => ({
             key: h.journal_id,
             label:
@@ -725,9 +743,9 @@ export function useEntitlementDetail(
             at: h.at === null ? "" : day(h.at, zone),
             intent: (h.event === "payment"
                 ? "accent"
-                : h.event === "consumption" || h.event === "redemption"
+                : h.event === "consumption" || h.event === "redemption" || h.event === "dispute_won"
                   ? "success"
-                  : h.event === "dispute"
+                  : h.event === "dispute" || h.event === "dispute_lost"
                     ? "danger"
                     : "neutral") satisfies Intent,
         })),
@@ -1108,7 +1126,7 @@ export function useEntitlementDesk(): EntitlementDesk {
         summary:
             load.state === "ready"
                 ? w.deskSummary(
-                      money(all.filter((x) => x.row.kind === "gift_card" && x.status === "active")),
+                      money(all.filter((x) => x.row.kind === "gift_card" && owed(x))),
                       money(all.filter((x) => x.row.kind === "package")),
                       money(all.filter((x) => x.row.kind === "membership" && live(x))),
                   )

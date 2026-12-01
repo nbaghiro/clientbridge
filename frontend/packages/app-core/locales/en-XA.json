@@ -309,7 +309,7 @@
         "message": "[Ñö ĝîƒţ çåŕð ĥåš ţĥåţ çöðé. Çĥéçķ îţ åñð ţŕý åĝåîñ. one two three four]"
     },
     "api.giftCardUnusable": {
-        "message": "[{status,select,expired{Ţĥîš ĝîƒţ çåŕð ĥåš éẋþîŕéð.} other{Ţĥîš ĝîƒţ çåŕð çåñ'ţ ƀé ûšéð.} pending{Ţĥîš ĝîƒţ çåŕð çåñ ƀé ûšéð öñçé îţš þåýɱéñţ ĝöéš ţĥŕöûĝĥ.} redeemed{Ţĥîš ĝîƒţ çåŕð ĥåš ƀééñ šþéñţ.} void{Ţĥîš ĝîƒţ çåŕð ŵåš çåñçéļéð åñð çåñ'ţ ƀé ûšéð.}} one two three four five six seven eight nine ten one two]"
+        "message": "[{status,select,disputed{Ţĥîš ĝîƒţ çåŕð îš öñ ĥöļð ŵĥîļé ţĥé çļîéñţ'š ƀåñķ ðîšþûţéš îţš þûŕçĥåšé.} expired{Ţĥîš ĝîƒţ çåŕð ĥåš éẋþîŕéð.} other{Ţĥîš ĝîƒţ çåŕð çåñ'ţ ƀé ûšéð.} pending{Ţĥîš ĝîƒţ çåŕð çåñ ƀé ûšéð öñçé îţš þåýɱéñţ ĝöéš ţĥŕöûĝĥ.} redeemed{Ţĥîš ĝîƒţ çåŕð ĥåš ƀééñ šþéñţ.} void{Ţĥîš ĝîƒţ çåŕð ŵåš çåñçéļéð åñð çåñ'ţ ƀé ûšéð.}} one two three four five six seven eight nine ten one two three four five six]"
     },
     "api.giftCardShort": {
         "message": "[Ţĥîš ĝîƒţ çåŕð ĥåš öñļý {balance} ļéƒţ. one two three]"
@@ -346,6 +346,9 @@
     },
     "api.packageInactive": {
         "message": "[Ţĥîš þåçķåĝé îšñ'ţ þåîð ƒöŕ, öŕ îţ ŵåš ŕéƒûñðéð, šö îţ çåñ'ţ ƀé ûšéð. one two three four]"
+    },
+    "api.packageDisputed": {
+        "message": "[Ţĥîš þåçķåĝé îš öñ ĥöļð ŵĥîļé ţĥé çļîéñţ'š ƀåñķ ðîšþûţéš îţš þûŕçĥåšé. one two three four five]"
     },
     "api.packageItemSold": {
         "message": "[Çļîéñţš åļŕéåðý ĥöļð ţĥîš þåçķåĝé, šö îţš ţýþé åñð ţĥé šéŕṽîçé îţ çöṽéŕš çåñ'ţ çĥåñĝé. Åŕçĥîṽé îţ åñð åðð å ñéŵ îţéɱ îñšţéåð. one two three four five six seven eight]"
@@ -928,6 +931,15 @@
     },
     "billing.event.depositReturned": {
         "message": "[Đéþöšîţ öƒ {amount} ŕéţûŕñéð ţö ţĥé çļîéñţ one two three]"
+    },
+    "billing.event.disputed": {
+        "message": "[Þåýɱéñţ öƒ {amount} ðîšþûţéð ƀý ţĥé çļîéñţ'š ƀåñķ one two three]"
+    },
+    "billing.event.disputeWon": {
+        "message": "[Đîšþûţé ŵöñ, {amount} ƀåçķ îñ ýöûŕ ƀåļåñçé one two three]"
+    },
+    "billing.event.disputeLost": {
+        "message": "[Đîšþûţé ļöšţ, {amount} ƀåçķ ţö ţĥé çļîéñţ'š ƀåñķ one two three]"
     },
     "billing.event.refund": {
         "message": "[Ŕéƒûñðéð {amount} one]"
@@ -2867,6 +2879,12 @@
     "entitlements.statusLabel.void": {
         "message": "[Ṽöîð one]"
     },
+    "entitlements.statusLabel.disputed": {
+        "message": "[Öñ ĥöļð one]"
+    },
+    "entitlements.heldNote": {
+        "message": "[Öñ ĥöļð ŵĥîļé ţĥé çļîéñţ'š ƀåñķ ðîšþûţéš ţĥé þûŕçĥåšé. Îţ çåñ ƀé ûšéð åĝåîñ îƒ ýöû ŵîñ. one two three four five six]"
+    },
     "entitlements.lastSession": {
         "message": "[Öñé šéššîöñ ļéƒţ one two]"
     },
@@ -2935,6 +2953,12 @@
     },
     "entitlements.event.dispute": {
         "message": "[Đîšþûţéð one]"
+    },
+    "entitlements.event.dispute_lost": {
+        "message": "[Đîšþûţé ļöšţ one two]"
+    },
+    "entitlements.event.dispute_won": {
+        "message": "[Đîšþûţé ŵöñ one two]"
     },
     "entitlements.event.reversal": {
         "message": "[Ŕéţûŕñéð one]"
@@ -9510,10 +9534,10 @@
         "message": "[Éṽîðéñçé îš ŵîţĥ ţĥé çåŕð îššûéŕ. one two three]"
     },
     "refunds.wonNote": {
-        "message": "[Ŵöñ. Ţĥé ƒûñðš åñð ţĥé ƒéé çåɱé ƀåçķ. one two three]"
+        "message": "[Ŵöñ. Ţĥé ðîšþûţéð åɱöûñţ çåɱé ƀåçķ ţö ýöûŕ ƀåļåñçé. one two three four]"
     },
     "refunds.lostNote": {
-        "message": "[Ļöšţ. Ţĥé ƒûñðš åñð ţĥé ðîšþûţé ƒéé šţåý ŵîţĥ ţĥé çļîéñţ'š ƀåñķ. one two three four]"
+        "message": "[Ļöšţ. Ţĥé çļîéñţ'š ƀåñķ ķééþš ţĥé ðîšþûţéð åɱöûñţ, åñð Šţŕîþé ķééþš îţš ðîšþûţé ƒéé. one two three four five six]"
     },
     "refunds.inquiryNote": {
         "message": "[Ţĥé çļîéñţ'š ƀåñķ åšķéð åƀöûţ ţĥîš çĥåŕĝé ƀéƒöŕé öþéñîñĝ å ðîšþûţé. Ñö ɱöñéý ĥåš ƀééñ ţåķéñ, åñð åñšŵéŕîñĝ ƀý ţĥé ðåţé åƀöṽé çåñ ķééþ îţ ƒŕöɱ ƀéçöɱîñĝ öñé. one two three four five six seven eight nine]"
@@ -9539,8 +9563,14 @@
     "refunds.held": {
         "message": "[Ĥéļð ƒŕöɱ ýöûŕ þåýɱéñţš ƀåļåñçé one two three]"
     },
-    "refunds.returnedIfWon": {
-        "message": "[Ŕéţûŕñéð îƒ ýöû ŵîñ one two]"
+    "refunds.returned": {
+        "message": "[Ŕéţûŕñéð ţö ýöûŕ ƀåļåñçé one two three]"
+    },
+    "refunds.disputeFeeKept": {
+        "message": "[Đîšþûţé ƒéé ķéþţ ƀý Šţŕîþé one two three]"
+    },
+    "refunds.taken": {
+        "message": "[Ţåķéñ ƒŕöɱ ýöûŕ þåýɱéñţš ƀåļåñçé one two three]"
     },
     "refunds.refundPending": {
         "message": "[Ţĥé ŕéƒûñð îš þŕöçéššîñĝ. Îţš çŕéðîţ ñöţé ŵîļļ åþþéåŕ åƒţéŕ îţ šûççééðš. one two three four five]"
@@ -10432,6 +10462,21 @@
     },
     "today.attention.stockAction": {
         "message": "[Ŕéšţöçķ one]"
+    },
+    "today.attention.disputeTitle": {
+        "message": "[Đîšþûţé ñééðš å ŕéšþöñšé one two three]"
+    },
+    "today.attention.inquiryTitle": {
+        "message": "[Ɓåñķ îñǫûîŕý ţö åñšŵéŕ one two]"
+    },
+    "today.attention.disputeDetail": {
+        "message": "[{client}, {amount}, ŕéšþöñð ƀý {due} one two]"
+    },
+    "today.attention.disputeAction": {
+        "message": "[Ŕéšþöñð one]"
+    },
+    "today.attention.walkIn": {
+        "message": "[Ŵåļķ-îñ one]"
     },
     "today.attention.filingTitle": {
         "message": "[Ţåẋ ŕéţûŕñš ţö ƒîļé one two]"
@@ -13984,6 +14029,12 @@
     },
     "notifications.kinds.refundFailedBody": {
         "message": "[{amount} ðîðñ'ţ ŕéåçĥ {client}. Ţĥé ɱöñéý îš ƀåçķ îñ ýöûŕ åççöûñţ. one two three]"
+    },
+    "notifications.kinds.refundDisputed": {
+        "message": "[Ŕéƒûñð çåñçéļéð ƀý å ðîšþûţé one two three]"
+    },
+    "notifications.kinds.refundDisputedBody": {
+        "message": "[{amount} ţö {client} ŵåš çåñçéļéð ŵĥéñ ţĥéý ðîšþûţéð ţĥé þåýɱéñţ. Đöñ'ţ ŕéţûŕñ îţ åñöţĥéŕ ŵåý ŵĥîļé ţĥé ðîšþûţé îš öþéñ. one two three four five six seven]"
     },
     "notifications.kinds.orderNew": {
         "message": "[Ñéŵ öñļîñé öŕðéŕ one two]"

@@ -92,7 +92,10 @@ export async function createCashRefundFixture(page: Page): Promise<RefundFixture
     return { client, invoiceId: invoice.id, number: invoice.number, paymentId: payment.payment_id };
 }
 
-export async function openRefund(page: Page, fixture: Pick<RefundFixture, "client" | "paymentId">) {
+export async function openRefund(
+    page: Page,
+    fixture: { client: Pick<ClientFixture, "name">; paymentId: string },
+) {
     await navigate(page, `/payments/refunds?open=${fixture.paymentId}`);
     const panel = page.getByRole("complementary", { name: fixture.client.name, exact: true });
     await expect(
@@ -156,4 +159,16 @@ export async function expectCreditNotes(page: Page, fixture: RefundFixture): Pro
         });
         await expect(note).toBeVisible({ timeout: 60_000 });
     }
+}
+
+/** The owner's alerts a payment's dispute queued, by notice and channel, with what each says. */
+export async function disputeAlerts(paymentId: string) {
+    const rows = await select<{ key: string; channel: string; body: string }>`
+        SELECT key, payload->>'channel' AS channel, payload->'message'->>'body' AS body
+        FROM deliveries WHERE key LIKE ${`stripe:%:${paymentId}:%`} ORDER BY created_at, key`;
+    return rows.map((r) => ({
+        notice: r.key.split(":")[1] ?? "",
+        channel: r.channel,
+        body: r.body,
+    }));
 }

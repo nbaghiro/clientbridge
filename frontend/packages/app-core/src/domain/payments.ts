@@ -38,16 +38,31 @@ export interface PaymentRow {
     tendered_cents: number | null;
     tip_cents: number;
     credit_note: string | null;
+    dispute_status: string | null;
 }
 
 export const INVOICE_PAYMENTS_SQL = `
 SELECT id, kind, parent_payment_id, amount_cents, currency, status, method, created_at, paid_at,
-       reference, note, tendered_cents, tip_cents, credit_note
+       reference, note, tendered_cents, tip_cents, credit_note, dispute_status
 FROM payments WHERE invoice_id = ? ORDER BY created_at`;
 
 export function useInvoicePayments(invoiceId: string): PaymentRow[] {
     return useQuery<PaymentRow>(INVOICE_PAYMENTS_SQL, [invoiceId]).data;
 }
+
+/** An open dispute, or one lost to the client's bank, leaves nothing a refund may return. */
+export function disputeBarsRefund(disputeStatus: string | null): boolean {
+    return (
+        disputeStatus === "needs_response" ||
+        disputeStatus === "under_review" ||
+        disputeStatus === "lost"
+    );
+}
+
+/** A gift card or package is on hold while the bank disputes the charge that bought it. */
+export const purchaseHeldSql = (alias: string): string =>
+    `EXISTS (SELECT 1 FROM payments hp WHERE hp.id = ${alias}.payment_id
+              AND hp.dispute_status IN ('needs_response', 'under_review'))`;
 
 /** A refund row (a negative entry against a prior payment), vs an original charge. */
 export function isRefundRow(payment: { kind: string }): boolean {

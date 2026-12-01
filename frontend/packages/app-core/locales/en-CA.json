@@ -340,7 +340,7 @@
         "message": "No gift card has that code. Check it and try again."
     },
     "api.giftCardUnusable": {
-        "message": "{status, select, redeemed {This gift card has been spent.} pending {This gift card can be used once its payment goes through.} expired {This gift card has expired.} void {This gift card was canceled and can't be used.} other {This gift card can't be used.}}",
+        "message": "{status, select, redeemed {This gift card has been spent.} pending {This gift card can be used once its payment goes through.} expired {This gift card has expired.} void {This gift card was canceled and can't be used.} disputed {This gift card is on hold while the client's bank disputes its purchase.} other {This gift card can't be used.}}",
         "description": "Why a gift card was refused at the desk; status is the card's state",
         "args": ["status"]
     },
@@ -380,6 +380,9 @@
     },
     "api.packageInactive": {
         "message": "This package isn't paid for, or it was refunded, so it can't be used."
+    },
+    "api.packageDisputed": {
+        "message": "This package is on hold while the client's bank disputes its purchase."
     },
     "api.packageItemSold": {
         "message": "Clients already hold this package, so its type and the service it covers can't change. Archive it and add a new item instead."
@@ -1022,6 +1025,18 @@
     "billing.event.depositReturned": {
         "message": "Deposit of {amount} returned to the client",
         "description": "A deposit that had paid part of this invoice was refunded or lost to a chargeback, so the invoice owes it again",
+        "args": ["amount"]
+    },
+    "billing.event.disputed": {
+        "message": "Payment of {amount} disputed by the client's bank",
+        "args": ["amount"]
+    },
+    "billing.event.disputeWon": {
+        "message": "Dispute won, {amount} back in your balance",
+        "args": ["amount"]
+    },
+    "billing.event.disputeLost": {
+        "message": "Dispute lost, {amount} back to the client's bank",
         "args": ["amount"]
     },
     "billing.event.refund": {
@@ -3148,6 +3163,13 @@
     "entitlements.statusLabel.void": {
         "message": "Void"
     },
+    "entitlements.statusLabel.disputed": {
+        "message": "On hold",
+        "description": "A gift card or package that can't be used while the client's bank disputes the charge that bought it"
+    },
+    "entitlements.heldNote": {
+        "message": "On hold while the client's bank disputes the purchase. It can be used again if you win."
+    },
     "entitlements.lastSession": {
         "message": "One session left"
     },
@@ -3217,6 +3239,12 @@
     },
     "entitlements.event.dispute": {
         "message": "Disputed"
+    },
+    "entitlements.event.dispute_lost": {
+        "message": "Dispute lost"
+    },
+    "entitlements.event.dispute_won": {
+        "message": "Dispute won"
     },
     "entitlements.event.reversal": {
         "message": "Returned",
@@ -10334,10 +10362,10 @@
         "message": "Evidence is with the card issuer."
     },
     "refunds.wonNote": {
-        "message": "Won. The funds and the fee came back."
+        "message": "Won. The disputed amount came back to your balance."
     },
     "refunds.lostNote": {
-        "message": "Lost. The funds and the dispute fee stay with the client's bank."
+        "message": "Lost. The client's bank keeps the disputed amount, and Stripe keeps its dispute fee."
     },
     "refunds.inquiryNote": {
         "message": "The client's bank asked about this charge before opening a dispute. No money has been taken, and answering by the date above can keep it from becoming one."
@@ -10363,8 +10391,14 @@
     "refunds.held": {
         "message": "Held from your payments balance"
     },
-    "refunds.returnedIfWon": {
-        "message": "Returned if you win"
+    "refunds.returned": {
+        "message": "Returned to your balance"
+    },
+    "refunds.disputeFeeKept": {
+        "message": "Dispute fee kept by Stripe"
+    },
+    "refunds.taken": {
+        "message": "Taken from your payments balance"
     },
     "refunds.refundPending": {
         "message": "The refund is processing. Its credit note will appear after it succeeds."
@@ -11307,6 +11341,23 @@
     },
     "today.attention.stockAction": {
         "message": "Restock"
+    },
+    "today.attention.disputeTitle": {
+        "message": "Dispute needs a response"
+    },
+    "today.attention.inquiryTitle": {
+        "message": "Bank inquiry to answer"
+    },
+    "today.attention.disputeDetail": {
+        "message": "{client}, {amount}, respond by {due}",
+        "args": ["client", "amount", "due"]
+    },
+    "today.attention.disputeAction": {
+        "message": "Respond"
+    },
+    "today.attention.walkIn": {
+        "message": "Walk-in",
+        "description": "Stands in for the client's name on a disputed payment that has no client."
     },
     "today.attention.filingTitle": {
         "message": "Tax returns to file"
@@ -15105,6 +15156,13 @@
     },
     "notifications.kinds.refundFailedBody": {
         "message": "{amount} didn't reach {client}. The money is back in your account.",
+        "args": ["client", "amount"]
+    },
+    "notifications.kinds.refundDisputed": {
+        "message": "Refund canceled by a dispute"
+    },
+    "notifications.kinds.refundDisputedBody": {
+        "message": "{amount} to {client} was canceled when they disputed the payment. Don't return it another way while the dispute is open.",
         "args": ["client", "amount"]
     },
     "notifications.kinds.orderNew": {

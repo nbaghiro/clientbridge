@@ -63,7 +63,7 @@ Linear tracks status: the [Launch QA initiative](https://linear.app/clientbridge
 | 7. Gift cards, packages and memberships | Packages: sell, use and expire                              | [CB-39](https://linear.app/clientbridgeca/issue/CB-39) | Automated        |
 | 7. Gift cards, packages and memberships | Memberships: renewals and failed payments                   | [CB-40](https://linear.app/clientbridgeca/issue/CB-40) | Automated        |
 | 8. Refunds and the books                | Refunds and credit notes                                    | [CB-42](https://linear.app/clientbridgeca/issue/CB-42) | Automated        |
-| 8. Refunds and the books                | Disputes and chargebacks                                    | [CB-43](https://linear.app/clientbridgeca/issue/CB-43) | Partly automated |
+| 8. Refunds and the books                | Disputes and chargebacks                                    | [CB-43](https://linear.app/clientbridgeca/issue/CB-43) | Automated        |
 | 8. Refunds and the books                | Bookkeeper reports and exports                              | [CB-45](https://linear.app/clientbridgeca/issue/CB-45) | Partly automated |
 | 8. Refunds and the books                | GST/HST returns                                             | [CB-46](https://linear.app/clientbridgeca/issue/CB-46) | Automated        |
 | 8. Refunds and the books                | Payouts and fee reconciliation                              | [CB-47](https://linear.app/clientbridgeca/issue/CB-47) | Partly automated |
@@ -1906,32 +1906,30 @@ Money goes back correctly, every figure agrees with Stripe and the bank, tax is 
 
 ### Disputes and chargebacks (CB-43)
 
-**Covers:** Disputes in Payments, Stripe test disputes (answering a dispute is web only)
+**Covers:** Disputes in Payments, gift cards and packages on hold while their purchase is disputed, Stripe test disputes (answering a dispute is web only)
 **Before you start:** Staging with Stripe in test mode; Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example and diego@birchbark.example, password demo1234
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api dev-web`. Open web at [http://localhost:8700](http://localhost:8700). Run `make stripe-setup` once and keep `make stripe-listen` running for card steps.
+- **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile`. Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Run `make stripe-setup` once and keep `make stripe-listen` running for card steps.
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Card steps use the Stripe sandbox; the demos are linked, so finish their sandbox onboarding under Getting paid first.
 
 **QA steps**
 
 1. Open a test inquiry.
-   **Expect:** staff are alerted; no money moves.
-2. Escalate to a dispute and lose it.
-   **Expect:** the sale is unwound once; the document reads refunded; a part refund made during the inquiry fails.
-3. Lose a dispute on a part-used gift card.
-   **Expect:** only what it still holds is taken back; the rest is a loss.
+   **Expect:** the owner is emailed and managers' phones get a push, Today asks for an answer and opens it under Disputes; no money moves.
+2. Make a part refund during the inquiry, then escalate it to a dispute and lose it.
+   **Expect:** the refund, still on its way to the client, is canceled by the dispute: staff are told not to return the money another way and the client gets no text. The sale is unwound once and the document reads refunded.
+3. Sell a gift card with the inquiry test card and spend part of it while the inquiry is open, then escalate the inquiry and lose the dispute.
+   **Expect:** the card pays as usual during the inquiry; once it escalates the card reads On hold and is refused; the lost dispute takes back only what the card still holds, and the spent part is a loss.
 4. Win a dispute.
    **Expect:** the funds come back and the dispute fee stays as Stripe keeps it; the document stays paid.
 5. Try to refund a payment under dispute.
    **Expect:** refused.
+6. Dispute the card purchase of a package and of a gift card, then try to use each.
+   **Expect:** both read On hold with the reason, and using a session, redeeming the card or paying a sale with it is refused while the dispute is open; an inquiry alone holds nothing; a won dispute frees them with what they held, and a lost one cancels them.
 
 **Done when:** Money and the client's entitlements agree after every dispute outcome.
-
-**By hand only**
-
-- Suspending a disputed package or gift card while open is not built.
 
 **Automated by**
 
@@ -1939,6 +1937,11 @@ Money goes back correctly, every figure agrees with Stripe and the bank, tax is 
 - `STR-E03 (stripe)`
 - `STR-E04 (stripe)`
 - `STR-E24 (stripe)`
+- `REF-E2E-02 (web)`
+- `REF-E2E-03 (web)`
+- `ENT-E2E-12 (web)`
+- `NATIVE-REF-02 (native-ios, native-android)`
+- `NATIVE-ENT-06 (native-ios, native-android)`
 
 **Depends on:** Nothing
 

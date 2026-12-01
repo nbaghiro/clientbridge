@@ -14,6 +14,7 @@ import { addPet, type ClientFixture, openWallet } from "./support/clients";
 import { select } from "./support/db";
 import { freshPhone, textsTo } from "./support/auth";
 import {
+    entitlementAction,
     entitlementEvidence,
     entitlementFixture,
     expectEntitlementLedger,
@@ -868,4 +869,100 @@ test("ENT-E2E-10 a client's memberships say when one renews, that one's payment 
             { exact: true },
         ),
     ).toBeVisible();
+});
+
+test("ENT-E2E-12 a gift card and a package are on hold while the charge that bought them is disputed, a won dispute frees the card and a lost one cancels the package", async ({
+    page,
+}) => {
+    test.setTimeout(180_000);
+    await signIn(page);
+    const { client, itemId } = await entitlementFixture(page, "package");
+    if (itemId === null) throw new Error("the package item is missing");
+    const gift = await entitlementAction("card-gift-card", client.id, "5000");
+    const pack = await entitlementAction("card-package", client.id, itemId);
+    if (
+        gift.gift_card === undefined ||
+        gift.code === undefined ||
+        gift.payment === undefined ||
+        pack.package === undefined ||
+        pack.payment === undefined
+    )
+        throw new Error("a card-paid entitlement is missing");
+    const card = { id: gift.gift_card, code: gift.code, payment: gift.payment };
+    const pkg = { id: pack.package, payment: pack.payment };
+
+    const expectEntitlement = async (
+        id: string,
+        status: string,
+        { held, use }: { held: boolean; use: boolean },
+    ): Promise<void> => {
+        await openEntitlement(page, client.name, id);
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toContainText(status, { timeout: 60_000 });
+        await expect(dialog.getByText(w.heldNote, { exact: true })).toHaveCount(held ? 1 : 0);
+        await expect(dialog.getByRole("button", { name: w.action.use, exact: true })).toHaveCount(
+            use ? 1 : 0,
+        );
+        await expect(
+            dialog.getByRole("button", { name: w.action.refund, exact: true }),
+        ).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+    };
+    const consume = async (): Promise<{ status: number; error?: string }> => {
+        const response = await page.request.post(
+            `${runUrl("VITE_API_URL")}/v1/packages/${pkg.id}/consume`,
+            { headers: { Origin: new URL(page.url()).origin, "Idempotency-Key": randomUUID() } },
+        );
+        const body = (await response.json()) as { error?: string };
+        return { status: response.status(), ...(body.error ? { error: body.error } : {}) };
+    };
+
+    await test.step("an inquiry moves no money, so the card still pays", async () => {
+        expect(await entitlementAction("inquiry", card.payment)).toMatchObject({
+            dispute_status: null,
+        });
+        await redeemGift(page, card.code, 1000, { leftCents: 4000 });
+    });
+
+    await test.step("once disputed, both read On hold and refuse to be used", async () => {
+        for (const paid of [card.payment, pkg.payment])
+            expect(await entitlementAction("escalate", paid)).toMatchObject({
+                dispute_status: "needs_response",
+            });
+        await expectEntitlement(card.id, w.statusLabel.disputed, { held: true, use: false });
+        await expectEntitlement(pkg.id, w.statusLabel.disputed, { held: true, use: false });
+        await redeemGift(page, card.code, 1000, {
+            status: 409,
+            refused: strings.api.giftCardUnusable("disputed"),
+        });
+        expect(await consume()).toEqual({ status: 409, error: "package_disputed" });
+        const wallet = await openWallet(page, client);
+        await expect(wallet.getByText(w.statusLabel.disputed, { exact: true })).toBeVisible({
+            timeout: 60_000,
+        });
+        await expect(
+            wallet.getByRole("button", { name: strings.clients.consumeSession, exact: true }),
+        ).toHaveCount(0);
+    });
+
+    await test.step("a won dispute frees the card with its balance", async () => {
+        expect(await entitlementAction("win", card.payment)).toMatchObject({
+            dispute_status: "won",
+        });
+        await expectEntitlement(card.id, w.statusLabel.active, { held: false, use: false });
+        await redeemGift(page, card.code, 1000, { leftCents: 3000 });
+    });
+
+    await test.step("a lost dispute cancels the package", async () => {
+        expect(await entitlementAction("lose", pkg.payment)).toMatchObject({
+            dispute_status: "lost",
+        });
+        await expectEntitlement(pkg.id, w.statusLabel.canceled, { held: false, use: false });
+        await openEntitlement(page, client.name, pkg.id);
+        await expect(page.getByRole("dialog")).toContainText(w.sessionsLeft(0, 3));
+        await page.keyboard.press("Escape");
+        expect((await entitlementEvidence(client.id)).packages[0]?.status).toBe("canceled");
+        expect(await consume()).toEqual({ status: 409, error: "package_inactive" });
+    });
 });
