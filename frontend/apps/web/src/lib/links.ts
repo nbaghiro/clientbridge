@@ -85,9 +85,9 @@ export function useLeaveGuard(dirty: boolean): void {
     }, [dirty]);
 }
 
-/** Lands on the section a link's hash names, staying on it while sections above it finish loading. */
+/** Lands on the section each visit's hash names, staying while sections above it finish loading. */
 export function useScrollToHash(ready: boolean): void {
-    const { hash } = useLocation();
+    const { hash, key } = useLocation();
     useEffect(() => {
         const target = ready ? document.getElementById(hash.slice(1)) : null;
         if (target === null) return;
@@ -104,7 +104,7 @@ export function useScrollToHash(ready: boolean): void {
             clearTimeout(stop);
             settling.disconnect();
         };
-    }, [hash, ready]);
+    }, [hash, key, ready]);
 }
 
 export interface ShellControls {

@@ -2275,6 +2275,31 @@ class PublicReceiptService:
         business = await business_or_404(self.db, order.business_id, msg)
         return await document_receipt(self.db, order, business)
 
+    async def visit_receipt(self, token: str, booking_id: str) -> VisitReceipt:
+        """The receipt of one visit the sale was paid for, as staff share it."""
+        msg = "receipt not found"
+        order = await resolve_by_token(self.db, Order, Order.receipt_token == token, msg)
+        business = await business_or_404(self.db, order.business_id, msg)
+        on_sale = scoped(Line, order.business_id).where(
+            Line.order_id == order.id, Line.booking_id == booking_id
+        )
+        booking = (
+            await self.db.execute(
+                scoped(Booking, order.business_id, soft_delete=True).where(
+                    Booking.id == booking_id, on_sale.exists()
+                )
+            )
+        ).scalar_one_or_none()
+        if booking is None:
+            raise NotFound(msg)
+        document = await visit_document(self.db, booking)
+        if document is not None and document.id != order.id:
+            # the sale was voided and the visit billed again; the sale's own receipt still stands
+            raise Conflict(
+                "this visit is now billed on another invoice or sale", code="visit_billed_elsewhere"
+            )
+        return await visit_receipt(self.db, booking, business)
+
 
 def public_address(business: Business) -> PublicAddress:
     return PublicAddress(

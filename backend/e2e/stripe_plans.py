@@ -10,6 +10,7 @@ from typing import cast
 
 import stripe
 from pydantic import BaseModel, ConfigDict, TypeAdapter
+from sqlalchemy.ext.asyncio import AsyncSession
 from stripe.v2.core import AccountService
 
 from clientbridge.core import clock
@@ -21,7 +22,7 @@ from e2e.stripe_onboarding import pool_accounts, prepared_at
 
 
 class PlanFixture(BaseModel):
-    """A business opened during the run whose plan bills a platform account on a test clock."""
+    """A business opened during the run and the platform account its plan bills, clocked or not."""
 
     model_config = ConfigDict(extra="forbid")
     business: str
@@ -62,20 +63,47 @@ def save_plans(path: Path, state: dict[str, object], fixtures: list[PlanFixture]
     save(path, state)
 
 
+async def run_business(
+    db: AsyncSession, state: dict[str, object], fixtures: list[PlanFixture], business_id: str
+) -> Business:
+    """A business the run opened that has no plan fixture yet."""
+    if any(fixture.business == business_id for fixture in fixtures):
+        raise ValueError("the business already has a plan fixture")
+    business = await db.get(Business, business_id)
+    if (
+        business is None
+        or business.id == BUSINESS
+        or business.created_at.timestamp() < prepared_at(state)
+    ):
+        raise ValueError("only a business the run opened can bill a plan")
+    return business
+
+
+async def adopt_plan(path: Path, state: dict[str, object], business_id: str) -> PlanFixture:
+    """Take ownership of the account the app itself made when the run's business chose a plan."""
+    fixtures = plan_fixtures(state)
+    async with SessionLocal() as db:
+        business = await run_business(db, state, fixtures, business_id)
+        account_id = business.stripe_account_id
+    if account_id is None or account_id in pool_accounts():
+        raise ValueError("the app made the business no account of its own")
+    found = (await accounts().retrieve_async(account_id)).to_dict()
+    if found.get("livemode") or found.get("metadata"):
+        raise ValueError("the business's account is not one the app just made in the sandbox")
+    fixture = PlanFixture(business=business_id, account=account_id)
+    fixtures.append(fixture)
+    save_plans(path, state, fixtures)  # lineage before any provider write
+    tags: dict[str, str | None] = {**plan_tags(str(state["run_id"]), business_id)}
+    await accounts().update_async(account_id, {"metadata": tags})
+    return fixture
+
+
 async def register_plan(path: Path, state: dict[str, object], business_id: str) -> PlanFixture:
     """Bind a business the run opened to a platform account on a fresh test clock."""
     run = str(state["run_id"])
     fixtures = plan_fixtures(state)
-    if any(fixture.business == business_id for fixture in fixtures):
-        raise ValueError("the business already has a plan fixture")
     async with SessionLocal() as db:
-        business = await db.get(Business, business_id)
-        if (
-            business is None
-            or business.id == BUSINESS
-            or business.created_at.timestamp() < prepared_at(state)
-        ):
-            raise ValueError("only a business the run opened can bill a plan")
+        business = await run_business(db, state, fixtures, business_id)
         if business.stripe_account_id is not None or business.stripe_subscription_id is not None:
             raise ValueError("refusing to adopt a business that already has a Stripe account")
         fixture = PlanFixture(business=business_id)
@@ -110,9 +138,14 @@ async def register_plan(path: Path, state: dict[str, object], business_id: str) 
 
 
 async def subscriptions(fixture: PlanFixture) -> list[stripe.Subscription]:
-    if fixture.clock is None:
+    if fixture.clock is not None:
+        listed = await stripe.Subscription.list_async(test_clock=fixture.clock, status="all")
+    elif fixture.account is not None:
+        listed = await stripe.Subscription.list_async(
+            customer_account=fixture.account, status="all"
+        )
+    else:
         return []
-    listed = await stripe.Subscription.list_async(test_clock=fixture.clock, status="all")
     owned: list[stripe.Subscription] = []
     async for subscription in listed.auto_paging_iter():
         details = subscription.to_dict()
@@ -121,7 +154,7 @@ async def subscriptions(fixture: PlanFixture) -> list[stripe.Subscription]:
             or details.get("customer_account") != fixture.account
             or details.get("metadata", {}).get("business_id") != fixture.business
         ):
-            raise ValueError("the plan clock holds a subscription outside its fixture")
+            raise ValueError("the plan's account or clock holds a subscription outside its fixture")
         owned.append(subscription)
     return owned
 
@@ -157,6 +190,22 @@ def plan_item(item: dict[str, object]) -> dict[str, object]:
     }
 
 
+async def plan_card(subscription: dict[str, object]) -> str | None:
+    """The brand of the card the plan charges next: its own, else the paying account's default."""
+    method = subscription.get("default_payment_method")
+    if method is None:
+        found = await accounts().retrieve_async(
+            str(subscription["customer_account"]), {"include": ["configuration.customer"]}
+        )
+        configuration = cast(dict[str, dict[str, object]], found.to_dict()["configuration"])
+        billing = cast(dict[str, object], configuration["customer"].get("billing") or {})
+        method = billing.get("default_payment_method")
+    if method is None:
+        return None
+    card = (await stripe.PaymentMethod.retrieve_async(str(method))).card
+    return card.brand if card is not None else None
+
+
 async def evidence(fixture: PlanFixture) -> dict[str, object]:
     """What Stripe bills for the plan, beside what the app recorded about it."""
     plans: list[dict[str, object]] = []
@@ -168,7 +217,8 @@ async def evidence(fixture: PlanFixture) -> dict[str, object]:
             {
                 "id": subscription.id,
                 "status": subscription.status,
-                "cancel_at_period_end": subscription.cancel_at_period_end,
+                "cancel_at": subscription.cancel_at,
+                "card": await plan_card(details),
                 "items": sorted(
                     (plan_item(item) for item in items), key=lambda row: str(row["key"])
                 ),
@@ -290,6 +340,8 @@ async def plan_action(action: str, business_id: str, seconds: int) -> dict[str, 
     path, state = run_state(account)
     if action == "register":
         return (await register_plan(path, state, business_id)).model_dump()
+    if action == "adopt":
+        return (await adopt_plan(path, state, business_id)).model_dump()
     matches = [f for f in plan_fixtures(state) if f.business == business_id]
     if len(matches) != 1:
         raise ValueError("the business is not one registered plan fixture")
@@ -303,10 +355,13 @@ async def plan_action(action: str, business_id: str, seconds: int) -> dict[str, 
     return await evidence(fixture)
 
 
+ACTIONS = ("register", "adopt", "advance", "decline", "changes", "evidence")
+
+
 async def plans_main(argv: list[str]) -> None:
-    """Bind a run's new business to a clocked platform account, move the clock, read the bill."""
+    """Own the account a new business bills its plan through, move its clock, read the bill."""
     parser = argparse.ArgumentParser(prog="python -m e2e.stripe plans")
-    parser.add_argument("action", choices=("register", "advance", "decline", "changes", "evidence"))
+    parser.add_argument("action", choices=ACTIONS)
     parser.add_argument("business_id")
     parser.add_argument("--seconds", type=int, default=0)
     args = parser.parse_args(argv)

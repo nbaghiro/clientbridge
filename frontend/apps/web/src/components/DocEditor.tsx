@@ -388,7 +388,6 @@ function DocForm({ kind, draft, clientId, onClose }: DocFormProps) {
                                 {c.saved !== null ? (
                                     <Notice tone="success">{c.saved}</Notice>
                                 ) : null}
-                                {c.error !== null ? <Notice tone="danger">{c.error}</Notice> : null}
                             </div>
 
                             <div className={`min-h-0 ${showPreview ? "" : "@max-4xl:hidden"}`}>
@@ -399,6 +398,11 @@ function DocForm({ kind, draft, clientId, onClose }: DocFormProps) {
                         </div>
 
                         <footer className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-line px-6 py-3.5">
+                            {c.error !== null ? (
+                                <div className="basis-full">
+                                    <Notice tone="danger">{c.error}</Notice>
+                                </div>
+                            ) : null}
                             <div className="min-w-0">
                                 <p className="truncate text-sm text-muted">
                                     {client?.name ?? s.chooseClient}

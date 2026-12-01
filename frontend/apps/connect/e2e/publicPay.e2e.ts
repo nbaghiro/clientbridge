@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { formatMoney, saleNumber, strings } from "@clientbridge/app-core/public";
-import { expectPrinted, printToPdf, type Printed } from "@clientbridge/config/e2e/printed";
+import { formatMoney, longDate, saleNumber, strings } from "@clientbridge/app-core/public";
+import {
+    PHONE_MARGIN,
+    expectPrinted,
+    printToPdf,
+    type Printed,
+} from "@clientbridge/config/e2e/printed";
 import { demoId } from "@clientbridge/config/e2e/run";
 import { expect, test } from "@playwright/test";
 import {
+    discountedLines,
     longInvoiceLines,
     printedLetterhead,
     printedRecord,
@@ -106,14 +112,21 @@ test("DOC-E2E-14 the invoice, estimate and receipt pages print to PDF with the r
         return (await response.json()) as PrintableRecord;
     };
     // the invoice, estimate and visit pages open the copy first; the sale receipt prints itself
-    const printFrom = async (url: string, button: string, preview: boolean): Promise<Printed> => {
+    const printFrom = async (
+        url: string,
+        button: string,
+        preview: boolean,
+        margin?: typeof PHONE_MARGIN,
+    ): Promise<Printed> => {
         await page.goto(url);
         const open = page.getByRole("button", { name: button, exact: true }).first();
-        if (!preview) return printToPdf(page, () => open.click());
+        if (!preview) return printToPdf(page, () => open.click(), margin);
         await open.click();
         const dialog = page.getByRole("dialog");
-        return printToPdf(page, () =>
-            dialog.getByRole("button", { name: button, exact: true }).click(),
+        return printToPdf(
+            page,
+            () => dialog.getByRole("button", { name: button, exact: true }).click(),
+            margin,
         );
     };
     const expectCopy = (
@@ -170,6 +183,31 @@ test("DOC-E2E-14 the invoice, estimate and receipt pages print to PDF with the r
     });
     expect(estimateCopy.pages).toHaveLength(1);
 
+    // a line's own discount, on the area an iPhone prints too
+    const discounted = { client_id: provider.clientId, lines: discountedLines(), send: true };
+    const shortInvoice = await write<{ pay_token: string }>("/v1/invoices", discounted);
+    const shortEstimate = await write<{ view_token: string }>("/v1/estimates", discounted);
+    for (const margin of [undefined, PHONE_MARGIN]) {
+        const shortCopy = await printFrom(
+            on("pay", `/i/${shortInvoice.pay_token}`),
+            strings.publicPay.downloadInvoice,
+            true,
+            margin,
+        );
+        const shortRecord = await record(`/pay/${shortInvoice.pay_token}`);
+        expectCopy(shortCopy, "invoice", String(shortRecord.number), shortRecord);
+        expect(shortCopy.pages).toHaveLength(1);
+        const quoteCopy = await printFrom(
+            on("pay", `/e/${shortEstimate.view_token}`),
+            strings.publicEstimate.downloadPdf,
+            true,
+            margin,
+        );
+        const quoteRecord = await record(`/estimate/${shortEstimate.view_token}`);
+        expectCopy(quoteCopy, "estimate", String(quoteRecord.number), quoteRecord);
+        expect(quoteCopy.pages).toHaveLength(1);
+    }
+
     const saleCopy = await printFrom(
         on("pay", `/r/${links.receipt}`),
         strings.publicReceipt.print,
@@ -178,6 +216,48 @@ test("DOC-E2E-14 the invoice, estimate and receipt pages print to PDF with the r
     const saleRecord = await record(`/receipt/${links.receipt}`);
     expectCopy(saleCopy, "receipt", saleNumber(saleRecord.number), saleRecord);
     expect(saleCopy.pages).toHaveLength(1);
+
+    // staff share a desk-paid visit's receipt as its sale's page, which prints the visit's own
+    const deskVisits = await select<{ id: string }>`
+        SELECT id FROM bookings
+        WHERE business_id = ${demoId("bz_birchbark")} AND status = 'completed'
+            AND manage_token IS NULL AND order_id IS NOT NULL AND deleted_at IS NULL
+        ORDER BY id LIMIT 1`;
+    const deskVisit = deskVisits[0];
+    if (deskVisit === undefined) throw new Error("no desk-paid visit without a manage link");
+    const shared = await request.get(`${documentApi}/v1/bookings/${deskVisit.id}/receipt`, {
+        headers: provider.headers,
+    });
+    expect(shared.status(), await shared.text()).toBe(200);
+    const deskRecord = (await shared.json()) as PrintableRecord & {
+        link: string;
+        service: string;
+        visit_at: string;
+        timezone: string;
+        practitioner: string;
+    };
+    const deskLink = new URL(deskRecord.link);
+    const deskCopy = await printFrom(
+        on("pay", `${deskLink.pathname}${deskLink.search}`),
+        strings.publicReceipt.print,
+        false,
+    );
+    const visitFacts = [
+        strings.printing.practitioner,
+        deskRecord.practitioner,
+        strings.printing.serviceDate,
+        longDate(deskRecord.visit_at, deskRecord.timezone),
+        strings.printing.service,
+        deskRecord.service,
+    ];
+    expectCopy(deskCopy, "receipt", saleNumber(deskRecord.number), deskRecord, {
+        content: visitFacts,
+    });
+    expect(deskCopy.pages).toHaveLength(1);
+    // the page shows the visit's receipt it prints, not the sale's
+    const deskPage = page.getByRole("main");
+    for (const fact of visitFacts) await expect(deskPage).toContainText(fact);
+    await expect(deskPage).not.toContainText(strings.printing.servedBy);
 
     const visits = await select<{ token: string }>`
         SELECT manage_token AS token FROM bookings

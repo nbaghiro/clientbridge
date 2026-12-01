@@ -517,10 +517,15 @@ export function visitWeekFrom(start: Date, today: string, zone: string): string 
     return week < today ? today : week;
 }
 
+// a paused business refuses every time, so another time is no way out
+function timeRefused(error: unknown): boolean {
+    return failedStatus(error) === 409 && failedCode(error) !== "business_unavailable";
+}
+
 /** A refused booking or move: a lost connection, a time just taken, or the action's own message. */
 export function bookingFailure(error: unknown, fallback: string): string {
     if (isConnectionFailure(error)) return s.connectionError;
-    return failedStatus(error) === 409 ? s.slotTaken : failureMessage(error, fallback);
+    return timeRefused(error) ? s.slotTaken : failureMessage(error, fallback);
 }
 
 // the catalog's select word for a business that books only the client
@@ -1049,7 +1054,7 @@ export function usePublicBookingFlow(
             },
             {
                 errorMessage: (e) => {
-                    if (failedStatus(e) === 409) refreshTimes();
+                    if (timeRefused(e)) refreshTimes();
                     if (failedCode(e) === "returning_expired") clearReturning();
                     return bookingFailure(e, s.bookError);
                 },
@@ -1888,7 +1893,7 @@ export function useManageBooking(
                 {
                     errorMessage: (e) => {
                         if (e instanceof ChangeRefused) return e.reason;
-                        if (failedStatus(e) === 409) {
+                        if (timeRefused(e)) {
                             key.current = null;
                             setReload((n) => n + 1);
                         }

@@ -318,6 +318,11 @@ describe("booking a time", () => {
         expect(bookingFailure(refused, s.bookError)).toBe(s.slotTaken);
         const overlap = Object.assign(new Error("409"), { status: 409, code: "conflict" });
         expect(bookingFailure(overlap, s.bookError)).toBe(s.slotTaken);
+        const paused = Object.assign(new Error("409"), {
+            status: 409,
+            code: "business_unavailable",
+        });
+        expect(bookingFailure(paused, s.bookError)).toBe(strings.api.businessUnavailable);
         const other = Object.assign(new Error("422"), { status: 422, code: "unprocessable" });
         expect(bookingFailure(other, s.bookError)).toBe(s.bookError);
         const reused = Object.assign(new Error("422"), {
@@ -476,7 +481,7 @@ it("asks for extras before the time and looks for times long enough for them", a
     });
 });
 
-it.each(["slot_unavailable", "conflict"])("refreshes occupied times (%s)", async (code) => {
+async function refusedBooking(code: string) {
     const opening = slot(at(14, 10), "member");
     const client: Parameters<typeof usePublicBookingFlow>[0] = {
         getServices: vi.fn().mockResolvedValue({
@@ -550,6 +555,11 @@ it.each(["slot_unavailable", "conflict"])("refreshes occupied times (%s)", async
     act(() => {
         result.current.next();
     });
+    return { client, opening, result, slotsBefore };
+}
+
+it.each(["slot_unavailable", "conflict"])("refreshes occupied times (%s)", async (code) => {
+    const { client, result, slotsBefore } = await refusedBooking(code);
     await waitFor(() => {
         expect(result.current.error).toBe(s.slotTaken);
     });
@@ -558,6 +568,16 @@ it.each(["slot_unavailable", "conflict"])("refreshes occupied times (%s)", async
     await waitFor(() => {
         expect(vi.mocked(client.getSlots).mock.calls.length).toBeGreaterThan(slotsBefore);
     });
+});
+
+it("keeps the chosen time beside a paused business's refusal, since no other would do", async () => {
+    const { client, opening, result, slotsBefore } = await refusedBooking("business_unavailable");
+    await waitFor(() => {
+        expect(result.current.error).toBe(strings.api.businessUnavailable);
+    });
+    expect(result.current.step).toBe("details");
+    expect(result.current.startsAt).toBe(opening.starts_at);
+    expect(client.getSlots).toHaveBeenCalledTimes(slotsBefore);
 });
 
 const managed = (extra: Record<string, unknown> = {}) => ({
@@ -842,6 +862,31 @@ describe("changing a visit from the manage link", () => {
             expect(result.current.error).toBe(m.blocked.reschedule_limit);
         });
         expect(result.current.canMove).toBe(false);
+    });
+
+    it("says a paused business isn't taking the move, and looks for no other times", async () => {
+        const { client, result } = await loaded();
+        vi.mocked(client.reschedule).mockRejectedValue(
+            Object.assign(new Error("refused"), { status: 409, code: "business_unavailable" }),
+        );
+        act(() => {
+            result.current.setMode("move");
+        });
+        await waitFor(() => {
+            expect(client.getSlots).toHaveBeenCalled();
+        });
+        act(() => {
+            result.current.setPick("2026-10-16T17:00:00Z");
+        });
+        const searches = vi.mocked(client.getSlots).mock.calls.length;
+        act(() => {
+            result.current.confirmMove();
+        });
+        await waitFor(() => {
+            expect(result.current.error).toBe(strings.api.businessUnavailable);
+        });
+        expect(result.current.mode).toBe("move");
+        expect(client.getSlots).toHaveBeenCalledTimes(searches);
     });
 
     it("words a refused move from the refusal's reason, not the visit's first block", async () => {

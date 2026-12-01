@@ -290,6 +290,9 @@
     "api.planActive": {
         "message": "[Ţĥîš ƀûšîñéšš åļŕéåðý ĥåš å þļåñ. Çĥåñĝé îţ öñ ţĥé þļåñ þåĝé. one two three four]"
     },
+    "api.planEnding": {
+        "message": "[Ýöûŕ þļåñ îš šéţ ţö éñð. Ûñðö ţĥé çåñçéļļåţîöñ öñ ţĥé ƀîļļîñĝ þåĝé ƀéƒöŕé çĥåñĝîñĝ îţ. one two three four five six]"
+    },
     "api.planNotManaged": {
         "message": "[Ţĥîš ƀûšîñéšš ĥåš ñö þļåñ ţö çĥåñĝé. one two three]"
     },
@@ -7856,6 +7859,12 @@
     "staff.inviteProblem.member": {
         "message": "[Ýöû'ŕé åļŕéåðý öñ ţĥîš ţéåɱ. one two three]"
     },
+    "staff.inviteProblem.paused": {
+        "message": "[Ţĥîš ƀûšîñéšš îšñ'ţ åððîñĝ ţéåɱ ɱéɱƀéŕš ŕîĝĥţ ñöŵ. Åšķ ţĥé öŵñéŕ, ţĥéñ öþéñ ţĥîš îñṽîţé åĝåîñ. one two three four five six]"
+    },
+    "staff.inviteProblem.full": {
+        "message": "[Ţĥîš ţéåɱ îš ƒûļļ. Åšķ ţĥé öŵñéŕ ţö ɱåķé ŕööɱ, ţĥéñ öþéñ ţĥîš îñṽîţé åĝåîñ. one two three four five]"
+    },
     "staff.inviteVerify": {
         "message": "[Çöñƒîŕɱ ɱý éɱåîļ one two]"
     },
@@ -11609,15 +11618,6 @@
     "publicReceipt.title": {
         "message": "[Ŕéçéîþţ ƒŕöɱ {name} one two]"
     },
-    "publicReceipt.sale": {
-        "message": "[Šåļé {n} one]"
-    },
-    "publicReceipt.servedBy": {
-        "message": "[Šéŕṽéð ƀý {names} one]"
-    },
-    "publicReceipt.discount": {
-        "message": "[Đîšçöûñţ one]"
-    },
     "publicReceipt.subtotal": {
         "message": "[Šûƀţöţåļ one]"
     },
@@ -14192,6 +14192,12 @@
     "plans.switchTo": {
         "message": "[Šŵîţçĥ ţö {plan} one]"
     },
+    "plans.switchMonthly": {
+        "message": "[Šŵîţçĥ ţö ɱöñţĥļý one two]"
+    },
+    "plans.switchYearly": {
+        "message": "[Šŵîţçĥ ţö ýéåŕļý one two]"
+    },
     "plans.current": {
         "message": "[Çûŕŕéñţ þļåñ one two]"
     },
@@ -14210,11 +14216,17 @@
     "plans.trialBodyBillsNow": {
         "message": "[Ýöûŕ ţŕîåļ éñðš {date}. Å þļåñ ýöû çĥööšé ñöŵ îš ƀîļļéð ŕîĝĥţ åŵåý, šîñçé ļéšš ţĥåñ ţŵö ðåýš öƒ ţĥé ţŕîåļ åŕé ļéƒţ. one two three four five six seven]"
     },
-    "plans.lapsedTitle": {
-        "message": "[Ýöûŕ ƀûšîñéšš îš þåûšéð one two]"
+    "plans.lapsedTrial": {
+        "message": "[Ýöûŕ ƒŕéé ţŕîåļ ĥåš éñðéð one two three]"
+    },
+    "plans.lapsedPayment": {
+        "message": "[Ýöûŕ þļåñ éñðéð ƀéçåûšé å þåýɱéñţ ðîðñ'ţ ĝö ţĥŕöûĝĥ one two three four]"
+    },
+    "plans.lapsedPlan": {
+        "message": "[Ýöûŕ þļåñ ĥåš éñðéð one two]"
     },
     "plans.lapsedBody": {
-        "message": "[Çĥööšé å þļåñ ţö ķééþ åððîñĝ åñð çĥåñĝîñĝ ŕéçöŕðš. Ýöû çåñ šţîļļ šîĝñ îñ åñð šéé éṽéŕýţĥîñĝ, åñð çļîéñţš çåñ šţîļļ þåý îñṽöîçéš ýöû åļŕéåðý šéñţ. one two three four five six seven eight nine]"
+        "message": "[Ýöûŕ ƀûšîñéšš îš þåûšéð. Çĥööšé å þļåñ ţö ķééþ åððîñĝ åñð çĥåñĝîñĝ ŕéçöŕðš. Ýöû çåñ šţîļļ šîĝñ îñ åñð šéé éṽéŕýţĥîñĝ, åñð çļîéñţš çåñ šţîļļ þåý îñṽöîçéš ýöû åļŕéåðý šéñţ. one two three four five six seven eight nine ten]"
     },
     "plans.pastDueTitle": {
         "message": "[Ýöûŕ ļåšţ þļåñ þåýɱéñţ ðîðñ'ţ ĝö ţĥŕöûĝĥ one two three]"
@@ -14227,6 +14239,9 @@
     },
     "plans.activeBody": {
         "message": "[Ɓîļļéð ţĥŕöûĝĥ Šţŕîþé. Çĥåñĝé ýöûŕ þļåñ ĥéŕé, åñð ûþðåţé ýöûŕ þåýɱéñţ ɱéţĥöð öŕ šéé îñṽöîçéš öñ ţĥé ƀîļļîñĝ þåĝé. one two three four five six seven]"
+    },
+    "plans.endingBody": {
+        "message": "[Ýöûŕ þļåñ îš çåñçéļéð åñð éñðš {date}. Éṽéŕýţĥîñĝ ķééþš ŵöŕķîñĝ ûñţîļ ţĥéñ. Ţö ķééþ îţ öŕ çĥåñĝé îţ, ûñðö ţĥé çåñçéļļåţîöñ öñ ţĥé ƀîļļîñĝ þåĝé. one two three four five six seven eight]"
     },
     "plans.complimentary": {
         "message": "[Ýöûŕ þļåñ îš îñçļûðéð åţ ñö çĥåŕĝé. one two three]"
@@ -14242,6 +14257,12 @@
     },
     "plans.endsLabel": {
         "message": "[Éñðš one]"
+    },
+    "plans.trialEndedLabel": {
+        "message": "[Ţŕîåļ éñðéð one two]"
+    },
+    "plans.planEndedLabel": {
+        "message": "[Þļåñ éñðéð one two]"
     },
     "plans.loading": {
         "message": "[Ļöåðîñĝ ýöûŕ þļåñ one two]"
@@ -14287,6 +14308,9 @@
     },
     "plans.status.active": {
         "message": "[Åçţîṽé one]"
+    },
+    "plans.status.ending": {
+        "message": "[Éñðîñĝ one]"
     },
     "plans.status.past_due": {
         "message": "[Þåšţ ðûé one]"

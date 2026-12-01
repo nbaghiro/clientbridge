@@ -320,7 +320,10 @@ export function usePersonPhoto(
             if (!canEdit) return;
             removal.run(() => api.delete(`/v1/files/photos/${owner.kind}/${owner.id}`), {
                 errorMessage: (error) =>
-                    isConnectionFailure(error) ? f.removePhotoOffline : f.removePhotoError,
+                    failureMessage(
+                        error,
+                        isConnectionFailure(error) ? f.removePhotoOffline : f.removePhotoError,
+                    ),
             });
         },
     };

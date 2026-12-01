@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Literal
+from urllib.parse import urlencode
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -295,9 +296,9 @@ def invite_link(token: str) -> str:
     return f"{get_settings().web_base_url}/accept-invite?token={token}"
 
 
-def plan_link() -> str:
+def plan_link(query: str = "") -> str:
     """The owner's plan page in the web app."""
-    return f"{get_settings().web_base_url}/setup/security"
+    return f"{get_settings().web_base_url}/setup/security{query}#plan"
 
 
 def clients_link() -> str:
@@ -315,9 +316,10 @@ def estimate_link(token: str) -> str:
     return f"{get_settings().pay_base_url}/e/{token}"
 
 
-def receipt_link(token: str) -> str:
-    """The client's itemised receipt for a desk sale, on the same host as pay links."""
-    return f"{get_settings().pay_base_url}/r/{token}"
+def receipt_link(token: str, visit_id: str | None = None) -> str:
+    """The client's receipt for a desk sale, or for one visit on it, on the pay links' host."""
+    link = f"{get_settings().pay_base_url}/r/{token}"
+    return link if visit_id is None else f"{link}?{urlencode({'visit': visit_id})}"
 
 
 def order_link(token: str) -> str:

@@ -296,6 +296,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/receipt/{token}/visits/{booking_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public Sale Visit Receipt */
+        get: operations["public_sale_visit_receipt_receipt__token__visits__booking_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/order/{token}": {
         parameters: {
             query?: never;
@@ -8048,10 +8065,15 @@ export interface components {
             /** Current Period End */
             current_period_end?: string | null;
             /**
-             * Cancel At Period End
-             * @default false
+             * Ends At
+             * @description When a cancelled plan stops, or stopped
              */
-            cancel_at_period_end: boolean;
+            ends_at?: string | null;
+            /**
+             * Lapse
+             * @description Why a lapsed business is paused
+             */
+            lapse?: ("trial_ended" | "payment_failed" | "plan_ended") | null;
             /** Currency */
             currency: string;
             /** Prices */
@@ -11206,6 +11228,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    public_sale_visit_receipt_receipt__token__visits__booking_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisitReceipt"];
                 };
             };
             /** @description Validation Error */

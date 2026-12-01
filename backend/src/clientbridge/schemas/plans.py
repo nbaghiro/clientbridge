@@ -7,6 +7,7 @@ from clientbridge.models.business import Plan, PlanStatus
 
 PlanInterval = Literal["month", "year"]
 PlanAccess = Literal["trial", "active", "past_due", "lapsed"]
+PlanLapse = Literal["trial_ended", "payment_failed", "plan_ended"]
 
 
 class PlanChoice(BaseModel):
@@ -32,7 +33,10 @@ class PlanOut(BaseModel):
     seats: int = Field(description="Billed seats now: active staff and unexpired invites")
     seat_cap: int | None = Field(description="Most members besides the owner; none on Premium")
     current_period_end: datetime | None = None
-    cancel_at_period_end: bool = False
+    ends_at: datetime | None = Field(
+        default=None, description="When a cancelled plan stops, or stopped"
+    )
+    lapse: PlanLapse | None = Field(default=None, description="Why a lapsed business is paused")
     currency: str
     prices: list[PlanPriceOut]
 

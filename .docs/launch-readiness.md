@@ -374,17 +374,17 @@ A new owner signs up, sets up the business, brings in the team, connects Stripe,
 1. Open Plan on a new business.
    **Expect:** 14 days of trial, no card asked for.
 2. Subscribe to Premium yearly during the trial.
-   **Expect:** Checkout shows the remaining trial and the tax line; the plan page shows the yearly price after returning.
+   **Expect:** Checkout shows the remaining trial, the CAD price and the tax line; the return lands on the plan, which shows the yearly price.
 3. Invite a staff member on Premium.
    **Expect:** the seat quantity in Stripe rises by one; the last free seat on a trial fills once and the next invite is refused.
-4. Open the Billing Portal and change the card.
-   **Expect:** the return lands on Setup > Account & plan.
+4. Open the Billing Portal, change the card and cancel the plan.
+   **Expect:** the return lands on the plan in Setup > Account & plan, which says when it ends instead of when it renews and offers no switch until the cancellation is undone.
 5. Advance a test clock past a failed renewal.
-   **Expect:** past due, then read-only after cancellation; records stay readable and exportable.
-6. While read-only, try a booking from Connect and a new invoice.
-   **Expect:** both are refused in words; the owner can still revoke invites, cancel broadcasts and settle money.
-7. Check the trial reminder text near day 14.
-   **Expect:** one reminder at 09:00 local.
+   **Expect:** past due, then read-only after cancellation, with the plan page saying a payment ended it and when; records stay readable and exportable.
+6. While read-only, try a booking and a move from Connect, and a new invoice on web and phone.
+   **Expect:** each is refused in words; the owner can still revoke invites, cancel broadcasts and settle money.
+7. Check the trial reminder emails near day 14.
+   **Expect:** one at 09:00 local three days before the last morning of the trial, and one on that morning.
 8. Let a trial lapse on a business with an active client membership.
    **Expect:** the owner gets one email saying the memberships still charge.
 
@@ -392,19 +392,23 @@ A new owner signs up, sets up the business, brings in the team, connects Stripe,
 
 **Before production**
 
-- Stripe Tax registrations and Smart Retries settings in the live Dashboard.
+- Stripe Tax registrations, and Smart Retries set to cancel the subscription after the last retry, in the live Dashboard.
 
 **Automated by**
 
 - `PLN-E2E-01 (web)`
 - `PLN-E2E-02 (web)`
 - `PLN-E2E-03 (web)`
+- `PLN-E2E-07 (web)`
+- `PLN-E2E-08 (web)`
 - `FLOW-08-B (journeys)`
 - `SYN-E2E-25 (sync)`
 - `OPS-E2E-02 (web)`
 - `PLN-E2E-04 (stripe)`
 - `PLN-E2E-05 (stripe)`
 - `PLN-E2E-06 (stripe)`
+- `PLN-E2E-09 (stripe)`
+- `NATIVE-PLN-01 (native-ios, native-android)`
 
 **Depends on:** CB-3
 

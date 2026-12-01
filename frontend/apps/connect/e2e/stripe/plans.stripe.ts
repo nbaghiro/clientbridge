@@ -1,15 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { strings } from "@clientbridge/app-core/public";
+import { formatMoney, strings } from "@clientbridge/app-core/public";
 import { demoPerson } from "@clientbridge/config/e2e/demo";
 import { runEmail, runPort } from "@clientbridge/config/e2e/run";
 import { expect, test } from "@playwright/test";
 import { lapsedNotice } from "../../../web/e2e/support/plans";
+import { apiBase, headers } from "../../../web/e2e/support/messaging";
 import { navigate } from "../../../web/e2e/support/session";
 import {
+    addPortalCard,
+    addressedBusiness,
+    adoptPlanAccount,
     advancePlanClock,
     buyPremium,
+    cancelInPortal,
     declinePlanCard,
     invite,
+    leavePortal,
+    openPortal,
+    openPremiumCheckout,
+    payCheckout,
     planEvidence,
     planItemChanges,
     revokeInvite,
@@ -43,7 +52,8 @@ test("PLN-E2E-04 Premium monthly bought in Checkout during the trial renews on a
             {
                 id: expect.stringMatching(/^sub_/),
                 status: "trialing",
-                cancel_at_period_end: false,
+                cancel_at: null,
+                card: "visa",
                 items: [{ key: "premium_month", interval: "month", quantity: 1 }],
             },
         ]);
@@ -120,6 +130,16 @@ test("PLN-E2E-04 Premium monthly bought in Checkout during the trial renews on a
         expect(charged(lapsed)).toHaveLength(2);
         await page.reload();
         await expect(lapsedNotice(page)).toBeVisible({ timeout: 60_000 });
+        const plan = page.locator("#plan");
+        await expect(plan.getByRole("heading", { name: p.lapsedPayment })).toBeVisible({
+            timeout: 60_000,
+        });
+        await expect(plan.getByText(p.planEndedLabel, { exact: true })).toBeVisible();
+        await expect(plan.getByText(p.renewsLabel, { exact: true })).toHaveCount(0);
+        const exported = await page.request.post(`${apiBase()}/v1/consents/export`, {
+            headers: headers(page),
+        });
+        expect(exported.status()).toBe(200);
         await info.attach("pln-e2e-04", {
             body: JSON.stringify({ trial, renewed, failed, lapsed }, null, 2),
             contentType: "application/json",
@@ -197,12 +217,9 @@ test("PLN-E2E-06 the owner returns from Stripe's billing portal, and a plan chan
             (r) =>
                 new URL(r.url()).pathname === "/v1/plan/portal" && r.request().method() === "POST",
         );
-        await page.getByRole("button", { name: p.manage, exact: true }).click();
-        const portal = await opened;
-        expect(portal.status()).toBe(200);
-        await page.waitForURL(/^https:\/\/billing\.stripe\.com\//, { timeout: 60_000 });
-        await page.getByRole("link", { name: /^Return to / }).click({ timeout: 60_000 });
-        await page.waitForURL((url) => url.pathname === "/setup/security", { timeout: 60_000 });
+        await openPortal(page);
+        expect((await opened).status()).toBe(200);
+        await leavePortal(page);
         await expect(page.getByText(p.current, { exact: true })).toBeVisible({ timeout: 60_000 });
         expect(await planItemChanges(business.id)).toEqual({
             [(await planEvidence(business.id)).subscriptions[0]?.id ?? ""]: 0,
@@ -265,6 +282,82 @@ test("PLN-E2E-06 the owner returns from Stripe's billing portal, and a plan chan
         expect(charged(changed)).toEqual([]);
         await info.attach("pln-e2e-06", {
             body: JSON.stringify({ sent, changed }, null, 2),
+            contentType: "application/json",
+        });
+    } finally {
+        await context.close();
+    }
+});
+
+test("PLN-E2E-09 a business with no Stripe account subscribes yearly in CAD with the trial and tax shown, changes its card and cancels in the billing portal, and can still set up payments", async ({
+    browser,
+}, info) => {
+    test.setTimeout(600_000);
+    const context = await browser.newContext({ baseURL: web() });
+    try {
+        const page = await context.newPage();
+        const business = await addressedBusiness(page, `${demoPerson(randomUUID())} Barbers`);
+        // the app made this account, with billing only; the run owns it even if Checkout never opens
+        let account = "";
+        await openPremiumCheckout(page, "year").finally(async () => {
+            account = await adoptPlanAccount(business.id);
+        });
+        const checkout = page.locator("body");
+        await expect(checkout).toContainText(/1[34] days free/, { timeout: 60_000 });
+        await expect(checkout).toContainText("$499.90");
+        await expect(checkout).toContainText("GST");
+        await expect(checkout).toContainText("Total due today");
+        await expect(page.getByRole("group", { name: "Choose currency" })).toHaveCount(0);
+        await payCheckout(page);
+        await expect
+            .poll(async () => (await planEvidence(business.id)).business, { timeout: 90_000 })
+            .toMatchObject({ plan: "premium", plan_status: "active", stripe_account_id: account });
+        const plan = page.locator("#plan");
+        await expect(plan.getByRole("heading", { name: p.activeTitle(p.premium) })).toBeInViewport({
+            timeout: 60_000,
+        });
+        const yearly = formatMoney(49990, "CAD");
+        await expect(plan.getByText(p.perYear(yearly), { exact: true })).toBeVisible();
+        await expect(plan.getByText(p.current, { exact: true })).toBeVisible();
+        await expect(plan.getByText(p.renewsLabel, { exact: true })).toBeVisible();
+
+        await openPortal(page);
+        await addPortalCard(page);
+        await cancelInPortal(page);
+        await leavePortal(page);
+        await expect(plan.getByText(p.endsLabel, { exact: true })).toBeInViewport({
+            timeout: 60_000,
+        });
+        await expect(plan.getByText(p.status.ending, { exact: true })).toBeVisible();
+        await expect(plan.getByRole("button", { name: /^Switch to / })).toHaveCount(0);
+        const switched = await page.request.post(`${apiBase()}/v1/plan/change`, {
+            data: { plan: "team", interval: "year" },
+            headers: headers(page),
+        });
+        expect(switched.status()).toBe(409);
+        expect(await switched.json()).toMatchObject({ error: "plan_ending" });
+        await expect(plan.getByText(p.renewsLabel, { exact: true })).toHaveCount(0);
+        const ending = await planEvidence(business.id);
+        // a canceled plan keeps serving until the end of what the owner chose
+        expect(ending.business).toMatchObject({ plan: "premium", plan_status: "active" });
+        expect(ending.subscriptions).toEqual([
+            expect.objectContaining({
+                status: "trialing",
+                cancel_at: expect.any(Number),
+                card: "mastercard",
+                items: [{ key: "premium_year", interval: "year", quantity: 1 }],
+            }),
+        ]);
+        expect(charged(ending)).toEqual([]);
+
+        const onboarding = await page.request.post(`${apiBase()}/v1/connect/session`, {
+            data: { component: "onboarding" },
+            headers: headers(page),
+        });
+        expect(onboarding.status(), await onboarding.text()).toBe(200);
+        expect((await planEvidence(business.id)).business.stripe_account_id).toBe(account);
+        await info.attach("pln-e2e-09", {
+            body: JSON.stringify({ account, ending }, null, 2),
             contentType: "application/json",
         });
     } finally {

@@ -30,6 +30,7 @@ import {
     sendDocument,
     sendEstimate,
     taxLegs,
+    discountedLines,
     longInvoiceLines,
     printedLetterhead,
     printedRecord,
@@ -1551,6 +1552,18 @@ test("BILL-DOC-27 an invoice, an estimate and a receipt printed to PDF carry the
         content: [strings.printing.acceptOnline(`${runUrl("PAY_URL")}/e/${estimate.view_token}`)],
     });
     expect(estimateCopy.pages).toHaveLength(1);
+
+    // a line's own discount prints with what it took off
+    const discounted = await apiCall<{ id: string; pay_token: string }>(
+        page,
+        "POST",
+        "/v1/invoices",
+        { client_id: client.id, lines: discountedLines(), send: true },
+        201,
+    );
+    const discountedCopy = await printFrom(`/payments/invoices?open=${discounted.id}`, d.print);
+    expectCopy(discountedCopy, "invoice", await record(`/pay/${discounted.pay_token}`));
+    expect(discountedCopy.pages).toHaveLength(1);
 
     // a visit paid on its invoice, then one paid at the desk, each printed as its receipt
     for (const paidOn of ["invoice", "sale"] as const) {

@@ -5,7 +5,8 @@ import { useAsyncAction } from "../hooks";
 import { strings } from "../strings";
 import type { DocTotalLine, PrintedDoc, PrintedDocLine, PrintedDocTax } from "../ui";
 import {
-    discountReason,
+    type DocDiscounts,
+    discountTotals,
     docReference,
     longDate,
     type PostalParts,
@@ -94,6 +95,24 @@ export function publicDocTaxes(taxes: readonly PublicDocTax[]): PrintedDocTax[] 
     }));
 }
 
+/** A line at its price before its own discount, which the totals then take off below the items. */
+export function publicLineCents(line: PublicDocLine): number {
+    return line.amount_cents + (line.discount_cents ?? 0);
+}
+
+/** What a public document took off: its lines' own discounts apart from the document's. */
+export function publicDiscounts(
+    lines: readonly PublicDocLine[],
+    docCents: number,
+    reason: string | null | undefined,
+): DocDiscounts {
+    return {
+        lineCents: lines.reduce((sum, l) => sum + (l.discount_cents ?? 0), 0),
+        docCents,
+        reason,
+    };
+}
+
 export function publicDocLines(lines: readonly PublicDocLine[]): PrintedDocLine[] {
     return lines.map((l, i) => ({
         id: String(i),
@@ -101,7 +120,7 @@ export function publicDocLines(lines: readonly PublicDocLine[]): PrintedDocLine[
         subject: null,
         quantity: l.quantity,
         unitCents: l.unit_amount_cents,
-        amountCents: l.amount_cents,
+        amountCents: publicLineCents(l),
         taxCodes: l.tax_codes,
     }));
 }
@@ -111,23 +130,15 @@ export function publicInvoicePaidCents(invoice: PublicInvoice): number {
     return invoice.total_cents + invoice.credits.reduce((sum, c) => sum + c.tip_cents, 0);
 }
 
-/** What the client reads under the lines: subtotal, tax per code, total, tip, payments and balance. */
+/** What the client reads under the lines: discounts, subtotal, tax per code, total, tip, payments and balance. */
 export function publicInvoiceTotals(invoice: PublicInvoice): DocTotalLine[] {
     const pp = strings.publicPay;
-    const discount = invoice.discount_cents ?? 0;
     const tip = invoice.credits.reduce((sum, c) => sum + c.tip_cents, 0);
     return [
-        ...(discount > 0
-            ? [
-                  {
-                      key: "discount",
-                      label: strings.publicReceipt.discount,
-                      cents: discount,
-                      kind: "credit" as const,
-                      hint: discountReason(invoice.discount_reason) ?? undefined,
-                  },
-              ]
-            : []),
+        ...discountTotals(
+            invoice.subtotal_cents,
+            publicDiscounts(invoice.lines, invoice.discount_cents ?? 0, invoice.discount_reason),
+        ),
         { key: "subtotal", label: pp.subtotal, cents: invoice.subtotal_cents, kind: "subtotal" },
         ...publicDocTaxes(invoice.taxes).map((t): DocTotalLine => ({
             key: t.code,

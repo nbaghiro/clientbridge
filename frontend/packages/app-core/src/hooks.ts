@@ -2,6 +2,7 @@ import { businessQuery } from "@clientbridge/sync";
 import { type AdditionalOptions, useQuery } from "@powersync/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { failureMessage } from "./api";
 import {
     type CalendarDay,
     addDays,
@@ -56,7 +57,7 @@ export function useAsyncAction(): AsyncAction {
                 setError(
                     typeof message === "function"
                         ? message(failure)
-                        : (message ?? strings.common.somethingWrongRetry),
+                        : failureMessage(failure, message ?? strings.common.somethingWrongRetry),
                 );
             } finally {
                 running.current = false;
