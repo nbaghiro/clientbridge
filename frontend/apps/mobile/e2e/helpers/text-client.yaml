@@ -20,4 +20,8 @@ appId: ${APP_ID}
 - tapOn: ${".*" + NAME}
 - tapOn: ".*Write your message"
 - inputText: ${BODY}
+# the sheet's title puts the keyboard away, which covers the sheet's buttons on Android
+- tapOn:
+      text: "New message"
+      index: 0
 - tapOn: "Send message"
