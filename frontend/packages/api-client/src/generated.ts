@@ -7346,25 +7346,6 @@ export interface components {
             /** Second Factor */
             second_factor: boolean;
         };
-        /** MessageOut */
-        MessageOut: {
-            /** Id */
-            id: string;
-            /** Thread Id */
-            thread_id: string;
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "in" | "out";
-            /** Body */
-            body: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "draft" | "queued" | "sent" | "delivered" | "read" | "failed";
-        };
         /** MessageSend */
         MessageSend: {
             /** Client Id */
@@ -10068,6 +10049,30 @@ export interface components {
              * @description Revenue that refunds and lost disputes in the period gave back
              */
             refunded_cents: number;
+        };
+        /** SentMessageOut */
+        SentMessageOut: {
+            /** Id */
+            id: string;
+            /** Thread Id */
+            thread_id: string;
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "in" | "out";
+            /** Body */
+            body: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "queued" | "sent" | "delivered" | "read" | "failed";
+            /**
+             * Unconfirmed
+             * @description The provider's answer was lost, so a failed message may still have gone out
+             */
+            unconfirmed: boolean;
         };
         /** SetupIntentOut */
         SetupIntentOut: {
@@ -18414,7 +18419,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageOut"];
+                    "application/json": components["schemas"]["SentMessageOut"];
                 };
             };
             /** @description Validation Error */

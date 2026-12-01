@@ -921,7 +921,7 @@ Staff open Today, set hours, book, run each visit from arrival to checkout, and 
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile dev-connect worker`. Open web at [http://localhost:8700](http://localhost:8700), mobile in the iOS simulator and Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -1000,7 +1000,7 @@ Staff open Today, set hours, book, run each visit from arrival to checkout, and 
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-connect dev-mobile worker`. Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Connect runs at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -1097,7 +1097,7 @@ Clients find the business, book and pay a deposit, and change their plans withou
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-connect`. Open Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -1172,7 +1172,7 @@ Clients find the business, book and pay a deposit, and change their plans withou
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-connect`. Open Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -1271,7 +1271,7 @@ Every sale, at the desk or from the online shop, takes the right payment, tip an
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile`. Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -1470,7 +1470,7 @@ Every sale, at the desk or from the online shop, takes the right payment, tip an
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile dev-connect worker`. Open web at [http://localhost:8700](http://localhost:8700), mobile in the iOS simulator and Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Run `make stripe-setup` once and keep `make stripe-listen` running for card steps. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Card steps use the Stripe sandbox; the demos are linked, so finish their sandbox onboarding under Getting paid first. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Card steps use the Stripe sandbox; the demos are linked, so finish their sandbox onboarding under Getting paid first. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -1533,7 +1533,7 @@ Estimates become invoices, invoices are paid by link, saved card or by hand, and
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile dev-connect`. Open web at [http://localhost:8700](http://localhost:8700), mobile in the iOS simulator and Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -1579,7 +1579,7 @@ Estimates become invoices, invoices are paid by link, saved card or by hand, and
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile dev-connect worker`. Open web at [http://localhost:8700](http://localhost:8700), mobile in the iOS simulator and Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Run `make stripe-setup` once and keep `make stripe-listen` running for card steps. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Card steps use the Stripe sandbox; the demos are linked, so finish their sandbox onboarding under Getting paid first. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Card steps use the Stripe sandbox; the demos are linked, so finish their sandbox onboarding under Getting paid first. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -2126,13 +2126,13 @@ The business texts clients from one inbox, respects consent, and sends forms, co
 
 ### Inbox: two-way texting (CB-49)
 
-**Covers:** Inbox on web and mobile, Twilio inbound webhook, admin SMS assignment
+**Covers:** Inbox on web and mobile, Twilio inbound webhook, admin SMS number assignment (`POST /admin/v1/businesses/{id}/sms`)
 **Before you start:** Staging with Stripe in test mode with Twilio; two businesses with their own numbers; a real phone
 
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile`. Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -2142,12 +2142,18 @@ The business texts clients from one inbox, respects consent, and sends forms, co
    **Expect:** each reply reaches only the business whose number it answers.
 3. Send an unsigned or repeated inbound webhook.
    **Expect:** nothing changes.
-4. Make the provider refuse a message.
-   **Expect:** the draft is kept; retry sends it once.
+4. Make the provider refuse a message, from the composer and from a client's empty conversation.
+   **Expect:** the reason shows and the draft is kept; retry sends it once. A draft also waits while you move to another conversation and back, and a quick reply is added after typed words.
 5. As staff, message a client.
    **Expect:** allowed; broadcasts and exports stay closed.
-6. Make the SMS provider fail once on a send.
-   **Expect:** the text is retried and arrives once.
+6. Make the SMS provider fail once on a send, then take another without confirming it.
+   **Expect:** the first shows Sending, is retried and arrives once; the second says it couldn't be confirmed, keeps the draft and that warning while you move to another conversation and back, and isn't sent again on its own.
+7. Text a new client from two devices at the same moment as they text in.
+   **Expect:** one thread holds all three, and each text goes out once.
+8. Reply with a picture, then STOP, then START, with the conversation open on web.
+   **Expect:** the thread says the attachment can't be shown; the contact panel turns texts off and back on and keeps offers as Opted out.
+9. Text from a business with no number, then assign it one.
+   **Expect:** the send, and a broadcast, are refused with the reason and nothing is recorded; once assigned, texts leave from that number, and another business's number can't be taken.
 
 **Done when:** No reply can reach the wrong business, and nothing is sent twice.
 
@@ -2163,13 +2169,16 @@ The business texts clients from one inbox, respects consent, and sends forms, co
 - `MSG-E2E-10 (web)`
 - `MSG-E2E-11 (web)`
 - `MSG-E2E-13 (web)`
+- `MSG-E2E-18 (web)`
+- `MSG-E2E-22 (web)`
+- `MSG-E2E-23 (web)`
+- `MSG-E2E-25 (web)`
+- `MSG-E2E-26 (web)`
+- `MSG-E2E-27 (web)`
+- `MSG-E2E-28 (web)`
+- `NATIVE-MSG-04 (native-ios, native-android)`
+- `NATIVE-MSG-05 (native-ios, native-android)`
 - `mobile: messaging.yaml, messaging.navigation.yaml (walks, unregistered)`
-
-**To automate**
-
-- `MSG-E2E-18` in `apps/web/e2e/messaging.e2e.ts`: First-thread contention from two devices.
-- `MSG-E2E-22` in `apps/web/e2e/previews.e2e.ts`: Previews for ready, departed, rescheduled, form, contract and review match the delivered text.
-- `MSG-E2E-23` in `apps/web/e2e/messaging.e2e.ts`: Delivery retry classification.
 
 **Depends on:** Nothing
 
@@ -2181,7 +2190,7 @@ The business texts clients from one inbox, respects consent, and sends forms, co
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web`. Open web at [http://localhost:8700](http://localhost:8700). Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -2216,7 +2225,7 @@ The business texts clients from one inbox, respects consent, and sends forms, co
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile worker`. Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -2228,7 +2237,7 @@ The business texts clients from one inbox, respects consent, and sends forms, co
    **Expect:** held until 09:00 local, and the confirmation says so.
 4. Cancel a scheduled broadcast.
    **Expect:** nobody is messaged.
-5. Try a broadcast on a business with no legal address.
+5. Try a broadcast on a business with no legal address, then on one with no texting number.
    **Expect:** refused with a reason.
 
 **Done when:** An opted-out client never receives a broadcast.
@@ -2254,7 +2263,7 @@ The business texts clients from one inbox, respects consent, and sends forms, co
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile dev-connect worker`. Open web at [http://localhost:8700](http://localhost:8700), mobile in the iOS simulator and Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -2304,7 +2313,7 @@ The business texts clients from one inbox, respects consent, and sends forms, co
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile dev-connect`. Open web at [http://localhost:8700](http://localhost:8700), mobile in the iOS simulator and Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca) and Connect at `book.`, `shop.`, `pay.` and `<slug>.staging.clientbridge.ca`, with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 
@@ -2342,7 +2351,7 @@ The business texts clients from one inbox, respects consent, and sends forms, co
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile worker`. Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console. The Google review link waits on Business Profile API access.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc. The Google review link waits on Business Profile API access.
 
 **QA steps**
 
@@ -2702,7 +2711,7 @@ The surfaces around the product: the platform admin console, the marketing site 
 **Where to test**
 
 - **Local:** `make up migrate seed`, then `make dev-api dev-web dev-mobile dev-connect worker`. Open web at [http://localhost:8700](http://localhost:8700), mobile in the iOS simulator and Connect at `book.`, `shop.`, `pay.` and `<slug>.localhost:8709`. Texts and email land in Mailpit at [http://localhost:8715](http://localhost:8715).
-- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), the Connect pages on `staging.clientbridge.ca` and the staging app. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number in the admin console.
+- **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), the Connect pages on `staging.clientbridge.ca` and the staging app. Texts to demo clients show as sent and go nowhere; for real texts, assign the business a staging Twilio number with the admin command in the operations doc.
 
 **QA steps**
 

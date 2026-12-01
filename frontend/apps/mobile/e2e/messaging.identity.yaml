@@ -1,5 +1,7 @@
 appId: ${APP_ID}
-name: NATIVE-MSG-03 A broadcast from a business without a legal address or a way to reach it is refused with the reason on the phone, and goes once both are added
+name: NATIVE-MSG-03 A broadcast from a business without a legal address, a way to reach it or a texting number is refused with the reason on the phone, and goes once all are added
+tags:
+    - lane
 onFlowComplete:
     - runFlow: helpers/restore-owner.yaml
 ---
@@ -103,6 +105,24 @@ onFlowComplete:
       file: helpers/broadcast-business.js
       env:
           ACTION: contact
+# the refusal notice sits above the button and pushes it down
+- scrollUntilVisible:
+      element: "Send to 1 client"
+      centerElement: true
+- tapOn: "Send to 1 client"
+- assertVisible: "A broadcast can't be recalled.*"
+- tapOn:
+      text: "Send now|SEND NOW"
+      rightOf: "Cancel|CANCEL"
+- extendedWaitUntil:
+      visible: "Your business doesn't have a texting number yet.*"
+      timeout: 30000
+- takeScreenshot: broadcast-refused-number
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: texting-number
+          PAYLOAD: ${output.sender.business}
 # the refusal notice sits above the button and pushes it down
 - scrollUntilVisible:
       element: "Send to 1 client"

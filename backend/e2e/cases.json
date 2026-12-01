@@ -90,8 +90,15 @@
     "MSG-E2E-11": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "MSG-E2E-13": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "MSG-E2E-16": {"lanes": ["web"], "browsers": false, "status": "implemented"},
+    "MSG-E2E-18": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "MSG-E2E-19": {"lanes": ["web"], "browsers": false, "status": "implemented"},
+    "MSG-E2E-22": {"lanes": ["web"], "browsers": false, "status": "implemented"},
+    "MSG-E2E-23": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "MSG-E2E-24": {"lanes": ["web"], "browsers": false, "status": "implemented"},
+    "MSG-E2E-25": {"lanes": ["web"], "browsers": false, "status": "implemented"},
+    "MSG-E2E-26": {"lanes": ["web"], "browsers": false, "status": "implemented"},
+    "MSG-E2E-27": {"lanes": ["web"], "browsers": false, "status": "implemented"},
+    "MSG-E2E-28": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "PLN-E2E-01": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "PLN-E2E-02": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "PLN-E2E-03": {"lanes": ["web"], "browsers": false, "status": "implemented"},
@@ -325,5 +332,7 @@
     "NATIVE-DOC-01": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"},
     "NATIVE-DOC-02": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"},
     "NATIVE-MSG-02": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"},
-    "NATIVE-MSG-03": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"}
+    "NATIVE-MSG-03": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"},
+    "NATIVE-MSG-04": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"},
+    "NATIVE-MSG-05": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"}
 }

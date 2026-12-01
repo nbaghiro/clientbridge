@@ -2,6 +2,7 @@ import {
     INBOX_FILTERS,
     type InboxSegmentKey,
     type InboxThread,
+    type MessageDrafts,
     firstName,
     strings,
     useConversation,
@@ -39,16 +40,9 @@ import {
 import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import { type RouteProp, useNavigation, useRoute } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
-import {
-    FlatList,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
-} from "react-native";
+import { FlatList, ScrollView, StyleSheet, Text, View } from "react-native";
 
+import { KeyboardRoom } from "../components/KeyboardRoom";
 import { Loaded } from "../components/Loaded";
 import { SplitView } from "../components/SplitView";
 import { api } from "../lib/api";
@@ -68,6 +62,8 @@ export function InboxScreen() {
     const segments = visibleInboxSegments(useRole());
     const params = useRoute<RouteProp<TabParamList, "Inbox">>().params;
     const [segment, setSegment] = useState<InboxSegmentKey>(params?.segment ?? "messages");
+    // held above the segments, so a draft waits while staff look at another one
+    const inbox = useInbox();
 
     useEffect(() => {
         if (params?.segment !== undefined) setSegment(params.segment);
@@ -90,17 +86,16 @@ export function InboxScreen() {
             ) : current === "contracts" ? (
                 <Contracts />
             ) : (
-                <Messages />
+                <Messages inbox={inbox} />
             )}
         </SafeAreaView>
     );
 }
 
-function Messages() {
+function Messages({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     const photos = usePeoplePhotos();
     const kind = useSubjectKind();
     const nav = useNavigation<BottomTabNavigationProp<TabParamList, "Inbox">>();
-    const inbox = useInbox();
     const [openId, setOpenId] = useState<string | null>(null);
     const [composing, setComposing] = useState<string | null>(null);
     const [sentTo, setSentTo] = useState<string | null>(null);
@@ -155,6 +150,7 @@ function Messages() {
             <ThreadView
                 key={open.id}
                 thread={open}
+                drafts={inbox.drafts}
                 onBack={() => {
                     setOpenId(null);
                 }}
@@ -242,7 +238,11 @@ function Messages() {
             {tablet ? (
                 <SplitView
                     list={list}
-                    detail={open !== null ? <ThreadView key={open.id} thread={open} /> : null}
+                    detail={
+                        open !== null ? (
+                            <ThreadView key={open.id} thread={open} drafts={inbox.drafts} />
+                        ) : null
+                    }
                     icon="inbox"
                     placeholder={inbox.load.hasData ? s.selectThread : null}
                 />
@@ -270,18 +270,24 @@ function Messages() {
     );
 }
 
-function ThreadView({ thread, onBack }: { thread: InboxThread; onBack?: () => void }) {
+function ThreadView({
+    thread,
+    drafts,
+    onBack,
+}: {
+    thread: InboxThread;
+    drafts: MessageDrafts;
+    onBack?: () => void;
+}) {
     const conversation = useConversation(api, thread);
-    const composer = useThreadComposer(api, thread);
+    const composer = useThreadComposer(api, thread.client_id, drafts);
     useMarkThreadRead(api, thread);
     const scroll = useRef<ScrollView>(null);
     const newest = conversation.days.at(-1)?.items.at(-1)?.id;
     const scrolledTo = useRef<string | undefined>(undefined);
+    const atEnd = useRef(true);
     return (
-        <KeyboardAvoidingView
-            style={styles.screen}
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
+        <KeyboardRoom>
             <View style={styles.threadHead}>
                 {onBack !== undefined ? (
                     <IconButton icon="chevronLeft" label={s.back} onPress={onBack} />
@@ -314,6 +320,15 @@ function ThreadView({ thread, onBack }: { thread: InboxThread; onBack?: () => vo
                 ref={scroll}
                 style={styles.flex}
                 contentContainerStyle={styles.messages}
+                scrollEventThrottle={100}
+                onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+                    atEnd.current =
+                        contentOffset.y + layoutMeasurement.height >= contentSize.height - 24;
+                }}
+                // the keyboard takes half the conversation; its newest message stays in view
+                onLayout={() => {
+                    if (atEnd.current) scroll.current?.scrollToEnd({ animated: false });
+                }}
                 onContentSizeChange={() => {
                     if (scrolledTo.current === newest) return;
                     scrolledTo.current = newest;
@@ -358,9 +373,7 @@ function ThreadView({ thread, onBack }: { thread: InboxThread; onBack?: () => vo
                         label={s.quickReplies}
                         options={quickReplies()}
                         value={null}
-                        onChange={(k) => {
-                            composer.setBody(quickReplies().find((q) => q.key === k)?.text ?? "");
-                        }}
+                        onChange={composer.quickReply}
                     />
                 )}
                 <TextField
@@ -393,7 +406,7 @@ function ThreadView({ thread, onBack }: { thread: InboxThread; onBack?: () => vo
                     </Text>
                 ) : null}
             </View>
-        </KeyboardAvoidingView>
+        </KeyboardRoom>
     );
 }
 

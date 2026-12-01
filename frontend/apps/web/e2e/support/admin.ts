@@ -1,6 +1,7 @@
+import { randomInt } from "node:crypto";
 import { strings } from "@clientbridge/app-core/public";
 import { type Browser, type Page, expect } from "@playwright/test";
-import { runUrl } from "@clientbridge/config/e2e/run";
+import { runNamespace, runUrl } from "@clientbridge/config/e2e/run";
 import { bookingApi } from "./bookings";
 
 export const ADMIN = runUrl("VITE_ADMIN_URL");
@@ -36,5 +37,18 @@ export async function setEdition(page: Page, businessId: string, subject: string
     return page.request.post(`${bookingApi()}/admin/v1/businesses/${businessId}/edition`, {
         headers: { Origin: ADMIN },
         data: { subject },
+    });
+}
+
+/** A texting number in the run's namespace; its last line digits stay below the seed's 19x. */
+export function runPhone(): string {
+    const line = String(randomInt(0, 190)).padStart(3, "0");
+    return `+1${String(randomInt(200, 1000))}${runNamespace()}${line}`;
+}
+
+export async function assignNumber(page: Page, businessId: string, number: string | null) {
+    return page.request.post(`${bookingApi()}/admin/v1/businesses/${businessId}/sms`, {
+        headers: { Origin: ADMIN },
+        data: { number },
     });
 }

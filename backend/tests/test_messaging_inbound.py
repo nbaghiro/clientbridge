@@ -1,12 +1,15 @@
+import asyncio
 from datetime import timedelta
 from urllib.parse import urlencode
 
 import httpx
-from sqlalchemy import select, update
+import pytest
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
 from clientbridge.core.config import get_settings
+from clientbridge.core.db import SessionLocal
 from clientbridge.core.ids import new_id
 from clientbridge.integrations.twilio import twilio_signature
 from clientbridge.models.clients import Client, Consent
@@ -157,6 +160,33 @@ async def test_a_repeated_stop_or_a_start_from_a_number_never_stopped_records_no
     assert len(list(replies)) == 1
 
 
+async def test_two_stops_at_once_record_one(db: AsyncSession) -> None:
+    number = "+15145557432"
+    recorded = asyncio.Event()
+
+    async def first() -> bool:
+        async with SessionLocal() as session:
+            changed = await record_text_reply(session, BIZ, None, number, stop=True)
+            recorded.set()
+            await asyncio.sleep(0.2)
+            await session.commit()
+            return changed
+
+    async def second() -> bool:
+        await asyncio.wait_for(recorded.wait(), 5)
+        async with SessionLocal() as session:
+            changed = await record_text_reply(session, BIZ, None, number, stop=True)
+            await session.commit()
+            return changed
+
+    try:
+        assert await asyncio.gather(first(), second()) == [True, False]
+    finally:
+        async with SessionLocal() as cleanup:
+            await cleanup.execute(delete(Consent).where(Consent.phone == number))
+            await cleanup.commit()
+
+
 async def test_a_stop_follows_the_number_through_a_merge(
     api: httpx.AsyncClient, as_owner: httpx.AsyncClient, db: AsyncSession
 ) -> None:
@@ -243,6 +273,49 @@ async def test_a_redelivery_is_recorded_once(api: httpx.AsyncClient, db: AsyncSe
     assert len(msgs) == 1
     thread = (await db.execute(select(Thread).where(Thread.id == msgs[0].thread_id))).scalar_one()
     assert await unread_count(db, thread) == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "media", "stored"),
+    [
+        ("", "1", "(Sent an attachment that can't be shown here)"),
+        ("Look!", "2", "Look!\n(Sent 2 attachments that can't be shown here)"),
+        ("Look!", "0", "Look!"),
+        ("Look!", "many", "Look!"),
+    ],
+)
+async def test_a_picture_message_says_what_the_inbox_cannot_show(
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    push: FakePushSender,
+    body: str,
+    media: str,
+    stored: str,
+) -> None:
+    db.add(Device(id="dvt_media", business_id=BIZ, user_id="us_dev", token="T", platform="ios"))
+    await _client_with_phone(db)
+    ok(
+        await text_in(
+            api, {"From": PHONE, "Body": body, "MessageSid": "SM_media", "NumMedia": media}
+        )
+    )
+    msg = await _inbound(db, "SM_media")
+    assert msg is not None and msg.body == stored
+    [alert] = push.sent
+    assert alert.body == f"Message from Inbound Client: {' '.join(stored.split())}"
+
+
+async def test_a_nul_in_a_text_is_dropped(api: httpx.AsyncClient, db: AsyncSession) -> None:
+    await _client_with_phone(db)
+    ok(await text_in(api, {"From": PHONE, "Body": "on\0 my way", "MessageSid": "SM_nul"}))
+    msg = await _inbound(db, "SM_nul")
+    assert msg is not None and msg.body == "on my way"
+
+
+async def test_a_body_that_is_not_utf8_is_refused_unsigned(api: httpx.AsyncClient) -> None:
+    headers = {"content-type": "application/x-www-form-urlencoded"}
+    res = await api.post("/webhooks/sms", content=b"Body=\xff\xfe", headers=headers)
+    assert res.status_code == 401
 
 
 def _signed(data: dict[str, str], url: str | None = None) -> dict[str, str]:

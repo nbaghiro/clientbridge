@@ -6,10 +6,16 @@ name: Owner inbox surfaces
       id: "tab-inbox"
 - assertVisible: "Search name, pet or message"
 - takeScreenshot: messages
+# other flows' conversations can push this one under the tab bar
+- tapOn: "Search name, pet or message"
+- inputText: "Tremblay"
+- pressKey: Enter
 - tapOn: "Amélie Tremblay.*"
+# iOS counts what the conversation clips above its edge as visible
 - scrollUntilVisible:
       element: "Show earlier messages"
       direction: UP
+      centerElement: true
 - tapOn: "Show earlier messages"
 - scrollUntilVisible:
       element: "Welcome to Birchbark! Text us here any time about Bella."
@@ -20,6 +26,7 @@ name: Owner inbox surfaces
 - tapOn:
       text: "Inbox"
       below: "Messages"
+- tapOn: "Clear search"
 - assertVisible: "Search name, pet or message"
 - tapOn: "New"
 - assertVisible: "New message"

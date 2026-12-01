@@ -23,6 +23,9 @@ import {
     cancelScheduledBroadcast,
     clientOutreach,
     createContact,
+    deliveredTexts,
+    deliveryRows,
+    failNextText,
     headers,
     postInboundSms,
     scheduleBroadcast,
@@ -31,7 +34,8 @@ import {
 } from "./support/messaging";
 import { signIn, navigate } from "./support/session";
 import { csvRows } from "./support/reports";
-import { newBusiness, patchBusiness } from "./support/business";
+import { assignNumber, operatorConsole, runPhone } from "./support/admin";
+import { newBusiness, patchBusiness, textingNumber } from "./support/business";
 import { clientCommand, editClient, openClient } from "./support/clients";
 import { fictionalPhone, freshPhone, textsTo } from "./support/auth";
 import { randomUUID } from "node:crypto";
@@ -171,6 +175,7 @@ test("MSG-E2E-03 a message the provider refused keeps its draft and a retry send
 
 const ZONE = "America/Vancouver";
 const cedar = { email: runEmail("owner@cedarcoast.example"), password: "demo1234" };
+const diego = { email: runEmail("diego@birchbark.example"), password: "demo1234" };
 
 async function signedInContext(browser: Browser, origin: string, as?: typeof cedar) {
     const context = await browser.newContext({
@@ -190,10 +195,7 @@ async function openConversation(page: Page, contact: Contact, filter: "all" | "u
         .getByRole("button", { name: s.filters[filter], exact: true })
         .click();
     await page.getByRole("searchbox").fill(contact.name);
-    return page
-        .getByRole("navigation", { name: s.title, exact: true })
-        .getByRole("button")
-        .filter({ has: page.getByText(contact.name, { exact: true }) });
+    return conversationRow(page, contact);
 }
 
 test("MSG-E2E-10 a text sent from the composer and its signed reply share one thread, read on every device", async ({
@@ -506,10 +508,7 @@ test("MSG-E2E-13 staff message and read like everyone, while broadcasts, cancels
     expect(scheduled.status(), await scheduled.text()).toBe(200);
     const broadcast = (await scheduled.json()) as { id: string; status: string };
     expect(broadcast.status).toBe("scheduled");
-    const staff = await signedInContext(browser, origin, {
-        email: runEmail("diego@birchbark.example"),
-        password: "demo1234",
-    });
+    const staff = await signedInContext(browser, origin, diego);
     const admin = await signedInContext(browser, origin, {
         email: runEmail("admin@birchbark.example"),
         password: "demo1234",
@@ -616,6 +615,382 @@ test("MSG-E2E-13 staff message and read like everyone, while broadcasts, cancels
         await staff.context.close();
         await admin.context.close();
         await cedarOwner.context.close();
+    }
+});
+
+test("MSG-E2E-18 two devices' first texts to a client and the client's own first text share one thread", async ({
+    page,
+    browser,
+}) => {
+    await signIn(page);
+    const client = await messageFixture(page);
+    const other = await signedInContext(browser, new URL(page.url()).origin, diego);
+    try {
+        const devices = [
+            { page, body: "Maple is ready whenever you are." },
+            { page: other.page, body: "We close at five today." },
+        ];
+        // both texts are held until the second one leaves, so they reach the server together
+        let held = 0;
+        let release: () => void = () => undefined;
+        const together = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const statuses: number[] = [];
+        for (const device of devices) {
+            await device.page.route("**/v1/messages", async (route) => {
+                if (++held === devices.length) release();
+                await together;
+                const response = await route.fetch();
+                statuses.push(response.status());
+                await route.fulfill({ response });
+            });
+        }
+        const replying = together.then(() =>
+            postInboundSms(page.request, {
+                from: client.phone,
+                to: BIRCHBARK_SMS,
+                body: "Is she ready?",
+            }),
+        );
+        const dialogs = [];
+        for (const device of devices) {
+            const dialog = await composeMessage(device.page, client);
+            await dialog
+                .getByRole("textbox", { name: s.newMessageTitle, exact: true })
+                .fill(device.body);
+            dialogs.push(dialog);
+        }
+        for (const dialog of dialogs)
+            await dialog.getByRole("button", { name: s.sendMessage, exact: true }).click();
+        for (const dialog of dialogs) await expect(dialog).toBeHidden();
+        expect((await replying).response.status()).toBe(200);
+        expect(statuses).toEqual([200, 200]);
+
+        const outreach = await clientOutreach(client.id);
+        expect(outreach.threads.map((t) => t.client_id)).toEqual([client.id]);
+        expect(outreach.messages.map((m) => [m.direction, m.body, m.sent_by]).sort()).toEqual(
+            [
+                ["in", "Is she ready?", null],
+                ["out", "Maple is ready whenever you are.", demoId("us_dev")],
+                ["out", "We close at five today.", demoId("us_diego")],
+            ].sort(),
+        );
+        await expect
+            .poll(async () =>
+                (await deliveredTexts(page.request, client.phone)).map((text) => text.text).sort(),
+            )
+            .toEqual(devices.map((device) => device.body).sort());
+        for (const device of devices) {
+            const row = await openConversation(device.page, client, "all");
+            await row.click({ timeout: 60_000 });
+            const log = device.page.locator('[aria-live="polite"]');
+            for (const message of outreach.messages)
+                await expect(log.getByText(message.body ?? "", { exact: true })).toHaveCount(1);
+        }
+    } finally {
+        await other.context.close();
+    }
+});
+
+test("MSG-E2E-23 a text the carrier defers is retried once and arrives once, while one it never confirms is kept but not sent again", async ({
+    page,
+}) => {
+    test.setTimeout(300_000);
+    await signIn(page);
+    const lost = await messageFixture(page);
+    failNextText(lost.phone, "lose");
+    const unconfirmed = await composeMessage(page, lost);
+    await unconfirmed
+        .getByRole("textbox", { name: s.newMessageTitle, exact: true })
+        .fill(careMessage);
+    await unconfirmed.getByRole("button", { name: s.sendMessage, exact: true }).click();
+    await expect(unconfirmed.getByText(s.unconfirmed, { exact: true })).toBeVisible();
+    await expect(
+        unconfirmed.getByRole("textbox", { name: s.newMessageTitle, exact: true }),
+    ).toHaveValue(careMessage);
+    const ambiguous = await messageEvidence(lost.id);
+    expect(ambiguous.messages.map((m) => m.status)).toEqual(["failed"]);
+    expect(ambiguous.deliveries.map((d) => d.state)).toEqual(["ambiguous"]);
+    const arrived = await expectText(page.request, lost.phone);
+    await unconfirmed.getByRole("button", { name: s.cancel, exact: true }).click();
+
+    const deferred = await messageFixture(page);
+    failNextText(deferred.phone, "defer");
+    const dialog = await composeMessage(page, deferred);
+    await dialog.getByRole("textbox", { name: s.newMessageTitle, exact: true }).fill(careMessage);
+    await dialog.getByRole("button", { name: s.sendMessage, exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const waiting = await messageEvidence(deferred.id);
+    expect(waiting.messages.map((m) => m.status)).toEqual(["queued"]);
+    expect(waiting.deliveries.map((d) => d.state)).toEqual(["queued"]);
+    expect(await textsTo(page.request, deferred.phone)).toEqual([]);
+    await expectConversation(page, deferred, [s.thread.status.queued]);
+
+    // the worker sweeps once a minute, and a deferred text waits a minute first
+    await expect
+        .poll(async () => (await messageEvidence(deferred.id)).deliveries.map((d) => d.state), {
+            timeout: 180_000,
+        })
+        .toEqual(["accepted"]);
+    expect((await messageEvidence(deferred.id)).messages.map((m) => m.status)).toEqual(["sent"]);
+    await expectText(page.request, deferred.phone);
+    await expectConversation(page, deferred, [s.thread.status.sent]);
+    expect(await messageEvidence(lost.id)).toEqual(ambiguous);
+    expect(await expectText(page.request, lost.phone)).toBe(arrived);
+});
+
+// another case's conversation would be marked read by opening it, so a case moves to one of its own
+async function ownConversation(page: Page) {
+    const client = await messageFixture(page);
+    const { response } = await postInboundSms(page.request, {
+        from: client.phone,
+        to: BIRCHBARK_SMS,
+        body: "Are you open on Saturday?",
+    });
+    expect(response.status()).toBe(200);
+    return client;
+}
+
+function conversationRow(page: Page, client: { name: string }) {
+    return page
+        .getByRole("navigation", { name: s.title, exact: true })
+        .getByRole("button")
+        .filter({ has: page.getByText(client.name, { exact: true }) });
+}
+
+test("MSG-E2E-25 a refused first text keeps its draft and its reason in the conversation it opens, and drafts wait while staff move between conversations", async ({
+    page,
+}) => {
+    await signIn(page);
+    const client = await messageFixture(page);
+    const reply = page.getByRole("textbox", { name: s.replyPlaceholder, exact: true });
+    const send = page.getByRole("button", { name: s.send, exact: true });
+    const log = page.locator('[aria-live="polite"]');
+    const refused = fictionalPhone();
+    await renumber(page, client, refused);
+    await page.goto(`/inbox?open=${client.id}`);
+    await expect(page.getByText(s.noMessagesYet(client.name), { exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
+    await reply.fill(careMessage);
+    await send.click();
+    await expect(page.getByText(s.notDelivered, { exact: true })).toBeVisible();
+    await expect(log.getByText(careMessage, { exact: true })).toBeVisible();
+    await expect(page.getByText(s.notDelivered, { exact: true })).toBeVisible();
+    await expect(reply).toHaveValue(careMessage);
+
+    await renumber(page, client, client.phone);
+    await send.click();
+    await expect(reply).toHaveValue("");
+    await expect(page.getByText(s.notDelivered, { exact: true })).toHaveCount(0);
+    expect((await messageEvidence(client.id)).messages.map((m) => m.status)).toEqual([
+        "failed",
+        "sent",
+    ]);
+    await expectText(page.request, client.phone);
+    expect(await textsTo(page.request, refused)).toEqual([]);
+
+    const typed = "Maple's harness is at the front desk.";
+    const [canned] = s.quickReplyOptions;
+    await reply.fill(typed);
+    await page.getByRole("button", { name: canned.label, exact: true }).click();
+    const both = `${typed} ${canned.text}`;
+    await expect(reply).toHaveValue(both);
+    const other = await ownConversation(page);
+    await conversationRow(page, other).click({ timeout: 60_000 });
+    await expect(reply).toHaveValue("");
+    await conversationRow(page, client).click({ timeout: 60_000 });
+    await expect(reply).toHaveValue(both);
+});
+
+test("MSG-E2E-28 a text still sending when staff leave its conversation shows there when they return, with its failure, the words added to it and a warning when it wasn't confirmed", async ({
+    page,
+}) => {
+    await signIn(page);
+    const client = await ownConversation(page);
+    const other = await ownConversation(page);
+    await (await openConversation(page, client, "all")).click({ timeout: 60_000 });
+    await page.getByRole("searchbox").fill("");
+    const reply = page.getByRole("textbox", { name: s.replyPlaceholder, exact: true });
+    const send = page.getByRole("button", { name: s.send, exact: true });
+    const sending = page.getByRole("button", { name: s.sending, exact: true });
+    const leaveAndReturn = async () => {
+        await conversationRow(page, other).click({ timeout: 60_000 });
+        await expect(reply).toHaveValue("");
+        await conversationRow(page, client).click();
+    };
+    // the first request is held, then lost before it reaches the server; the rest go through
+    let drop: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+        drop = resolve;
+    });
+    await page.route(
+        "**/v1/messages",
+        async (route) => {
+            await held;
+            await route.abort("connectionreset");
+        },
+        { times: 1 },
+    );
+    await reply.fill(careMessage);
+    await send.click();
+    await leaveAndReturn();
+    await expect(reply).toHaveValue(careMessage);
+    await expect(sending).toBeVisible();
+    drop();
+    await expect(page.getByText(s.sendError, { exact: true })).toBeVisible();
+    await expect(reply).toHaveValue(careMessage);
+
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+    });
+    await page.route(
+        "**/v1/messages",
+        async (route) => {
+            const response = await route.fetch();
+            await answered;
+            await route.fulfill({ response });
+        },
+        { times: 1 },
+    );
+    await send.click();
+    await reply.fill(`${careMessage} Bring the leash.`);
+    answer();
+    await expect(reply).toHaveValue("Bring the leash.");
+    await expectText(page.request, client.phone);
+
+    failNextText(client.phone, "lose");
+    await send.click();
+    await expect(page.getByText(s.unconfirmed, { exact: true })).toBeVisible();
+    await leaveAndReturn();
+    await expect(reply).toHaveValue("Bring the leash.");
+    await expect(page.getByText(s.unconfirmed, { exact: true })).toBeVisible();
+    expect(
+        (await messageEvidence(client.id)).messages
+            .filter((m) => m.direction === "out")
+            .map((m) => [m.body, m.status]),
+    ).toEqual([
+        [careMessage, "sent"],
+        ["Bring the leash.", "failed"],
+    ]);
+    await expect
+        .poll(async () =>
+            (await deliveredTexts(page.request, client.phone)).map((text) => text.text).sort(),
+        )
+        .toEqual(["Bring the leash.", careMessage].sort());
+});
+
+test("MSG-E2E-26 the contact panel tells texts from offers through a STOP and a START, and a picture message says what can't be shown", async ({
+    page,
+}) => {
+    await signIn(page);
+    const contact = await createContact(page, { consent: true });
+    const text = (body: string, media?: number) =>
+        postInboundSms(page.request, {
+            from: contact.phone,
+            to: BIRCHBARK_SMS,
+            body,
+            ...(media === undefined ? {} : { media }),
+        });
+    expect((await text("Here's Maple", 2)).response.status()).toBe(200);
+    const row = await openConversation(page, contact, "all");
+    await row.click({ timeout: 60_000 });
+    await expect(
+        page
+            .locator('[aria-live="polite"]')
+            .getByText("Here's Maple\n(Sent 2 attachments that can't be shown here)"),
+    ).toBeVisible();
+    const panel = page.getByRole("complementary", { name: s.details, exact: true });
+    const standing = (label: string) =>
+        panel.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) });
+    const expectStanding = async (texts: string, offers: string) => {
+        await expect(standing(s.consentTexts)).toContainText(texts, { timeout: 30_000 });
+        await expect(standing(s.consentOffers)).toContainText(offers);
+    };
+    await expectStanding(s.textsState.on, s.consentState.express);
+
+    expect((await text("STOP")).response.status()).toBe(200);
+    await expectStanding(s.textsState.off, s.consentState.opted_out);
+    const blocked = await page.request.post(`${apiBase()}/v1/messages`, {
+        data: { client_id: contact.id, body: "Checking in" },
+        headers: headers(page),
+    });
+    expect(blocked.status()).toBe(409);
+    expect(await blocked.json()).toMatchObject({ error: "texts_stopped" });
+
+    expect((await text("START")).response.status()).toBe(200);
+    await expectStanding(s.textsState.on, s.consentState.opted_out);
+    const reply = page.getByRole("textbox", { name: s.replyPlaceholder, exact: true });
+    await reply.fill("Welcome back!");
+    await page.getByRole("button", { name: s.send, exact: true }).click();
+    await expect(reply).toHaveValue("");
+    expect(
+        (await clientOutreach(contact.id)).messages.map((m) => [m.direction, m.status, m.body]),
+    ).toEqual([
+        ["in", "read", "Here's Maple\n(Sent 2 attachments that can't be shown here)"],
+        ["in", "read", "STOP"],
+        ["in", "read", "START"],
+        ["out", "sent", "Welcome back!"],
+    ]);
+});
+
+test("MSG-E2E-27 a business texts only once an operator assigns it a number of its own, and only from that number", async ({
+    page,
+    browser,
+}) => {
+    test.setTimeout(240_000);
+    const business = await newBusiness(page, page.request, "texting-number");
+    const contact = await createContact(page);
+    await navigate(page, "/inbox");
+    await page.getByRole("button", { name: s.newMessageTitle, exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: s.clientLabel, exact: true }).fill(contact.name);
+    await page.locator(`[role="option"][data-value="${contact.id}"]`).click({ timeout: 60_000 });
+    const input = dialog.getByRole("textbox", { name: s.newMessageTitle, exact: true });
+    const send = dialog.getByRole("button", { name: s.sendMessage, exact: true });
+    await input.fill("Your first visit is booked.");
+    await send.click();
+    await expect(dialog.getByText(strings.api.noTextingNumber, { exact: true })).toBeVisible();
+    await expect(input).toHaveValue("Your first visit is booked.");
+    expect(await clientOutreach(contact.id)).toEqual({ threads: [], messages: [], consents: [] });
+
+    const number = runPhone();
+    const asOwner = await assignNumber(page, business.id, number);
+    expect(asOwner.status()).toBe(403);
+    const operatorPage = await operatorConsole(browser, "console");
+    try {
+        const taken = await assignNumber(operatorPage, business.id, BIRCHBARK_SMS);
+        expect(taken.status()).toBe(409);
+        expect(await taken.json()).toMatchObject({ error: "sms_number_unavailable" });
+        const assigned = await assignNumber(operatorPage, business.id, number);
+        expect(assigned.status(), await assigned.text()).toBe(200);
+        expect(await assigned.json()).toMatchObject({ sms_number: number });
+
+        await send.click();
+        await expect(dialog).toBeHidden();
+        const [message, ...more] = (await clientOutreach(contact.id)).messages;
+        expect(more).toEqual([]);
+        expect(message).toMatchObject({ status: "sent", body: "Your first visit is booked." });
+        expect(await deliveryRows(`message:${message?.id ?? ""}`)).toEqual([
+            expect.objectContaining({ state: "accepted", from_number: number }),
+        ]);
+        const inbound = (to: string, body: string) =>
+            postInboundSms(page.request, { from: contact.phone, to, body });
+        await inbound(number, "Thanks, see you then");
+        await inbound(BIRCHBARK_SMS, "Wrong business");
+        const unassigned = await assignNumber(operatorPage, business.id, null);
+        expect(unassigned.status(), await unassigned.text()).toBe(200);
+        await inbound(number, "Anyone there?");
+        expect(
+            (await clientOutreach(contact.id)).messages.map((m) => [m.direction, m.body]),
+        ).toEqual([
+            ["out", "Your first visit is booked."],
+            ["in", "Thanks, see you then"],
+        ]);
+    } finally {
+        await operatorPage.context().close();
     }
 });
 
@@ -814,12 +1189,12 @@ test("MSG-E2E-19 a no to offers shows with its date, a STOP stays with its numbe
     expect(of("", stranger)).toEqual([[stranger, "withdrawn", "reply"]]);
 });
 
-test("MSG-E2E-24 a business without a legal address or a way to reach it is told why its broadcast is refused", async ({
+test("MSG-E2E-24 a business without a legal address, a way to reach it or a texting number is told why its broadcast is refused", async ({
     page,
 }) => {
     test.setTimeout(240_000);
     const b = strings.broadcasts;
-    await newBusiness(page, page.request, "broadcast-identity");
+    const business = await newBusiness(page, page.request, "broadcast-identity");
     const tag = `first-${randomUUID().slice(0, 6)}`;
     await createContact(page, { consent: true, tags: [tag] });
     await navigate(page, "/inbox?segment=broadcasts");
@@ -861,6 +1236,12 @@ test("MSG-E2E-24 a business without a legal address or a way to reach it is told
     await expect(composer.getByText(strings.api.broadcastContactMissing)).toBeVisible();
     const contact = await patchBusiness(page, { legal_phone: "+16045550120" });
     expect(contact.status(), await contact.text()).toBe(200);
+
+    const noNumber = await send();
+    expect(noNumber.status()).toBe(409);
+    expect(await noNumber.json()).toMatchObject({ error: "sms_unassigned" });
+    await expect(composer.getByText(strings.api.noTextingNumber)).toBeVisible();
+    await textingNumber(business.id);
 
     const accepted = await send();
     expect(accepted.status(), await accepted.text()).toBe(200);

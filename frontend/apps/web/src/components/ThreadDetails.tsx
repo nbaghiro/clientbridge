@@ -7,6 +7,7 @@ import {
     consentDetail,
     consentLabel,
     strings,
+    textsLabel,
     useBusinessZone,
     useConversation,
     usePeoplePhotos,
@@ -47,6 +48,7 @@ export function ContextPanel({
     const client = conversation.client;
     const balance = client?.balance_cents ?? 0;
     const manager = canManagePayments(useRole());
+    const texts = textsLabel(client, thread.textsOff);
     const consent = consentLabel(conversation.consent);
     const consentInfo = consentDetail(conversation.consent, zone);
     return (
@@ -120,9 +122,17 @@ export function ContextPanel({
                     {s.consentTitle}
                 </h3>
                 <ul className="divide-y divide-line-soft rounded-md border border-line">
+                    {texts !== null ? (
+                        <li className="flex items-start justify-between gap-3 px-3 py-2.5">
+                            <div className="text-sm font-medium text-ink">{s.consentTexts}</div>
+                            <span className="shrink-0">
+                                <Badge label={texts.label} intent={texts.intent} />
+                            </span>
+                        </li>
+                    ) : null}
                     <li className="flex items-start justify-between gap-3 px-3 py-2.5">
                         <div className="min-w-0">
-                            <div className="text-sm font-medium text-ink">{s.consentTexts}</div>
+                            <div className="text-sm font-medium text-ink">{s.consentOffers}</div>
                             {consentInfo !== null ? (
                                 <div className="text-xs text-muted">{consentInfo}</div>
                             ) : null}

@@ -78,7 +78,6 @@ import {
     Image,
     KeyboardAvoidingView,
     Linking,
-    Platform,
     ScrollView,
     StyleSheet,
     Text,
@@ -1245,7 +1244,7 @@ export function BookingComposerSheet({
         <KeyboardAvoidingView
             pointerEvents="box-none"
             style={side ? styles.sideWrap : styles.dockWrap}
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
+            behavior="padding"
         >
             <View style={side ? styles.side : [styles.dock, expanded && styles.dockOpen]}>
                 <View style={styles.dockHead}>

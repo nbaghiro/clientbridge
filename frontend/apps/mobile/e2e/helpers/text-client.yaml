@@ -1,0 +1,27 @@
+appId: ${APP_ID}
+---
+- tapOn: "New"
+# iOS names the picker by its field's label, which it shares with the label itself; Android by its placeholder
+- runFlow:
+      when:
+          platform: iOS
+      commands:
+          - tapOn:
+                text: "To"
+                index: 1
+- runFlow:
+      when:
+          platform: Android
+      commands:
+          - tapOn: "Choose a client"
+- extendedWaitUntil:
+      visible: ${".*" + NAME}
+      timeout: 60000
+- tapOn: ${".*" + NAME}
+- tapOn: ".*Write your message"
+- inputText: ${BODY}
+# the sheet's title puts the keyboard away, which covers the sheet's buttons on Android
+- tapOn:
+      text: "New message"
+      index: 0
+- tapOn: "Send message"

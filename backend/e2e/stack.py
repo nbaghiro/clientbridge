@@ -23,6 +23,7 @@ from arq.connections import RedisSettings, create_pool
 from clientbridge.core.config import Settings
 from e2e import tier
 from e2e.builds import ensure_builds
+from e2e.carrier import carrier
 from e2e.tier import ROOT
 
 WORKER_SETTINGS = "clientbridge.tasks.worker.WorkerSettings"
@@ -298,6 +299,9 @@ class Stack:
                 "CI": "1",
             }
         )
+        faults = self.directory / "carrier"
+        self.env["SMTP_URL"] = processes.enter_context(carrier(faults))
+        self.env["E2E_CARRIER_FAULTS"] = str(faults)
         flush_redis(self.lease.redis_url)
         self.lease.register(self.api, keys=self.env.get("POWERSYNC_USE_RS256") == "true")
         self.seed(log)

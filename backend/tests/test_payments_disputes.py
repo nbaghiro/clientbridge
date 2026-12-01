@@ -514,6 +514,40 @@ async def test_a_pending_refund_a_dispute_canceled_tells_staff_and_texts_nobody(
     assert preview.json()["blocked"] == "payment_disputed"
 
 
+async def test_a_dispute_lost_after_it_canceled_a_refund_unwinds_the_sale_once(
+    as_owner: httpx.AsyncClient, api: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    inv_id, pay_id = await _paid_invoice(as_owner, db)
+    pi = await _intent(db, pay_id)
+    loss = await _loss(db)
+    refund = {"id": "re_dsp_lost", "payment_intent": pi, "amount": 1000, "status": "succeeded"}
+    created = {"id": "evt_dsp_lost_new", "type": "refund.created", "data": {"object": refund}}
+    canceled = {
+        **refund,
+        "status": "failed",
+        "failure_reason": "charge_for_pending_refund_disputed",
+    }
+    failed = {"id": "evt_dsp_lost_fail", "type": "refund.failed", "data": {"object": canceled}}
+    pulled = [{"id": "txn_dsp_lost_out", "amount": -11200, "fee": 1500, "net": -12700}]
+    events = [
+        json.dumps(created),
+        _dispute("evt_dsp_lost_open", pi, "needs_response", 11200, "created", pulled, "du_dsp_l"),
+        json.dumps(failed),
+        _dispute("evt_dsp_lost_lost", pi, "lost", 11200, "closed", pulled, "du_dsp_l"),
+    ]
+    for event in events:
+        assert (await api.post("/webhooks/stripe", content=event, headers=GOOD)).status_code == 200
+    row = await db.scalar(select(Payment).where(Payment.provider_ref == "re_dsp_lost"))
+    assert row is not None and row.status == "canceled"
+    # the canceled refund came back, so the dispute takes the whole sale and nothing is lost twice
+    for category in ("revenue", "tax", "receivable"):
+        assert (category, await _invoice_net(db, inv_id, category)) == (category, 0)
+    assert await _loss(db) == loss
+    again = await api.post("/webhooks/stripe", content=events[-1], headers=GOOD)
+    assert again.status_code == 200
+    assert await _loss(db) == loss
+
+
 async def test_a_won_dispute_lets_the_refund_it_canceled_be_made_again(
     as_owner: httpx.AsyncClient, api: httpx.AsyncClient, db: AsyncSession
 ) -> None:

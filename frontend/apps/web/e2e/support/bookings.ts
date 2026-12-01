@@ -9,7 +9,7 @@ import {
     strings,
 } from "@clientbridge/app-core/public";
 import { demoPerson } from "@clientbridge/config/e2e/demo";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { freshPhone } from "./auth";
 import { select } from "./db";
@@ -273,4 +273,44 @@ export async function cancelOwnedBooking(page: Page, bookingId: string): Promise
     });
     expect(response.status(), await response.text()).toBe(200);
     expect(await response.json()).toMatchObject({ id: bookingId, status: "canceled" });
+}
+
+/** Drags a calendar card down by `rows` of its own height once the calendar has stopped moving it. */
+export async function dragCard(page: Page, card: Locator, rows: number): Promise<void> {
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toBeInViewport();
+    await expect
+        .poll(() =>
+            card.evaluate(
+                (el) =>
+                    new Promise<boolean>((resolve) => {
+                        const before = el.getBoundingClientRect();
+                        requestAnimationFrame(() => {
+                            requestAnimationFrame(() => {
+                                const after = el.getBoundingClientRect();
+                                resolve(
+                                    before.x === after.x &&
+                                        before.y === after.y &&
+                                        before.width === after.width &&
+                                        before.height === after.height,
+                                );
+                            });
+                        });
+                    }),
+            ),
+        )
+        .toBe(true);
+    const box = await card.boundingBox();
+    if (box === null) throw new Error("the card isn't on the calendar");
+    // a third of the way down stays clear of the resize handle at the card's foot
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 3];
+    const onCard = await card.evaluate(
+        (el, [px, py]) => el.contains(document.elementFromPoint(px, py)),
+        [x, y] as const,
+    );
+    expect(onCard, "the drag starts on the card, not on the empty grid").toBe(true);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + rows * box.height, { steps: 8 });
+    await page.mouse.up();
 }

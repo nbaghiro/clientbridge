@@ -159,9 +159,18 @@ async def undo_booking_check_in(
 
 @router.post("/{booking_id}/depart", response_model=BookingOut)
 async def depart_for_booking(
-    booking_id: str, principal: CurrentPrincipal, db: DbSession, gateway: GatewayDep
+    booking_id: str,
+    principal: CurrentPrincipal,
+    db: DbSession,
+    gateway: GatewayDep,
+    email: EmailDep,
+    sms: SmsDep,
+    push: PushDep,
+    jobs: JobsDep,
 ) -> BookingOut:
-    return await BookingService(db, principal, gateway).depart(booking_id)
+    result = await BookingService(db, principal, gateway).depart(booking_id)
+    await send_queued(db, email, sms, push, jobs)
+    return result
 
 
 @router.post("/{booking_id}/deposit", response_model=DepositOut)

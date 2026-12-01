@@ -191,6 +191,9 @@
     "api.textsStopped": {
         "message": "[Ţĥîš çļîéñţ ŕéþļîéð ŠŢÖÞ, šö ţĥéý çåñ’ţ ƀé ţéẋţéð. Çöþý ţĥé ļîñķ åñð šĥåŕé îţ åñöţĥéŕ ŵåý. one two three four five six]"
     },
+    "api.noTextingNumber": {
+        "message": "[Ýöûŕ ƀûšîñéšš ðöéšñ'ţ ĥåṽé å ţéẋţîñĝ ñûɱƀéŕ ýéţ, šö ñöţĥîñĝ ŵåš šéñţ. Çöñţåçţ šûþþöŕţ ţö ĝéţ öñé. one two three four five six]"
+    },
     "api.numberStopped": {
         "message": "[Ţĥîš ñûɱƀéŕ ŕéþļîéð ŠŢÖÞ. Ţéẋţš çöɱé ƀåçķ öñ öñļý ŵĥéñ îţ ŕéþļîéš ŠŢÅŔŢ. one two three four five]"
     },
@@ -6501,7 +6504,7 @@
         "message": "[Šéñðîñĝ one]"
     },
     "messaging.smsCount": {
-        "message": "[{chars, number} çĥåŕåçţéŕš · {segments,plural,one{# ţéẋţ} other{# ţéẋţš}} one two]"
+        "message": "[{chars,plural,one{# çĥåŕåçţéŕ} other{# çĥåŕåçţéŕš}} · {segments,plural,one{# ţéẋţ} other{# ţéẋţš}} one two three]"
     },
     "messaging.quickReplies": {
         "message": "[Ǫûîçķ ŕéþļîéš one two]"
@@ -6566,6 +6569,18 @@
     "messaging.consentTexts": {
         "message": "[Ţéẋţš one]"
     },
+    "messaging.consentOffers": {
+        "message": "[Ñéŵš åñð öƒƒéŕš one two]"
+    },
+    "messaging.textsState.on": {
+        "message": "[Öñ one]"
+    },
+    "messaging.textsState.off": {
+        "message": "[Öƒƒ one]"
+    },
+    "messaging.textsState.noNumber": {
+        "message": "[Ñö ɱöƀîļé ñûɱƀéŕ one two]"
+    },
     "messaging.consentState.express": {
         "message": "[Åĝŕééð one]"
     },
@@ -6601,6 +6616,12 @@
     },
     "messaging.notDelivered": {
         "message": "[Ýöûŕ ɱéššåĝé ŵåšñ'ţ ðéļîṽéŕéð. Îţ'š šţîļļ ĥéŕé, šö ýöû çåñ ţŕý åĝåîñ. one two three four five]"
+    },
+    "messaging.unconfirmed": {
+        "message": "[Ŵé çöûļðñ'ţ çöñƒîŕɱ ţĥîš ţéẋţ ŵéñţ öûţ. Çĥéçķ ŵîţĥ ţĥéɱ ƀéƒöŕé ýöû šéñð îţ åĝåîñ. one two three four five]"
+    },
+    "messaging.editedWhileSending": {
+        "message": "[Ýöûŕ ţéẋţ ŵåš šéñţ. Ţĥé ƀöẋ ñöŵ ĥöļðš ŵĥåţ ýöû çĥåñĝéð ŵĥîļé îţ ŵåš šéñðîñĝ, šö çĥéçķ îţ ƀéƒöŕé ýöû šéñð åĝåîñ. one two three four five six seven]"
     },
     "broadcasts.subtitle": {
         "message": "[Šéñð ñéŵš åñð öƒƒéŕš ţö çļîéñţš ŵĥö åĝŕééð ţö ĥéåŕ ƒŕöɱ ýöû. one two three four]"
@@ -6759,7 +6780,7 @@
         "message": "[Šţéþ {n, number} öƒ {total, number} one]"
     },
     "broadcasts.smsCount": {
-        "message": "[{chars, number} çĥåŕåçţéŕš · {segments,plural,one{# ţéẋţ} other{# ţéẋţš}} one two]"
+        "message": "[{chars,plural,one{# çĥåŕåçţéŕ} other{# çĥåŕåçţéŕš}} · {segments,plural,one{# ţéẋţ} other{# ţéẋţš}} one two three]"
     },
     "broadcasts.errors.nameRequired": {
         "message": "[Ĝîṽé ţĥé ƀŕöåðçåšţ å ñåɱé. one two three]"

@@ -1,4 +1,4 @@
-import { formatMoney, formatPhone, strings } from "@clientbridge/app-core/public";
+import { formatMoney, strings } from "@clientbridge/app-core/public";
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { paymentEvidence } from "./support/evidence";
 import {
@@ -10,43 +10,38 @@ import {
     saveDocument,
 } from "./support/billing";
 import { textInbox, textsTo } from "./support/auth";
-import { deliveredTexts } from "./support/messaging";
-import { signIn } from "./support/session";
+import { bookFreeVisit, createBookingFixture, dragCard } from "./support/bookings";
+import { sendToClient } from "./support/documents";
+import { type Preview, deliveredTexts, expectDelivered, expectPreview } from "./support/messaging";
+import { movePickup, paidPickupOrder } from "./support/pos";
+import { navigate, signIn } from "./support/session";
+import { apiCall } from "./support/visit";
 import { runEmail } from "@clientbridge/config/e2e/run";
 
-interface Preview {
-    recipient: string | null;
-    text: { to: string; body: string } | null;
+const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function reviewDialog(page: Page): Locator {
+    return page.getByRole("dialog").filter({
+        has: page.getByRole("heading", { name: strings.previews.title, exact: true }),
+    });
 }
 
-const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function previewLoaded(page: Page, path: string) {
+    return page.waitForResponse(
+        (response) =>
+            new URL(response.url()).pathname === path && response.request().method() === "GET",
+    );
+}
 
 async function reviewSend(
     page: Page,
     action: string,
     previewPath: string,
 ): Promise<{ review: Locator; preview: Preview }> {
-    const loaded = page.waitForResponse(
-        (response) =>
-            new URL(response.url()).pathname === previewPath &&
-            response.request().method() === "GET",
-    );
+    const loaded = previewLoaded(page, previewPath);
     await page.getByRole("button", { name: action, exact: true }).click();
-    const response = await loaded;
-    expect(response.status(), await response.text()).toBe(200);
-    const preview = (await response.json()) as Preview;
-    const review = page.getByRole("dialog").filter({
-        has: page.getByRole("heading", { name: strings.previews.title, exact: true }),
-    });
-    const text = preview.text;
-    if (text === null) throw new Error("The preview shows no text");
-    await expect(review.getByText(strings.ui.review.to(preview.recipient ?? ""))).toBeVisible();
-    await expect(
-        review.getByText(strings.ui.review.textTo(formatPhone(text.to)), { exact: true }),
-    ).toBeVisible();
-    for (const line of text.body.split("\n").filter((part) => part.trim() !== ""))
-        await expect(review).toContainText(line);
-    return { review, preview };
+    const review = reviewDialog(page);
+    return { review, preview: await expectPreview(review, await loaded) };
 }
 
 test("BILL-DOC-04 the send preview shows word for word the invoice and reminder texts that arrive", async ({
@@ -231,6 +226,127 @@ test("BILL-DOC-20 a lost estimate send response reads as unconfirmed, then shows
     await testInfo.attach("estimate-send", {
         body: JSON.stringify({ keys, committed, delivered }),
         contentType: "application/json",
+    });
+});
+
+test("MSG-E2E-22 the ready, moved, form and contract previews each match the text that arrives, word for word", async ({
+    page,
+}) => {
+    test.setTimeout(240_000);
+    await signIn(page);
+    await test.step("an order is ready", async () => {
+        const d = strings.pos.desk;
+        const { order, client } = await paidPickupOrder(page);
+        await movePickup(page, order, "preparing");
+        await navigate(page, "/payments/sales?view=history");
+        await page.getByRole("searchbox", { name: d.historySearch, exact: true }).fill(client.name);
+        await page
+            .getByRole("button")
+            .filter({ hasText: client.name })
+            .first()
+            .click({ timeout: 60_000 });
+        const { review, preview } = await reviewSend(
+            page,
+            d.markReady,
+            `/v1/previews/orders/${order}/ready`,
+        );
+        expect(preview.text?.to).toBe(client.phone);
+        expect(await textsTo(page.request, client.phone)).toEqual([]);
+        await review.getByRole("button", { name: strings.previews.send, exact: true }).click();
+        await expectDelivered(page.request, preview);
+    });
+    await test.step("a visit dragged to another time", async () => {
+        const b = strings.bookings;
+        const fixture = await createBookingFixture(page);
+        // past the days the seed and the other cases book this member on
+        const visit = await bookFreeVisit(page, fixture, fixture.staffId, [44, 45, 46, 47, 48]);
+        await navigate(page, `/schedule?open=${visit.id}`);
+        const panel = page.getByRole("heading", { name: fixture.clientName, exact: true });
+        await expect(panel).toBeVisible({ timeout: 60_000 });
+        await page.getByRole("button", { name: b.close, exact: true }).click();
+        await expect(panel).toBeHidden();
+        const loaded = previewLoaded(page, `/v1/previews/bookings/${visit.id}/rescheduled`);
+        await dragCard(page, page.getByTestId(`event-${visit.id}`), 2);
+        const review = page.getByRole("dialog").filter({
+            has: page.getByRole("heading", {
+                name: b.review.moveTitle(fixture.clientName),
+                exact: true,
+            }),
+        });
+        const preview = await expectPreview(review, await loaded);
+        expect(preview.text?.to).toBe(fixture.clientPhone);
+        expect(await textsTo(page.request, fixture.clientPhone)).toEqual([]);
+        await review.getByRole("button", { name: b.review.moveAndTell, exact: true }).click();
+        await expectDelivered(page.request, preview);
+    });
+    await test.step("a form and a contract", async () => {
+        const client = await createDocumentClient(page);
+        const signer = await createDocumentClient(page);
+        const formName = `Coat history for ${client.name}`;
+        const contractName = `Grooming terms for ${signer.name}`;
+        await apiCall(
+            page,
+            "POST",
+            "/v1/forms",
+            {
+                name: formName,
+                send_on: "manual",
+                fields: [
+                    {
+                        input: "text",
+                        label: "Any matting?",
+                        required: false,
+                        options: [],
+                        help: null,
+                    },
+                ],
+            },
+            201,
+        );
+        await apiCall(
+            page,
+            "POST",
+            "/v1/contracts",
+            {
+                name: contractName,
+                body: "Please arrive ten minutes early.",
+            },
+            201,
+        );
+        await navigate(page, "/inbox?segment=forms");
+        const main = page.getByRole("main");
+        await main.getByText(formName, { exact: true }).click({ timeout: 60_000 });
+        const form = await sendToClient(page, strings.forms.send, "/v1/forms/send", client);
+        await expectDelivered(page.request, form.preview);
+        await navigate(page, "/inbox?segment=contracts");
+        await main.getByText(contractName, { exact: true }).click({ timeout: 60_000 });
+        const contract = await sendToClient(
+            page,
+            strings.contracts.send,
+            "/v1/contracts/send",
+            signer,
+        );
+        await expectDelivered(page.request, contract.preview);
+    });
+    await test.step("a member on the way to a site", async () => {
+        const northlight = runEmail("owner@northlight.example");
+        await page.context().clearCookies();
+        await signIn(page, { email: northlight, password: "demo1234" });
+        const fixture = await createBookingFixture(page, {}, northlight);
+        const visit = await bookFreeVisit(page, fixture, fixture.staffId, [23, 24, 25, 26, 27]);
+        await navigate(page, `/schedule?open=${visit.id}`);
+        await expect(
+            page.getByRole("heading", { name: fixture.clientName, exact: true }),
+        ).toBeVisible({ timeout: 60_000 });
+        const { review, preview } = await reviewSend(
+            page,
+            strings.bookings.departAction,
+            `/v1/previews/bookings/${visit.id}/departed`,
+        );
+        expect(preview.text?.to).toBe(fixture.clientPhone);
+        expect(await textsTo(page.request, fixture.clientPhone)).toEqual([]);
+        await review.getByRole("button", { name: strings.previews.send, exact: true }).click();
+        await expectDelivered(page.request, preview);
     });
 });
 

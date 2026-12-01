@@ -404,6 +404,16 @@ def inbound_message_alert_text(locale: str, client_name: str, body: str) -> str:
     return message(locale, "inbound_message.push", client=client_name, body=body)
 
 
+def inbound_message_text(locale: str, body: str, attachments: int) -> str:
+    """A client's words, naming any pictures or files the inbox can't show."""
+    if attachments == 0:
+        return body
+    note = plural(locale, "inbound_message.attachments", attachments)
+    if not body.strip():
+        return note
+    return message(locale, "inbound_message.with_attachments", body=body, note=note)
+
+
 def booking_moved_alert_text(locale: str, client_name: str, when: str) -> str:
     return message(locale, "booking_moved.push", client=client_name, when=when)
 

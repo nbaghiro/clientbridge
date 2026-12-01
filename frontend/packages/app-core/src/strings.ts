@@ -79,6 +79,7 @@ interface Strings {
         readonly paymentMethodInUse: string;
         readonly bankSetupInProgress: string;
         readonly textsStopped: string;
+        readonly noTextingNumber: string;
         readonly numberStopped: string;
         readonly padUnavailable: string;
         readonly padLinkUsed: string;
@@ -2338,6 +2339,12 @@ interface Strings {
         readonly settled: string;
         readonly consentTitle: string;
         readonly consentTexts: string;
+        readonly consentOffers: string;
+        readonly textsState: {
+            readonly on: string;
+            readonly off: string;
+            readonly noNumber: string;
+        } & Labels;
         readonly consentState: {
             readonly express: string;
             readonly implied: string;
@@ -2352,6 +2359,8 @@ interface Strings {
         readonly tooLong: (max: number, count: number) => string;
         readonly sendError: string;
         readonly notDelivered: string;
+        readonly unconfirmed: string;
+        readonly editedWhileSending: string;
     };
     readonly broadcasts: {
         readonly subtitle: string;

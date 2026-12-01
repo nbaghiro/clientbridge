@@ -8,8 +8,8 @@ from clientbridge.schemas.messaging import (
     BroadcastOut,
     BroadcastSend,
     ConversationPage,
-    MessageOut,
     MessageSend,
+    SentMessageOut,
     ThreadOut,
 )
 from clientbridge.services.deliveries import send_queued
@@ -18,7 +18,7 @@ from clientbridge.services.messaging import MessageService
 router = APIRouter(tags=["messaging"])
 
 
-@router.post("/messages", response_model=MessageOut)
+@router.post("/messages", response_model=SentMessageOut)
 async def send_message(
     body: MessageSend,
     principal: CurrentPrincipal,
@@ -28,7 +28,7 @@ async def send_message(
     push: PushDep,
     jobs: JobsDep,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
-) -> MessageOut:
+) -> SentMessageOut:
     service = MessageService(db, principal)
     sent = await service.send_message(body, idempotency_key)
     await send_queued(db, email, sms, push, jobs)

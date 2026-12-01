@@ -1,7 +1,14 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from clientbridge.core.mirrors import Mirror
 from clientbridge.models.messaging import (
@@ -15,7 +22,17 @@ from clientbridge.models.messaging import (
 )
 from clientbridge.schemas.clients import Tag
 
-TextBody = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+def _without_nul(value: object) -> object:
+    # Postgres text can't hold a NUL
+    return value.replace("\0", "") if isinstance(value, str) else value
+
+
+TextBody = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=1000),
+    BeforeValidator(_without_nul),
+]
 
 
 class MessageSend(Mirror):
@@ -36,6 +53,12 @@ class MessageOut(Mirror):
     direction: Direction
     body: str | None
     status: MessageStatus
+
+
+class SentMessageOut(MessageOut):
+    unconfirmed: bool = Field(
+        description="The provider's answer was lost, so a failed message may still have gone out"
+    )
 
 
 class ConversationMessage(Mirror):

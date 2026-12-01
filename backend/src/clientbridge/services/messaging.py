@@ -6,6 +6,7 @@ from datetime import datetime
 
 from pydantic import ValidationError
 from sqlalchemy import and_, func, literal, or_, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +14,7 @@ from clientbridge.core import clock
 from clientbridge.core.command import Command, run_command
 from clientbridge.core.db import is_duplicate
 from clientbridge.core.deps import Principal, assert_role
-from clientbridge.core.errors import Conflict, NotFound, Unprocessable
+from clientbridge.core.errors import AppError, Conflict, NotFound, Unprocessable
 from clientbridge.core.ids import new_id
 from clientbridge.core.locale import locale_for
 from clientbridge.core.phones import e164, same_phone
@@ -21,10 +22,10 @@ from clientbridge.core.scoping import scoped
 from clientbridge.core.zones import zone
 from clientbridge.integrations.expo import PushSender
 from clientbridge.integrations.resend import EmailSender
-from clientbridge.integrations.twilio import Sms, SmsSender
+from clientbridge.integrations.twilio import Sms, SmsSender, sender_number
 from clientbridge.models.business import Business, Staff
 from clientbridge.models.clients import Client
-from clientbridge.models.messaging import Broadcast, Message, Thread
+from clientbridge.models.messaging import Broadcast, Delivery, Message, Thread
 from clientbridge.models.platform import Audit, Webhook
 from clientbridge.models.scheduling import Booking
 from clientbridge.schemas.deliveries import SmsDelivery
@@ -36,6 +37,7 @@ from clientbridge.schemas.messaging import (
     ConversationPage,
     MessageOut,
     MessageSend,
+    SentMessageOut,
     ThreadOut,
 )
 from clientbridge.services.business import (
@@ -54,6 +56,7 @@ from clientbridge.services.consents import (
 from clientbridge.services.deliveries import delivery_key, enqueue, send_queued
 from clientbridge.services.notifications import (
     broadcast_text,
+    inbound_message_text,
     queued_notifier,
     visit_link,
     visit_note_body,
@@ -99,18 +102,17 @@ async def unread_count(db: AsyncSession, thread: Thread) -> int:
 
 
 async def open_thread(db: AsyncSession, business_id: str, client_id: str) -> Thread:
-    # one thread per client by unique constraint → reuse it
-    thread = (
-        await db.execute(scoped(Thread, business_id).where(Thread.client_id == client_id))
-    ).scalar_one_or_none()
+    """The client's one thread, opened by whichever first message gets there first."""
+    existing = scoped(Thread, business_id).where(Thread.client_id == client_id)
+    thread = await db.scalar(existing)
     if thread is not None:
         return thread
-    thread = Thread(
-        id=new_id("thread"), business_id=business_id, client_id=client_id, status="open"
+    await db.execute(
+        insert(Thread)
+        .values(id=new_id("thread"), business_id=business_id, client_id=client_id, status="open")
+        .on_conflict_do_nothing(constraint="uq_threads_client")
     )
-    db.add(thread)
-    await db.flush()
-    return thread
+    return (await db.execute(existing)).scalar_one()
 
 
 def client_number(client: Client) -> str | None:
@@ -173,8 +175,8 @@ async def _still_reachable(db: AsyncSession, broadcast: Broadcast, client_id: st
     return reachable[0][1] if reachable else None
 
 
-def require_broadcast_identity(business: Business) -> None:
-    """Every broadcast's sender needs a legal address and a public way to reach them (CASL)."""
+def require_broadcast_sender(business: Business) -> None:
+    """A broadcast's sender needs a legal address, a public contact (CASL) and a texting number."""
     try:
         postal_address(business)
     except Unprocessable as missing:
@@ -195,6 +197,7 @@ def require_broadcast_identity(business: Business) -> None:
             "add a business email, phone or website before sending a broadcast",
             code="broadcast_contact_missing",
         )
+    sender_number(business.sms_number)
 
 
 async def _claim_broadcast(db: AsyncSession, broadcast_id: str) -> Broadcast | None:
@@ -254,9 +257,9 @@ async def _send_broadcast(
         await db.commit()
         return False
     try:
-        require_broadcast_identity(business)
-    except Unprocessable:
-        _log.warning("broadcast %s waits for the business identity", broadcast.id)
+        require_broadcast_sender(business)
+    except AppError as missing:
+        _log.warning("broadcast %s waits for its sender: %s", broadcast.id, missing.code)
         await db.commit()
         return False
     try:
@@ -332,7 +335,13 @@ async def route_inbound_sms(db: AsyncSession, business_id: str, number: str) -> 
 
 
 async def process_inbound_sms(
-    db: AsyncSession, *, from_phone: str, to_phone: str, body: str, message_sid: str
+    db: AsyncSession,
+    *,
+    from_phone: str,
+    to_phone: str,
+    body: str,
+    message_sid: str,
+    attachments: int = 0,
 ) -> None:
     """Route a signed inbound SMS only within the destination number's business."""
     event_id = f"twilio_{message_sid}"
@@ -358,12 +367,13 @@ async def process_inbound_sms(
         )
     if client is not None:
         thread = await open_thread(db, client.business_id, client.id)
+        business = await db.get(Business, client.business_id)
         message = Message(
             id=new_id("message"),
             business_id=client.business_id,
             thread_id=thread.id,
             direction="in",
-            body=body,
+            body=inbound_message_text(locale_for(business=business), body, attachments),
             status="delivered",
             provider_ref=message_sid,
         )
@@ -439,32 +449,21 @@ class MessageService:
     async def send_message(
         self, data: MessageSend, idempotency_key: str | None = None
     ) -> MessageOut:
-        client = await self._client(data.client_id)
-        to = client_number(client)
-        if not to:
-            raise Unprocessable("client has no mobile number", code="no_mobile_number")
-        if await texts_stopped(self.db, self.biz, client.id):
-            raise Conflict("this client replied STOP, so texts to them are blocked")
-        business = await self.db.get(Business, self.biz)
-        if business is None:
-            raise NotFound("business not found")
-        locale = locale_for(business=business, client=client)
-        body = data.body
-        if data.booking_id is not None:
-            booking = (
-                await self.db.execute(
-                    scoped(Booking, self.biz, soft_delete=True).where(
-                        Booking.id == data.booking_id, Booking.client_id == client.id
-                    )
-                )
-            ).scalar_one_or_none()
-            if booking is None:
-                raise NotFound("booking not found")
-            link = visit_link(booking)
-            if link is not None:
-                body = visit_note_body(locale, data.body, link)
-
         async def run(cmd: Command) -> MessageOut:
+            # every refusal is inside the command, so a repeat of a sent text still answers as sent
+            client = await self._client(data.client_id)
+            to = client_number(client)
+            if not to:
+                raise Unprocessable("client has no mobile number", code="no_mobile_number")
+            business = await self.db.get(Business, self.biz)
+            if business is None:
+                raise NotFound("business not found")
+            if await texts_stopped(self.db, self.biz, client.id):
+                raise Conflict(
+                    "this client replied STOP, so texts to them are blocked", code="texts_stopped"
+                )
+            sender_number(business.sms_number)
+            body = await self._body(data, business, client)
             thread = await open_thread(self.db, self.biz, client.id)
             message = Message(
                 id=new_id("message"),
@@ -491,14 +490,39 @@ class MessageService:
             request=data,
         )
 
-    async def message(self, message_id: str) -> MessageOut:
+    async def _body(self, data: MessageSend, business: Business, client: Client) -> str:
+        """The words to send, with the visit page's link when the text is about one."""
+        if data.booking_id is None:
+            return data.body
+        booking = (
+            await self.db.execute(
+                scoped(Booking, self.biz, soft_delete=True).where(
+                    Booking.id == data.booking_id, Booking.client_id == client.id
+                )
+            )
+        ).scalar_one_or_none()
+        if booking is None:
+            raise NotFound("booking not found")
+        link = visit_link(booking)
+        if link is None:
+            return data.body
+        return visit_note_body(locale_for(business=business, client=client), data.body, link)
+
+    async def message(self, message_id: str) -> SentMessageOut:
         """The message as it stands now, after its delivery has had its first try."""
         message = (
             await self.db.execute(scoped(Message, self.biz).where(Message.id == message_id))
         ).scalar_one_or_none()
         if message is None:
             raise NotFound("message not found")
-        return _message_out(message)
+        delivery = await self.db.scalar(
+            scoped(Delivery, self.biz)
+            .with_only_columns(Delivery.state)
+            .where(Delivery.key == delivery_key("message", message.id))
+        )
+        return SentMessageOut(
+            **_message_out(message).model_dump(), unconfirmed=delivery == "ambiguous"
+        )
 
     async def send_broadcast(
         self, data: BroadcastSend, idempotency_key: str | None = None
@@ -510,7 +534,7 @@ class MessageService:
         business = await self.db.get(Business, self.biz)
         if business is None:
             raise NotFound("business not found")
-        require_broadcast_identity(business)
+        require_broadcast_sender(business)
         now = clock.now()
         requested = data.scheduled_at if data.scheduled_at and data.scheduled_at > now else now
         send_at = after_quiet_hours(requested, zone(business.timezone))

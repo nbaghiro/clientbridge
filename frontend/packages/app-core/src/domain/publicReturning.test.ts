@@ -276,7 +276,7 @@ it.each([
     ["codes_limited", 429, null, () => strings.api.tooManyRequests],
     ["invalid_phone", 422, null, () => strings.api.invalidPhone],
     ["invalid_request", 422, null, () => strings.api.invalidPhone],
-    ["sms_unassigned", 503, null, () => strings.publicReturning.textsUnavailable],
+    ["sms_unassigned", 409, null, () => strings.publicReturning.textsUnavailable],
     ["sms_failed", 502, null, () => strings.publicReturning.textsUnavailable],
     ["sms_refused", 422, null, () => strings.publicReturning.numberRefused],
     ["internal_error", 500, null, () => strings.publicReturning.requestError],

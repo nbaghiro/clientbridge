@@ -25,6 +25,7 @@ import httpx
 
 from clientbridge.core import clock
 from e2e import tier
+from e2e.carrier import fail_next
 from e2e.recordings import keep_recordings, recorded_flows, recording
 from e2e.results import (
     REQUIRED_CASES,
@@ -466,6 +467,13 @@ def run_native(
     def text_in(body: bytes) -> None:
         e2e_action("text-in", body.decode().split(" ", 1))
 
+    def text_fault(body: bytes) -> None:
+        phone, fault = body.decode().split()
+        fail_next(Path(stack.env["E2E_CARRIER_FAULTS"]), phone, fault)
+
+    def texting_number(body: bytes) -> None:
+        e2e_action("texting-number", [body.decode()])
+
     def billing(body: bytes) -> None:
         e2e_action("billing", body.decode().split())
 
@@ -522,6 +530,8 @@ def run_native(
                 "/client-photo": lambda body: e2e_action("client-photo", body.decode().split()),
                 "/tax-quarter": lambda body: e2e_action("tax-quarter", [body.decode()]),
                 "/text-in": text_in,
+                "/text-fault": text_fault,
+                "/texting-number": texting_number,
             },
             stack.directory / "control.log",
         ) as control,

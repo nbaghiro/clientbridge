@@ -90,6 +90,7 @@ export function Modal({
             animationType="fade"
             onRequestClose={onClose}
         >
+            {/* An Android dialog's own window already shrinks for the keyboard */}
             <KeyboardAvoidingView
                 style={styles.fill}
                 behavior={Platform.OS === "ios" ? "padding" : undefined}
