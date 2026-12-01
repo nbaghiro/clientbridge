@@ -105,6 +105,13 @@ async def public_receipt(token: str, db: DbSession, _: RateLimited) -> PublicRec
     return await PublicReceiptService(db).receipt(token)
 
 
+@receipt_router.get("/{token}/visits/{booking_id}", response_model=VisitReceipt)
+async def public_sale_visit_receipt(
+    token: str, booking_id: str, db: DbSession, _: RateLimited
+) -> VisitReceipt:
+    return await PublicReceiptService(db).visit_receipt(token, booking_id)
+
+
 estimate_router = APIRouter(prefix="/estimate", tags=["public-estimate"])
 
 

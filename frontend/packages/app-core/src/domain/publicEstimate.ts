@@ -6,13 +6,19 @@ import { strings } from "../strings";
 import type { DocTotalLine, PrintedDoc } from "../ui";
 import {
     type PostalParts,
-    discountReason,
+    discountTotals,
     docReference,
     longDate,
     printedDoc,
     publicAddressLines,
 } from "./printing";
-import { type PublicDocLine, type PublicDocTax, publicDocLines, publicDocTaxes } from "./publicPay";
+import {
+    type PublicDocLine,
+    type PublicDocTax,
+    publicDiscounts,
+    publicDocLines,
+    publicDocTaxes,
+} from "./publicPay";
 import { type PublicBrand, usePublicResource } from "./publicResource";
 import { failedCode, failureMessage, refusal } from "../api";
 
@@ -151,20 +157,13 @@ export function usePublicEstimatePage(
     const quoting = choice.length > 0 && quote === null;
     const shown = quote ?? data;
     const taxes = publicDocTaxes(shown?.taxes ?? []).filter((t) => t.cents !== 0);
-    const discount = shown?.discount_cents ?? 0;
+    const counted = (shown?.lines ?? []).filter((l) => !l.optional || l.selected);
     const totalCents = shown?.total_cents ?? 0;
     const totals: DocTotalLine[] = [
-        ...(discount > 0
-            ? [
-                  {
-                      key: "discount",
-                      label: strings.publicReceipt.discount,
-                      cents: discount,
-                      kind: "credit" as const,
-                      hint: discountReason(shown?.discount_reason) ?? undefined,
-                  },
-              ]
-            : []),
+        ...discountTotals(
+            shown?.subtotal_cents ?? 0,
+            publicDiscounts(counted, shown?.discount_cents ?? 0, shown?.discount_reason),
+        ),
         {
             key: "subtotal",
             label: pe.subtotal,

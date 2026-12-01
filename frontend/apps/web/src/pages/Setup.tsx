@@ -63,7 +63,11 @@ function sectionBody(key: SetupSectionKey, owner: boolean): ReactElement {
             return (
                 <div className="space-y-10">
                     <Security />
-                    {owner ? <Plans /> : null}
+                    {owner ? (
+                        <div id="plan" className="scroll-mt-6">
+                            <Plans />
+                        </div>
+                    ) : null}
                 </div>
             );
     }

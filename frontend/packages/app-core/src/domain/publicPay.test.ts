@@ -166,24 +166,60 @@ describe("the public pay page", () => {
                 ],
             }),
         );
-        expect(totals[0]).toEqual({
-            key: "discount",
-            label: strings.publicReceipt.discount,
-            cents: 1000,
-            kind: "credit",
-            hint: "Loyalty",
-        });
+        expect(totals.slice(0, 2)).toEqual([
+            {
+                key: "gross",
+                label: strings.billing.itemsTotal,
+                cents: publicInvoice().subtotal_cents + 1000,
+                kind: "subtotal",
+            },
+            {
+                key: "docDisc",
+                label: strings.billing.docDiscount,
+                cents: 1000,
+                kind: "credit",
+                hint: "Loyalty",
+            },
+        ]);
         expect(totals.map((t) => t.key)).toEqual([
-            "discount",
+            "gross",
+            "docDisc",
             "subtotal",
             "total",
             "credit-0",
             "balance",
         ]);
-        expect(totals[3]?.label).toBe(pp.credit(pp.method.other, ""));
+        expect(totals[4]?.label).toBe(pp.credit(pp.method.other, ""));
         expect(
             publicInvoiceTotals(publicInvoice({ discount_cents: 0 })).map((t) => t.key),
-        ).not.toContain("discount");
+        ).not.toContain("gross");
+    });
+
+    it("prints a discounted line at its price and takes the discount off below, as staff do", () => {
+        const invoice = publicInvoice({
+            subtotal_cents: 4320,
+            lines: [
+                {
+                    description: "Oatmeal shampoo",
+                    quantity: 2,
+                    unit_amount_cents: 2400,
+                    amount_cents: 4320,
+                    tax_codes: ["GST"],
+                    discount_cents: 480,
+                    discount_reason: "Loyalty",
+                },
+            ],
+        });
+        expect(publicDocLines(invoice.lines)[0]?.amountCents).toBe(4800);
+        expect(
+            publicInvoiceTotals(invoice)
+                .slice(0, 3)
+                .map((t) => [t.label, t.cents, t.kind]),
+        ).toEqual([
+            [strings.billing.itemsTotal, 4800, "subtotal"],
+            [strings.billing.lineDiscounts, 480, "credit"],
+            [pp.subtotal, 4320, "subtotal"],
+        ]);
     });
 
     it("prints the invoice in the record's currency and the business zone", () => {

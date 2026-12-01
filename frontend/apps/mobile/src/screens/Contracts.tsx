@@ -392,9 +392,7 @@ function NewContractSheet({
                     placeholder={s.bodyPlaceholder}
                     error={draft.problem === "body-missing" ? s.newErrors["body-missing"] : null}
                 />
-                {draft.problem === "failed" ? (
-                    <Notice tone="danger">{s.newErrors.failed}</Notice>
-                ) : null}
+                {draft.error !== null ? <Notice tone="danger">{draft.error}</Notice> : null}
                 <View style={styles.row}>
                     <View style={styles.flex}>
                         <Button full variant="outline" onPress={onClose}>

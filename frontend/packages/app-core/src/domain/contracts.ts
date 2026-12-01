@@ -283,7 +283,8 @@ interface NewContract {
     body: string;
     setBody: (v: string) => void;
     busy: boolean;
-    problem: "name-missing" | "body-missing" | "failed" | null;
+    problem: "name-missing" | "body-missing" | null;
+    error: string | null;
     create: () => void;
 }
 
@@ -306,7 +307,8 @@ export function useNewContract(api: ApiLike, onCreated: (id: string) => void): N
             setBodyRaw(v);
         },
         busy: action.busy,
-        problem: problem ?? (action.error === null ? null : "failed"),
+        problem,
+        error: problem === null ? action.error : null,
         create: () => {
             if (name.trim() === "") {
                 setProblem("name-missing");
@@ -318,13 +320,16 @@ export function useNewContract(api: ApiLike, onCreated: (id: string) => void): N
             }
             const request = { name: name.trim(), body: body.trim() };
             const idempotencyKey = attemptKey(attempt, request);
-            action.run(async () => {
-                const out = await api.post<{ id: string }>("/v1/contracts", request, {
-                    idempotencyKey,
-                });
-                attempt.current = null;
-                onCreated(out.id);
-            });
+            action.run(
+                async () => {
+                    const out = await api.post<{ id: string }>("/v1/contracts", request, {
+                        idempotencyKey,
+                    });
+                    attempt.current = null;
+                    onCreated(out.id);
+                },
+                { errorMessage: p.newErrors.failed },
+            );
         },
     };
 }

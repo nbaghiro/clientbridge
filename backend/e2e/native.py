@@ -477,6 +477,13 @@ def run_native(
     def billing(body: bytes) -> None:
         e2e_action("billing", body.decode().split())
 
+    def trial(body: bytes) -> None:
+        business, email, hours = body.decode().split()
+        e2e_action("trial-clock", [business, email, "--hours-left", hours])
+
+    def plan(body: bytes) -> None:
+        e2e_action("plan", body.decode().split())
+
     def deposit(body: bytes) -> None:
         e2e_action("card-paid", ["deposit", body.decode()])
 
@@ -513,6 +520,8 @@ def run_native(
                 "/bank": authorized_bank,
                 "/billing": billing,
                 "/deposit": deposit,
+                "/trial": trial,
+                "/plan": plan,
                 "/notes": lambda body: e2e_action("notes", [body.decode()]),
                 "/client-photo": lambda body: e2e_action("client-photo", body.decode().split()),
                 "/tax-quarter": lambda body: e2e_action("tax-quarter", [body.decode()]),

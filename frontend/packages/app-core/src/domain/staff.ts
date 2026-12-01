@@ -818,7 +818,8 @@ interface InvitePreview {
     expires_at: string;
 }
 
-type InviteProblem = "invalid" | "expired" | "accepted" | "mismatch" | "unverified" | "member";
+type InviteProblem =
+    "invalid" | "expired" | "accepted" | "mismatch" | "unverified" | "member" | "paused" | "full";
 
 const INVITE_PROBLEMS: Record<string, InviteProblem> = {
     invite_invalid: "invalid",
@@ -827,6 +828,8 @@ const INVITE_PROBLEMS: Record<string, InviteProblem> = {
     invite_email_mismatch: "mismatch",
     email_unverified: "unverified",
     already_member: "member",
+    plan_required: "paused",
+    seat_limit: "full",
 };
 
 interface AcceptInvite {

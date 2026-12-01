@@ -45,7 +45,7 @@ from clientbridge.integrations.stripe import PlanSubscription, SubscribedItem, g
 from clientbridge.integrations.twilio import get_sms_sender, twilio_signature
 from clientbridge.models.billing import Invoice, Line, Order
 from clientbridge.models.business import Business, Staff
-from clientbridge.models.catalog import GiftCard, Item, Package
+from clientbridge.models.catalog import GiftCard, Item, Package, Subscription
 from clientbridge.models.clients import Client, Subject
 from clientbridge.models.documents import Form
 from clientbridge.models.messaging import Broadcast
@@ -60,7 +60,11 @@ from clientbridge.services.forms import run_intake_forms
 from clientbridge.services.messaging import run_due_broadcasts
 from clientbridge.services.notifications import Notifier, inbound_message_alert_text
 from clientbridge.services.payments import sync_order
-from clientbridge.services.plans import PLAN_PRICES, apply_plan_subscription
+from clientbridge.services.plans import (
+    PLAN_PRICES,
+    apply_plan_subscription,
+    run_trial_reminders,
+)
 from clientbridge.services.reports import add_months, period_of
 from clientbridge.services.tax import TaxResult
 
@@ -124,7 +128,7 @@ _OWNED = (
 )
 
 
-async def end_trial(business_id: str, owner: str) -> dict[str, object]:
+async def end_trial(business_id: str, owner: str, hours_left: int) -> dict[str, object]:
     settings = get_settings()
     if settings.env != "dev" or urlparse(settings.smtp_url or "").hostname not in (
         "localhost",
@@ -138,22 +142,25 @@ async def end_trial(business_id: str, owner: str) -> dict[str, object]:
             raise RuntimeError("the business is not a fresh trial this case signed up")
         ended = await db.execute(
             text(
-                "UPDATE businesses SET trial_ends_at = now() - interval '1 second' "
-                "WHERE id = :business RETURNING id, plan_status, trial_ends_at < now() AS lapsed"
+                "UPDATE businesses SET trial_ends_at = now() + make_interval(hours => :left) "
+                "- interval '1 second' WHERE id = :business "
+                "RETURNING id, plan_status, trial_ends_at < now() AS lapsed"
             ),
-            params,
+            {**params, "left": hours_left},
         )
         return dict(ended.mappings().one())
 
 
 async def trial_clock_main(argv: list[str]) -> None:
-    """End the trial of a business a case signed up, so a lapse needs no clock change."""
+    """End a case's own trial, or leave it the hours given, so a lapse needs no clock change."""
     parser = argparse.ArgumentParser(prog="python -m e2e.actions trial-clock")
     parser.add_argument("business_id")
     parser.add_argument("owner_email")
+    parser.add_argument("--hours-left", type=int, default=0)
     args = parser.parse_args(argv)
     try:
-        print(json.dumps(await end_trial(args.business_id, args.owner_email)))
+        ended = await end_trial(args.business_id, args.owner_email, args.hours_left)
+        print(json.dumps(ended))
     finally:
         await engine.dispose()
 
@@ -763,6 +770,69 @@ async def expiry_main(argv: list[str]) -> None:
         await engine.dispose()
 
 
+_PLAN_NOTICES = (
+    "SELECT count(*) FROM deliveries WHERE business_id = :business "
+    "AND (key LIKE 'trial:%' OR key LIKE 'plan-lapsed:%')"
+)
+
+
+async def trial_reminders(business_id: str, owner: str) -> Row:
+    """The reminder job at each hour around the end of a case's own trial with a membership."""
+    namespace = _run_namespace(business_id)
+    notifier = Notifier(get_email_sender(), get_sms_sender(), get_push_sender())
+    params = {"business": business_id, "owner": owner}
+    async with SessionLocal() as db:
+        business = await db.get(Business, business_id)
+        if business is None or await db.scalar(text(_OWNED), params) is None:
+            raise RuntimeError("the business is not a fresh trial this case signed up")
+        tz = zone(business.timezone)
+        last = clock.now().astimezone(tz).date() + timedelta(days=1)
+        business.trial_ends_at = datetime.combine(last, time(14, 30), tz)
+        client = Client(id=new_id("client"), business_id=business_id, name="Maren Holt")
+        item = Item(
+            id=new_id("item"),
+            business_id=business_id,
+            kind="subscription",
+            name="Monthly care",
+            price_cents=4000,
+            interval=1,
+            frequency="month",
+        )
+        db.add_all([client, item])
+        await db.flush()
+        db.add(
+            Subscription(
+                id=new_id("subscription"),
+                business_id=business_id,
+                client_id=client.id,
+                item_id=item.id,
+                status="active",
+            )
+        )
+        await db.commit()
+    recorded: list[int] = []
+    hours = [(-3, 8), (-3, 9), (-2, 9), (0, 8), (0, 9), (0, 9), (0, 10), (1, 9), (2, 9)]
+    for day, hour in hours:
+        async with SessionLocal() as db:
+            _confine(db, namespace, with_loader_criteria(Business, Business.id == business_id))
+            at = datetime.combine(last + timedelta(days=day), time(hour, 5), tz)
+            await run_trial_reminders(db, notifier, at)
+            notices = await db.scalar(text(_PLAN_NOTICES), {"business": business_id})
+            recorded.append(int(notices or 0))
+    return {"ends_on": last.isoformat(), "recorded": recorded}
+
+
+async def trial_reminders_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions trial-reminders")
+    parser.add_argument("business_id")
+    parser.add_argument("owner_email")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await trial_reminders(args.business_id, args.owner_email)))
+    finally:
+        await engine.dispose()
+
+
 async def intake(form_id: str, client_id: str) -> Row:
     """The intake-form job as the run's worker runs it, narrowed to a case's own form and client."""
     namespace = _run_namespace(form_id, client_id)
@@ -1176,6 +1246,7 @@ def web_fixtures_main(argv: list[str]) -> None:
 COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "plan": lambda argv: asyncio.run(plan_main(argv)),
     "trial-clock": lambda argv: asyncio.run(trial_clock_main(argv)),
+    "trial-reminders": lambda argv: asyncio.run(trial_reminders_main(argv)),
     "native-push": native_push_main,
     "payment-account": payment_account_main,
     "billing": billing_main,

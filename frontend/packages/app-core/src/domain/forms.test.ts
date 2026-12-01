@@ -173,6 +173,41 @@ describe("useFormEditor", () => {
         const opened = renderHook(() => useFormEditor(api, "frm_old", draft, vi.fn()));
         expect(opened.result.current.saved).toBe(false);
     });
+
+    it.each([
+        ["plan_required", strings.api.planRequired],
+        ["unknown_code", f.errors["save-failed"]],
+    ])("says why a save was refused (%s)", async (code, message) => {
+        const refused = Object.assign(new Error(code), { status: 402, code });
+        const refusing: ApiLike = { ...api, patch: vi.fn().mockRejectedValue(refused) };
+        const fields = [
+            {
+                key: "q",
+                id: "q",
+                input: "text",
+                label: "Breed",
+                help: "",
+                required: false,
+                options: [],
+            },
+        ];
+        const { result } = renderHook(() =>
+            useFormEditor(refusing, "frm_old", { ...draft, fields }, vi.fn()),
+        );
+        act(() => {
+            result.current.save();
+        });
+        await waitFor(() => {
+            expect(result.current.error).toBe(message);
+        });
+        act(() => {
+            result.current.setName("");
+        });
+        act(() => {
+            result.current.save();
+        });
+        expect(result.current.error).toBe(f.errors["name-missing"]);
+    });
 });
 
 describe("useFormAnswers", () => {

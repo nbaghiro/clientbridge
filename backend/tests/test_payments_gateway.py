@@ -336,6 +336,8 @@ async def test_plan_checkout_bills_the_account_with_flexible_mode_tax_and_the_tr
     )
     assert url == "https://c"
     assert captured["mode"] == "subscription" and captured["customer_account"] == "acct_paying"
+    # an owner abroad still pays the CAD price, not Stripe's conversion of it
+    assert captured["adaptive_pricing"] == {"enabled": False}
     assert captured["line_items"] == [
         {"price": "price_premium_month", "quantity": 1},
         {"price": "price_seat_month", "quantity": 2},
@@ -451,6 +453,25 @@ def test_a_platform_subscription_parses_with_its_business_and_items() -> None:
     ]
     assert sub.items[0].current_period_end == datetime.fromtimestamp(1_900_000_000, tz=UTC)
     assert sub.trial_end == sub.items[0].current_period_end and not sub.cancel_at_period_end
+    assert (sub.cancel_at, sub.ended_at, sub.payment_failed) == (None, None, False)
+
+
+@pytest.mark.parametrize(
+    ("fields", "failed"),
+    [
+        ({"status": "unpaid"}, True),
+        ({"cancellation_details": {"reason": "payment_failed"}}, True),
+        ({"cancellation_details": {"reason": "cancellation_requested"}}, False),
+    ],
+)
+def test_a_platform_subscription_names_its_end_and_whether_a_payment_ended_it(
+    fields: dict[str, object], failed: bool
+) -> None:
+    ended = {"cancel_at": 1_900_000_100, "ended_at": 1_900_000_200}
+    sub = plan_subscription_from(_subscription(("si_plan", "team_month", 1)) | ended | fields)
+    assert sub.cancel_at == datetime.fromtimestamp(1_900_000_100, tz=UTC)
+    assert sub.ended_at == datetime.fromtimestamp(1_900_000_200, tz=UTC)
+    assert sub.payment_failed is failed
 
 
 ADDRESS = PostalAddress("1207 Government Street", "Victoria", "BC", "V8W 1Y9")
@@ -482,6 +503,36 @@ async def test_a_plan_is_taxed_at_the_business_address_not_the_owners(
     monkeypatch.setattr(gateway.client.v2.core.accounts, "update_async", update)
     await gateway.set_plan_address("acct_x", business_name="Birch & Bark", address=ADDRESS)
     assert updates == [{"configuration": {"customer": PLAN_CUSTOMER}}]
+
+
+async def test_only_an_account_that_can_be_a_merchant_carries_the_dashboard_and_responsibilities(
+    gateway: StripeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[dict[str, object]] = []
+
+    async def create(params: dict[str, object], options: object = None) -> stripe.StripeObject:
+        sent.append(params)
+        return stripe.StripeObject.construct_from({"id": "acct_new"}, "sk")
+
+    async def update(account_id: str, params: dict[str, object]) -> None:
+        sent.append(params)
+
+    monkeypatch.setattr(gateway.client.v2.core.accounts, "create_async", create)
+    monkeypatch.setattr(gateway.client.v2.core.accounts, "update_async", update)
+    await gateway.create_connected_account(
+        business_name="Birch & Bark", email=None, configurations=("customer",), address=ADDRESS
+    )
+    await gateway.add_merchant_configuration("acct_new", business_name="Birch & Bark", email=None)
+    await gateway.create_connected_account(
+        business_name="Birch & Bark", email=None, configurations=("merchant",)
+    )
+    carried = [
+        (params.get("dashboard"), cast(dict[str, object], params["defaults"])["responsibilities"])
+        for params in sent[1:]
+    ]
+    assert carried == [("none", stripe_module.RESPONSIBILITIES)] * 2
+    assert "dashboard" not in sent[0]
+    assert "responsibilities" not in cast(dict[str, object], sent[0]["defaults"])
 
 
 async def test_a_plan_only_account_starts_taxed_at_the_business_address(

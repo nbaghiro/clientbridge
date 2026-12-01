@@ -1,10 +1,7 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { addDays, combineDayAndTime, strings } from "@clientbridge/app-core/public";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { freshPhone, newAccount } from "./support/auth";
+import { freshPhone, mailCount, newAccount } from "./support/auth";
 import { requireLocalMail } from "./support/evidence";
 import { openBusiness, signUp, textingNumber } from "./support/business";
 import {
@@ -16,11 +13,11 @@ import {
     planEvidence,
 } from "./support/messaging";
 import { clientTags, openClient } from "./support/clients";
-import { lapsedNotice } from "./support/plans";
+import { lapsedNotice, trialClock, trialReminders } from "./support/plans";
+import { select } from "./support/db";
 import { navigate, signIn } from "./support/session";
 import { demoId, runEmail } from "@clientbridge/config/e2e/run";
 
-const execute = promisify(execFile);
 const p = strings.plans;
 const t = strings.staff.team;
 const ZONE = "America/Vancouver";
@@ -250,12 +247,7 @@ test("PLN-E2E-03 a lapsed trial blocks new work but still exports, settles, revo
     expect(scheduled.status(), await scheduled.text()).toBe(200);
     const broadcast = (await scheduled.json()) as { id: string };
 
-    const { stdout } = await execute(
-        "uv",
-        ["run", "python", "-m", "e2e.actions", "trial-clock", businessId, account.email],
-        { cwd: fileURLToPath(new URL("../../../../backend", import.meta.url)), timeout: 30_000 },
-    );
-    expect(JSON.parse(stdout)).toEqual({ id: businessId, plan_status: "trialing", lapsed: true });
+    await trialClock(businessId, account.email);
     const lapsed = await planEvidence(businessId);
 
     await page.reload();
@@ -320,4 +312,98 @@ test("PLN-E2E-03 a lapsed trial blocks new work but still exports, settles, revo
     // clients are read from the replica, so a lapsed business still opens the record
     await openClient(page, contact);
     expect(await clientTags(contact.id)).toEqual(["regulars"]);
+});
+
+test("PLN-E2E-07 a new owner has 14 days with no card asked, the closing trial's banner lands on the plan, and a paused business says why and refuses a new invoice in words", async ({
+    page,
+}) => {
+    test.setTimeout(240_000);
+    const { account, businessId } = await freshTrial(page);
+    const contact = await createContact(page, {});
+    await navigate(page, "/setup/security#plan");
+    const plan = page.locator("#plan");
+    await expect(plan.getByRole("heading", { name: p.trialTitle(14), exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
+    await expect(plan.getByText(p.status.trial, { exact: true })).toBeVisible();
+    // nothing to pay with and nothing to renew until the owner chooses a plan
+    await expect(plan.getByRole("textbox")).toHaveCount(0);
+    await expect(plan.getByRole("button", { name: p.manage, exact: true })).toHaveCount(0);
+    await expect(plan.getByText(p.renewsLabel, { exact: true })).toHaveCount(0);
+    for (const tier of [p.premium, p.team])
+        await expect(plan.getByRole("button", { name: p.choose(tier), exact: true })).toBeEnabled();
+    expect((await planEvidence(businessId)).business).toMatchObject({
+        stripe_account_id: null,
+        stripe_subscription_id: null,
+    });
+
+    await trialClock(businessId, account.email, 47);
+    await navigate(page, "/today");
+    const closing = page.getByText(p.noticeTrial(2), { exact: false });
+    await expect(closing.first()).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: p.noticeChoose, exact: true }).click();
+    await expect(page).toHaveURL(/\/setup\/security#plan$/);
+    await expect(plan.getByRole("heading", { name: p.trialTitle(2), exact: true })).toBeInViewport({
+        timeout: 60_000,
+    });
+
+    await trialClock(businessId, account.email);
+    await page.reload();
+    await expect(lapsedNotice(page)).toBeVisible({ timeout: 60_000 });
+    await expect(plan.getByRole("heading", { name: p.lapsedTrial, exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
+    await expect(plan.getByText(p.status.lapsed, { exact: true })).toBeVisible();
+    await expect(plan.getByText(p.trialEndedLabel, { exact: true })).toBeVisible();
+    await expect(plan.getByText(p.renewsLabel, { exact: true })).toHaveCount(0);
+
+    const b = strings.billing;
+    await navigate(page, "/payments/invoices");
+    await page.getByRole("button", { name: b.newInvoice, exact: true }).first().click();
+    const editor = page.getByRole("dialog", { name: b.newInvoice });
+    await editor.getByRole("combobox", { name: b.client, exact: true }).fill(contact.name);
+    await page
+        .getByRole("option")
+        .filter({ has: page.getByText(contact.name, { exact: true }) })
+        .click();
+    await editor.getByRole("button", { name: b.addCustomLine, exact: true }).click();
+    await editor.getByPlaceholder(b.descriptionPlaceholder, { exact: true }).fill("Trim");
+    await editor.getByRole("textbox", { name: b.price, exact: true }).fill("55.00");
+    for (const action of [b.saveDraft, b.sendInvoice]) {
+        const refused = page.waitForResponse(
+            (r) => new URL(r.url()).pathname === "/v1/invoices" && r.request().method() === "POST",
+        );
+        await editor.getByRole("button", { name: action, exact: true }).click();
+        expect((await refused).status()).toBe(402);
+        await expect(editor.getByText(strings.api.planRequired, { exact: true })).toBeInViewport();
+    }
+    expect(await select`SELECT id FROM invoices WHERE business_id = ${businessId}`).toEqual([]);
+});
+
+test("PLN-E2E-08 the owner gets one trial reminder at 9:00 on each of two days, then one email that memberships still charge", async ({
+    page,
+    request,
+}) => {
+    const { account, businessId } = await freshTrial(page);
+    const { ends_on, recorded } = await trialReminders(businessId, account.email);
+    expect(ends_on).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // 8:00 and 9:00 three days out, 9:00 the day after, 8:00, 9:00 twice and 10:00 on the last day, then 9:00 twice
+    expect(recorded).toEqual([0, 1, 1, 1, 2, 2, 2, 3, 3]);
+    const counts = async () =>
+        Promise.all(
+            ["trial ends soon", "trial is about to end", "memberships are still billing"].map(
+                (subject) => mailCount(request, account.email, subject),
+            ),
+        );
+    await expect.poll(counts, { timeout: 60_000 }).toEqual([1, 1, 1]);
+    // the job ran at nine hours around the trial's end, and only these three had something to say
+    const rows = () => select<{ kind: string; state: string }>`
+        SELECT split_part(key, ':', 1) AS kind, state FROM deliveries
+        WHERE business_id = ${businessId} AND (key LIKE 'trial:%' OR key LIKE 'plan-lapsed:%')
+        ORDER BY key`;
+    await expect.poll(rows).toEqual([
+        { kind: "plan-lapsed", state: "accepted" },
+        { kind: "trial", state: "accepted" },
+        { kind: "trial", state: "accepted" },
+    ]);
 });

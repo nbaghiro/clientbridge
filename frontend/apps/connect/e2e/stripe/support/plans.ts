@@ -21,7 +21,8 @@ export interface PlanEvidence {
     subscriptions: {
         id: string;
         status: string;
-        cancel_at_period_end: boolean;
+        cancel_at: number | null;
+        card: string | null;
         items: { key: string; interval: string; quantity: number }[];
     }[];
     invoices: {
@@ -60,8 +61,8 @@ export function declinePlanCard(businessId: string): Promise<{ subscription: str
     return stripeHarness<{ subscription: string }>(["plans", "decline", businessId]);
 }
 
-/** A new owner's business on its trial, with the address plans are taxed by, billed on a clock. */
-export async function trialBusiness(page: Page, name: string) {
+/** A new owner's business on its trial, with the address plans are taxed by and no Stripe account. */
+export async function addressedBusiness(page: Page, name: string) {
     const business = await ownBusiness(page, page.request, name);
     const address = await patchBusiness(page, {
         street_number: "1450",
@@ -72,6 +73,12 @@ export async function trialBusiness(page: Page, name: string) {
         legal_phone: "(250) 555-0142",
     });
     expect(address.status(), await address.text()).toBe(200);
+    return business;
+}
+
+/** The same, with its plan billed by an account on a test clock. */
+export async function trialBusiness(page: Page, name: string) {
+    const business = await addressedBusiness(page, name);
     const fixture = await stripeHarness<{ business: string; clock: string; account: string }>([
         "plans",
         "register",
@@ -84,8 +91,22 @@ export async function trialBusiness(page: Page, name: string) {
     return { ...business, clock: fixture.clock, account: fixture.account };
 }
 
-/** Chooses Premium on the plan page and pays Stripe's hosted Checkout with a test card. */
-export async function buyPremium(page: Page, interval: "month" | "year"): Promise<void> {
+/** Hands the run the account the app made itself, so its cleanup closes it. */
+export async function adoptPlanAccount(businessId: string): Promise<string> {
+    const fixture = await stripeHarness<{ business: string; account: string }>([
+        "plans",
+        "adopt",
+        businessId,
+    ]);
+    expect(fixture).toMatchObject({
+        business: businessId,
+        account: expect.stringMatching(/^acct_/),
+    });
+    return fixture.account;
+}
+
+/** Chooses Premium on the plan page, which opens Stripe's hosted Checkout. */
+export async function openPremiumCheckout(page: Page, interval: "month" | "year"): Promise<void> {
     await navigate(page, "/setup/security");
     await page
         .getByRole("group", { name: p.interval, exact: true })
@@ -93,6 +114,10 @@ export async function buyPremium(page: Page, interval: "month" | "year"): Promis
         .click({ timeout: 60_000 });
     await page.getByRole("button", { name: p.choose(p.premium), exact: true }).click();
     await page.waitForURL(/^https:\/\/checkout\.stripe\.com\//, { timeout: 60_000 });
+}
+
+/** Pays the open Checkout with a test card and returns to the plan page. */
+export async function payCheckout(page: Page): Promise<void> {
     const number = page.getByRole("textbox", { name: "Card number" });
     const choice = page.getByRole("button", { name: "Pay with card" });
     // Checkout shows the card form at once or behind its Card choice, depending on the session
@@ -100,9 +125,7 @@ export async function buyPremium(page: Page, interval: "month" | "year"): Promis
         if (await choice.count()) await choice.dispatchEvent("click");
         await expect(number).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 60_000 });
-    // Checkout adapts to where the browser is, and the owner pays as a Canadian business in CAD
-    const cad = page.getByRole("button", { name: "CAD", exact: true });
-    if (await cad.isVisible()) await cad.click();
+    // Checkout guesses the card's country from where the browser is
     const country = page.getByRole("combobox", { name: /Country/ });
     if (await country.isVisible()) await country.selectOption({ label: "Canada" });
     const link = page.getByRole("checkbox", { name: /Save my information/ });
@@ -124,6 +147,51 @@ export async function buyPremium(page: Page, interval: "month" | "year"): Promis
         (url) => url.pathname === "/setup/security" && url.searchParams.get("checkout") === "done",
         { timeout: 120_000 },
     );
+}
+
+/** Chooses Premium and pays for it. */
+export async function buyPremium(page: Page, interval: "month" | "year"): Promise<void> {
+    await openPremiumCheckout(page, interval);
+    await payCheckout(page);
+}
+
+export async function openPortal(page: Page): Promise<void> {
+    await navigate(page, "/setup/security#plan");
+    await page.getByRole("button", { name: p.manage, exact: true }).click({ timeout: 60_000 });
+    await page.waitForURL(/^https:\/\/billing\.stripe\.com\//, { timeout: 60_000 });
+}
+
+export async function leavePortal(page: Page): Promise<void> {
+    await page.getByRole("link", { name: /^Return to / }).click({ timeout: 60_000 });
+    await page.waitForURL((url) => url.pathname === "/setup/security" && url.hash === "#plan", {
+        timeout: 60_000,
+    });
+}
+
+/** Adds a Mastercard in the open Billing Portal, which becomes the plan's card. */
+export async function addPortalCard(page: Page): Promise<void> {
+    await page.getByRole("link", { name: "Add payment method" }).click({ timeout: 60_000 });
+    const card = page.locator('iframe[title="Secure payment input frame"]').first().contentFrame();
+    await card
+        .getByRole("textbox", { name: /Card number/ })
+        .fill("5555555555554444", { timeout: 60_000 });
+    await card.getByRole("textbox", { name: /Expiration/ }).fill("12 / 34");
+    await card.getByRole("textbox", { name: /Security code|CVC/ }).fill("123");
+    await card.locator("#payment-countryInput").selectOption("CA");
+    const postal = card.getByRole("textbox", { name: /Postal|ZIP/ });
+    if (await postal.isVisible()) await postal.fill("V8S 1Z1");
+    // Link's offer can open under the pointer and take the first press
+    await expect(async () => {
+        await page.getByTestId("confirm").click({ timeout: 5000 });
+        await expect(page.getByText(/Mastercard/).first()).toBeVisible({ timeout: 20_000 });
+    }).toPass({ timeout: 90_000 });
+}
+
+/** Cancels the plan in the open Billing Portal, for the end of its period. */
+export async function cancelInPortal(page: Page): Promise<void> {
+    await page.getByRole("link", { name: "Cancel subscription" }).click({ timeout: 60_000 });
+    await page.getByTestId("confirm").click({ timeout: 60_000 });
+    await expect(page.getByText(/^Cancels /).first()).toBeVisible({ timeout: 60_000 });
 }
 
 export function invite(page: Page, email: string) {
