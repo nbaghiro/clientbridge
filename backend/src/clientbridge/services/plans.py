@@ -34,6 +34,7 @@ from clientbridge.schemas.plans import (
     PlanAccess,
     PlanChoice,
     PlanInterval,
+    PlanLapse,
     PlanLink,
     PlanOut,
     PlanPriceOut,
@@ -244,6 +245,29 @@ def _prices() -> list[PlanPriceOut]:
     ]
 
 
+def _scheduled_end(sub: PlanSubscription) -> bool:
+    return sub.cancel_at is not None or sub.cancel_at_period_end
+
+
+def _ends_at(sub: PlanSubscription) -> datetime | None:
+    item = _plan_item(sub)
+    period_end = item.current_period_end if item is not None and sub.cancel_at_period_end else None
+    return sub.ended_at or sub.cancel_at or period_end
+
+
+def _shown_end(business: Business, now: datetime, sub: PlanSubscription) -> datetime | None:
+    # a paused plan has ended, so a date still to come is not when it did
+    return sub.ended_at if plan_access(business, now) == "lapsed" else _ends_at(sub)
+
+
+def _lapse(business: Business, now: datetime, sub: PlanSubscription | None) -> PlanLapse | None:
+    if plan_access(business, now) != "lapsed":
+        return None
+    if business.plan_status == "trialing":
+        return "trial_ended"
+    return "payment_failed" if sub is not None and sub.payment_failed else "plan_ended"
+
+
 def _out(
     business: Business, seats: int, now: datetime, sub: PlanSubscription | None = None
 ) -> PlanOut:
@@ -259,7 +283,8 @@ def _out(
         seats=seats,
         seat_cap=seat_cap(business, now),
         current_period_end=item.current_period_end if item is not None else None,
-        cancel_at_period_end=sub.cancel_at_period_end if sub is not None else False,
+        ends_at=_shown_end(business, now, sub) if sub is not None else None,
+        lapse=_lapse(business, now, sub),
         currency=PLAN_CURRENCY.upper(),
         prices=_prices(),
     )
@@ -384,7 +409,7 @@ class PlanService:
             ),
             business_id=business.id,
             trial_end=business.trial_ends_at if carry else None,
-            success_url=f"{plan_link()}?checkout=done",
+            success_url=plan_link("?checkout=done"),
             cancel_url=plan_link(),
             attempt=attempt,
         )
@@ -410,6 +435,13 @@ class PlanService:
                 raise Conflict("this business has no plan to change", code="plan_not_managed")
             seats = await billed_seats(self.db, business.id, now)
             _assert_fits(choice.plan, seats)
+            current = await self.gateway.get_plan_subscription(subscription_id)
+            # ended in Stripe before its webhook arrived, so there is no cancellation to undo
+            if current.status in _ENDED or current.ended_at is not None:
+                raise Conflict("this business has no plan to change", code="plan_not_managed")
+            # changed items would be billed as usual and still stop on the cancellation's date
+            if _scheduled_end(current):
+                raise Conflict("this plan is set to end; undo that first", code="plan_ending")
             sub = await self.gateway.set_plan_items(
                 subscription_id,
                 items=plan_items(choice.plan, choice.interval, seats),
@@ -465,9 +497,10 @@ def apply_plan_subscription(business: Business, sub: PlanSubscription) -> bool:
 
 def _mirrored_status(business: Business, sub: PlanSubscription) -> PlanStatus | None:
     status = _STRIPE_STATUS.get(sub.status)
-    trialing = plan_access(business, clock.now()) == "trial"
     # incomplete: Checkout has not collected the first payment; an expired one leaves the trial
-    if status is None or (sub.status == "incomplete_expired" and trialing):
+    if status is None or (
+        sub.status == "incomplete_expired" and business.plan_status == "trialing"
+    ):
         return None
     return status
 
@@ -547,10 +580,12 @@ async def _mirror(
         # a stale or retried event for a replaced subscription must not repoint the business
         if sub.status in _ENDED:
             return
-        if sub.status in _LIVE:
-            previous = await gateway.get_plan_subscription(current)
-            if previous.status not in _ENDED:
-                await gateway.cancel_plan_subscription(current)
+        # an unpaid Checkout (3DS) is adopted once live, so a lapse still reads from the old plan
+        if _STRIPE_STATUS.get(sub.status) not in _LIVE:
+            return
+        previous = await gateway.get_plan_subscription(current)
+        if previous.status not in _ENDED:
+            await gateway.cancel_plan_subscription(current)
     business.stripe_subscription_id = subscription_id
     if _mirrored_status(business, sub) is None:
         await db.flush()

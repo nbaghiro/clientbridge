@@ -8065,10 +8065,15 @@ export interface components {
             /** Current Period End */
             current_period_end?: string | null;
             /**
-             * Cancel At Period End
-             * @default false
+             * Ends At
+             * @description When a cancelled plan stops, or stopped
              */
-            cancel_at_period_end: boolean;
+            ends_at?: string | null;
+            /**
+             * Lapse
+             * @description Why a lapsed business is paused
+             */
+            lapse?: ("trial_ended" | "payment_failed" | "plan_ended") | null;
             /** Currency */
             currency: string;
             /** Prices */

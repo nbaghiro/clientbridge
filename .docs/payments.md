@@ -60,7 +60,8 @@ flowchart LR
 - **Connected accounts** are created with `POST /v2/core/accounts`: `dashboard=none` (businesses manage
   everything through embedded components), `fees_collector=stripe` (Stripe takes its processing fee from
   the business, so the application fee is our fee alone) and `losses_collector=stripe` (Stripe owns negative
-  balances, as Stripe recommends for direct charges). Both responsibilities are fixed at creation. With those
+  balances, as Stripe recommends for direct charges). Stripe takes the three only with the merchant
+  configuration, so they are set when an account is created with it or has it added. With those
   values Stripe collects KYC itself (`requirements_collector=stripe`): onboarding is the embedded
   `account_onboarding` component, and the platform cannot accept the terms for the
   business. The merchant configuration requests `card_payments` and `link_payments`; `acss_debit_payments`
@@ -670,8 +671,8 @@ business's Accounts v2 account is the billing customer: it gets the `customer` c
 `merchant` configuration, and the v1 Billing APIs take `customer_account=acct_...` in place of `customer`.
 A business that subscribes before setting up payments gets an account with only the `customer`
 configuration; onboarding later adds the `merchant` configuration to that same account, and until then the
-KYC status reads `not_started`. Responsibilities and `dashboard=none` are fixed at account creation, so
-every account we create carries ours whichever configuration it starts with.
+KYC status reads `not_started`. The dashboard and responsibilities go on with the merchant configuration,
+since Stripe refuses them on an account without one.
 
 - Prices: Premium and Team, monthly or yearly (a year costs ten months), plus a monthly seat item on
   Premium, all CAD and tax-exclusive, defined in `services/plans.py` `PLAN_PRICES` and found in Stripe by
@@ -688,7 +689,12 @@ every account we create carries ours whichever configuration it starts with.
   shape: thin events, snapshot events with an `account`, and snapshot events without one.
 - Owners manage the payment method, invoices, billing address and cancellation in the Stripe Billing
   Portal (`STRIPE_PORTAL_CONFIGURATION`); plan switching is off there because the portal cannot manage the
-  seat item.
+  seat item, and the app refuses a change (`plan_ending`) while a cancellation is scheduled, since the
+  new items would be billed and still stop on its date. The portal schedules a cancellation by its date (`cancel_at`, with `cancel_at_period_end`
+  false under flexible billing), which `GET /v1/plan` serves as `ends_at`; a lapsed business also gets
+  `lapse`, why it is paused: its trial ended, a payment failed or the plan was canceled.
+- Checkout turns adaptive pricing off, so an owner abroad is billed the CAD price rather than Stripe's
+  conversion of it. Checkout, the portal and the emails return to `/setup/security#plan`.
 - State: `businesses.plan`, `plan_status`, `trial_ends_at` and the server-only `stripe_subscription_id`.
   A new business is `trialing` for 14 days with no Stripe object and no card. `plans.plan_access` derives
   `trial`, `active`, `past_due` or `lapsed` (a trial past its end is lapsed at read time, so no job flips

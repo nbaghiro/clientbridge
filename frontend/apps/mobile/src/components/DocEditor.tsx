@@ -389,37 +389,39 @@ function DocForm({ kind, draft, clientId, onClose }: DocFormProps) {
                             />
                         </View>
                         {form.saved !== null ? <Notice tone="success">{form.saved}</Notice> : null}
-                        {form.error !== null ? <Notice tone="danger">{form.error}</Notice> : null}
                     </ScrollView>
                 )}
 
                 {form.sent === null ? (
-                    <View style={styles.footer}>
-                        <View style={styles.grow}>
-                            <Text style={styles.note}>{s.total}</Text>
-                            <Text style={styles.total}>
-                                {formatMoney(form.pricing.totalCents, BUSINESS_CURRENCY)}
-                            </Text>
+                    <>
+                        {form.error !== null ? <Notice tone="danger">{form.error}</Notice> : null}
+                        <View style={styles.footer}>
+                            <View style={styles.grow}>
+                                <Text style={styles.note}>{s.total}</Text>
+                                <Text style={styles.total}>
+                                    {formatMoney(form.pricing.totalCents, BUSINESS_CURRENCY)}
+                                </Text>
+                            </View>
+                            <Button
+                                style={{ alignSelf: "center" }}
+                                variant="outline"
+                                busy={form.busy}
+                                disabled={form.sending}
+                                onPress={form.saveDraft}
+                            >
+                                {form.busy ? s.saving : s.saveDraft}
+                            </Button>
+                            <Button
+                                style={{ alignSelf: "center" }}
+                                icon="send"
+                                busy={form.sending}
+                                disabled={form.busy}
+                                onPress={form.send}
+                            >
+                                {form.sending ? s.sending : s.send}
+                            </Button>
                         </View>
-                        <Button
-                            style={{ alignSelf: "center" }}
-                            variant="outline"
-                            busy={form.busy}
-                            disabled={form.sending}
-                            onPress={form.saveDraft}
-                        >
-                            {form.busy ? s.saving : s.saveDraft}
-                        </Button>
-                        <Button
-                            style={{ alignSelf: "center" }}
-                            icon="send"
-                            busy={form.sending}
-                            disabled={form.busy}
-                            onPress={form.send}
-                        >
-                            {form.sending ? s.sending : s.send}
-                        </Button>
-                    </View>
+                    </>
                 ) : null}
             </View>
         </Modal>

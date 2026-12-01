@@ -59,7 +59,7 @@ function PlanBanner() {
                             size="sm"
                             variant="outline"
                             onPress={() => {
-                                const done = navigate("/setup/security");
+                                const done = navigate("/setup/security#plan");
                                 if (done) done.catch(() => undefined);
                             }}
                         >

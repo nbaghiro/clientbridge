@@ -172,7 +172,7 @@ describe("a write whose answer was lost", () => {
             result.current.create();
         });
         await waitFor(() => {
-            expect(result.current.problem).toBe("failed");
+            expect(result.current.error).toBe(strings.contracts.newErrors.failed);
         });
         act(() => {
             result.current.create();

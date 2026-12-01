@@ -1,0 +1,9 @@
+appId: ${APP_ID}
+---
+- repeat:
+      times: 3
+      while:
+          visible: "Back|Go back|Navigate up"
+      commands:
+          - tapOn: "Back|Go back|Navigate up"
+          - waitForAnimationToEnd

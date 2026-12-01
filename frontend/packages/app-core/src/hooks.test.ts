@@ -3,6 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { typedRows, useAsyncAction, useDraftList, useRemote, useSyncedDraft } from "./hooks";
+import { strings } from "./strings";
 
 afterEach(cleanup);
 
@@ -30,6 +31,26 @@ it("prevents simultaneous submissions before the busy state renders", async () =
         await pending;
     });
 });
+
+it.each([undefined, "Couldn't save."])(
+    "shows the reason the server named instead of the action's own message (%s)",
+    async (errorMessage) => {
+        const { result } = renderHook(() => useAsyncAction());
+        const fail = async (code: string): Promise<string | null> => {
+            const failure = Object.assign(new Error(code), { status: 402, code });
+            await act(async () => {
+                result.current.run(
+                    () => Promise.reject(failure),
+                    errorMessage === undefined ? {} : { errorMessage },
+                );
+                await Promise.resolve();
+            });
+            return result.current.error;
+        };
+        expect(await fail("plan_required")).toBe(strings.api.planRequired);
+        expect(await fail("unknown_code")).toBe(errorMessage ?? strings.common.somethingWrongRetry);
+    },
+);
 
 it("ignores an older remote response when the resource changes", async () => {
     let first: (value: string) => void = () => undefined;

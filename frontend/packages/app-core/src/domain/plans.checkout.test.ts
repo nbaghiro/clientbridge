@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { type ReactNode, createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -26,7 +26,8 @@ const TRIAL = {
     seats: 1,
     seat_cap: null,
     current_period_end: null,
-    cancel_at_period_end: false,
+    ends_at: null,
+    lapse: null,
     currency: "cad",
     prices: [],
 };
@@ -68,5 +69,30 @@ describe("the plan page after Checkout", () => {
         });
         await new Promise((resolve) => setTimeout(resolve, 2500));
         expect(reads()).toBe(1);
+    });
+});
+
+describe("a plan canceled after the page was read", () => {
+    it("refuses the switch in words and shows the plan ending", async () => {
+        const ending = { ...PAID, ends_at: "2026-11-24T17:00:00Z" };
+        const { api } = planApi([PAID, ending]);
+        const refused = Object.assign(new Error("409"), { status: 409, code: "plan_ending" });
+        const { result } = renderHook(
+            () => usePlan({ ...api, post: () => Promise.reject(refused) }),
+            { wrapper },
+        );
+        await waitFor(() => {
+            expect(result.current.status).toBe(strings.plans.status.active);
+        });
+        act(() => {
+            result.current.choose("team");
+        });
+        await waitFor(() => {
+            expect(result.current.error).toBe(strings.api.planEnding);
+        });
+        await waitFor(() => {
+            expect(result.current.status).toBe(strings.plans.status.ending);
+        });
+        expect(result.current.tiers.map((t) => t.action)).toEqual([null, null]);
     });
 });

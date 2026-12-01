@@ -11,10 +11,10 @@ onFlowComplete:
       env:
           METHOD: POST
           PATH: /v1/items
-          BODY: "${JSON.stringify({ kind: 'service', name: 'Deposit groom ' + output.run, duration_min: 10, price_cents: 7500, tax_class: 'exempt', deposit_type: 'fixed', deposit_value: 2500, online_bookable: false })}"
+          BODY: "${JSON.stringify({ kind: 'service', name: 'Deposit groom ' + output.run, duration_min: 20, price_cents: 7500, tax_class: 'exempt', deposit_type: 'fixed', deposit_value: 2500, online_bookable: false })}"
 - evalScript: ${output.itemId = output.response.id}
 - evalScript: ${output.owner = 'st_owner_' + E2E_NAMESPACE}
-# one client per visit, so each opens by name
+# one client per visit, so each opens by name; twenty minutes keeps back-to-back cards from overlapping
 - evalScript: ${output.billed = "Wren Ashby " + output.run}
 - runScript:
       file: helpers/client-api.js

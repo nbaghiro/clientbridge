@@ -1,5 +1,6 @@
 """Provider contracts against isolated, owned Stripe sandbox objects."""
 
+from typing import Literal
 from uuid import uuid4
 
 import pytest
@@ -8,7 +9,13 @@ from tests.sandbox.conftest import StripeRun
 
 from clientbridge.core import clock
 from clientbridge.core.errors import AppError, CardDeclined, Conflict, PaymentActionRequired
-from clientbridge.integrations.stripe import TERMS_REQUIREMENT, StripeGateway, merchant_capability
+from clientbridge.integrations.stripe import (
+    RESPONSIBILITIES,
+    TERMS_REQUIREMENT,
+    PostalAddress,
+    StripeGateway,
+    merchant_capability,
+)
 
 pytestmark = [pytest.mark.sandbox, pytest.mark.wall_clock]
 
@@ -31,6 +38,33 @@ async def test_fresh_v2_account_reports_kyc_requirements(live_gateway: StripeGat
         await live_gateway.client.v2.core.accounts.close_async(
             identity, {"applied_configurations": ["merchant"]}
         )
+
+
+async def test_an_account_opened_for_its_plan_can_take_payments_later(
+    live_gateway: StripeGateway,
+) -> None:
+    identity = await live_gateway.create_connected_account(
+        business_name="QA Plan Co",
+        email="payments-qa@clientbridge.test",
+        configurations=("customer",),
+        address=PostalAddress("1450 Fort Street", "Victoria", "BC", "V8S 1Z1"),
+        idempotency_key=f"qa-plan-account-{uuid4()}",
+    )
+    applied: list[Literal["customer", "merchant"]] = ["customer"]
+    accounts = live_gateway.client.v2.core.accounts
+    try:
+        for _ in range(2):  # the second time changes nothing
+            await live_gateway.add_merchant_configuration(
+                identity, business_name="QA Plan Co", email=None
+            )
+            applied = ["customer", "merchant"]
+        account = (await accounts.retrieve_async(identity, {"include": ["defaults"]})).to_dict()
+        assert account["dashboard"] == "none"
+        assert sorted(account["applied_configurations"]) == applied
+        chosen = account["defaults"]["responsibilities"]
+        assert {key: chosen[key] for key in RESPONSIBILITIES} == RESPONSIBILITIES
+    finally:
+        await accounts.close_async(identity, {"applied_configurations": [*applied]})
 
 
 async def test_pad_capability_request_is_accepted(stripe_run: StripeRun) -> None:

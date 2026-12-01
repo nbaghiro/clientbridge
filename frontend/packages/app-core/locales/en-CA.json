@@ -318,6 +318,9 @@
     "api.planActive": {
         "message": "This business already has a plan. Change it on the plan page."
     },
+    "api.planEnding": {
+        "message": "Your plan is set to end. Undo the cancellation on the billing page before changing it."
+    },
     "api.planNotManaged": {
         "message": "This business has no plan to change."
     },
@@ -8525,6 +8528,12 @@
     "staff.inviteProblem.member": {
         "message": "You're already on this team."
     },
+    "staff.inviteProblem.paused": {
+        "message": "This business isn't adding team members right now. Ask the owner, then open this invite again."
+    },
+    "staff.inviteProblem.full": {
+        "message": "This team is full. Ask the owner to make room, then open this invite again."
+    },
     "staff.inviteVerify": {
         "message": "Confirm my email"
     },
@@ -15276,6 +15285,12 @@
         "message": "Switch to {plan}",
         "args": ["plan"]
     },
+    "plans.switchMonthly": {
+        "message": "Switch to monthly"
+    },
+    "plans.switchYearly": {
+        "message": "Switch to yearly"
+    },
     "plans.current": {
         "message": "Current plan"
     },
@@ -15297,11 +15312,17 @@
         "message": "Your trial ends {date}. A plan you choose now is billed right away, since less than two days of the trial are left.",
         "args": ["date"]
     },
-    "plans.lapsedTitle": {
-        "message": "Your business is paused"
+    "plans.lapsedTrial": {
+        "message": "Your free trial has ended"
+    },
+    "plans.lapsedPayment": {
+        "message": "Your plan ended because a payment didn't go through"
+    },
+    "plans.lapsedPlan": {
+        "message": "Your plan has ended"
     },
     "plans.lapsedBody": {
-        "message": "Choose a plan to keep adding and changing records. You can still sign in and see everything, and clients can still pay invoices you already sent."
+        "message": "Your business is paused. Choose a plan to keep adding and changing records. You can still sign in and see everything, and clients can still pay invoices you already sent."
     },
     "plans.pastDueTitle": {
         "message": "Your last plan payment didn't go through"
@@ -15315,6 +15336,10 @@
     },
     "plans.activeBody": {
         "message": "Billed through Stripe. Change your plan here, and update your payment method or see invoices on the billing page."
+    },
+    "plans.endingBody": {
+        "message": "Your plan is canceled and ends {date}. Everything keeps working until then. To keep it or change it, undo the cancellation on the billing page.",
+        "args": ["date"]
     },
     "plans.complimentary": {
         "message": "Your plan is included at no charge."
@@ -15331,6 +15356,12 @@
     },
     "plans.endsLabel": {
         "message": "Ends"
+    },
+    "plans.trialEndedLabel": {
+        "message": "Trial ended"
+    },
+    "plans.planEndedLabel": {
+        "message": "Plan ended"
     },
     "plans.loading": {
         "message": "Loading your plan"
@@ -15378,6 +15409,9 @@
     },
     "plans.status.active": {
         "message": "Active"
+    },
+    "plans.status.ending": {
+        "message": "Ending"
     },
     "plans.status.past_due": {
         "message": "Past due"

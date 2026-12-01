@@ -248,7 +248,7 @@ function Editor({
             {editor.error !== null ? (
                 <View style={styles.pad}>
                     <Notice tone="danger" banner>
-                        {s.errors[editor.error]}
+                        {editor.error}
                     </Notice>
                 </View>
             ) : null}
