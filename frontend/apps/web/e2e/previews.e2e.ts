@@ -10,7 +10,7 @@ import {
     saveDocument,
 } from "./support/billing";
 import { textInbox, textsTo } from "./support/auth";
-import { bookFreeVisit, createBookingFixture } from "./support/bookings";
+import { bookFreeVisit, createBookingFixture, dragCard } from "./support/bookings";
 import { sendToClient } from "./support/documents";
 import { type Preview, deliveredTexts, expectDelivered, expectPreview } from "./support/messaging";
 import { movePickup, paidPickupOrder } from "./support/pos";
@@ -265,16 +265,8 @@ test("MSG-E2E-22 the ready, moved, form and contract previews each match the tex
         await expect(panel).toBeVisible({ timeout: 60_000 });
         await page.getByRole("button", { name: b.close, exact: true }).click();
         await expect(panel).toBeHidden();
-        const card = page.getByTestId(`event-${visit.id}`);
-        await card.scrollIntoViewIfNeeded();
-        const box = await card.boundingBox();
-        if (box === null) throw new Error("the visit isn't on the calendar");
-        const [x, y] = [box.x + box.width / 2, box.y + box.height / 3];
         const loaded = previewLoaded(page, `/v1/previews/bookings/${visit.id}/rescheduled`);
-        await page.mouse.move(x, y);
-        await page.mouse.down();
-        await page.mouse.move(x, y + 2 * box.height, { steps: 8 });
-        await page.mouse.up();
+        await dragCard(page, page.getByTestId(`event-${visit.id}`), 2);
         const review = page.getByRole("dialog").filter({
             has: page.getByRole("heading", {
                 name: b.review.moveTitle(fixture.clientName),

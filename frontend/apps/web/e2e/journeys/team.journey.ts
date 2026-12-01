@@ -11,7 +11,7 @@ import {
 } from "@playwright/test";
 import { freshPhone, newAccount, textsSince } from "../support/auth";
 import { bookingApi, cancelOwnedBooking } from "../support/bookings";
-import { connectUrl } from "../support/business";
+import { connectUrl, textingNumber } from "../support/business";
 import { createClient } from "../support/clients";
 import { makePayee } from "../support/earnings";
 import { acceptInvite, joinHoursStaff } from "../support/hours";
@@ -263,6 +263,7 @@ test("FLOW-08-B a lapsed plan keeps records readable, refuses new work on the se
         },
         200,
     );
+    await textingNumber(business.id);
     const client = await createClient(page);
     const later = combineDayAndTime(
         addDays(new Date(), 5, business.timezone),
