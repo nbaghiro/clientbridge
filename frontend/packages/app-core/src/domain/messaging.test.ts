@@ -14,6 +14,7 @@ import {
     useConversation,
     useInbox,
     useMarkThreadRead,
+    useNewMessage,
     useThreadComposer,
 } from "./messaging";
 
@@ -427,24 +428,101 @@ describe("drafts", () => {
 });
 
 it.each([
-    ["Hello and bring the leash", "and bring the leash"],
-    ["And one more thing", "And one more thing"],
-    ["Hello", ""],
-    ["  Hello  ", ""],
-])("leaves only unsent words when the box reads %j as a text goes out", async (box, left) => {
-    const { post, settle } = heldPost();
-    const { result } = renderComposer(apiWith(post));
-    act(() => {
-        result.current.setBody("Hello ");
+    ["Hello and bring the leash", "and bring the leash", null],
+    ["Hello", "", null],
+    ["  Hello  ", "", null],
+    ["", "", null],
+    ["And one more thing", "And one more thing", strings.messaging.editedWhileSending],
+    ["Hi and bring the leash", "Hi and bring the leash", strings.messaging.editedWhileSending],
+])(
+    "leaves only unsent words when the box reads %j as a text goes out",
+    async (box, left, error) => {
+        const { post, settle } = heldPost();
+        const { result } = renderComposer(apiWith(post));
+        act(() => {
+            result.current.setBody("Hello ");
+        });
+        act(() => {
+            result.current.submit();
+        });
+        act(() => {
+            result.current.setBody(box);
+        });
+        await act(() => settle(0, { status: "sent", unconfirmed: false }));
+        expect(result.current).toMatchObject({ body: left, busy: false, error });
+    },
+);
+
+describe("a new message", () => {
+    it("keeps its draft and warning when closed and reopened, and shares them with the conversation", async () => {
+        const drafts = new MessageDrafts();
+        const post = vi
+            .fn()
+            .mockResolvedValueOnce({ status: "failed", unconfirmed: true })
+            .mockRejectedValueOnce(new TypeError("lost response"))
+            .mockResolvedValue({ status: "sent", unconfirmed: false });
+        const onSent = vi.fn();
+        const open = () => renderHook(() => useNewMessage(apiWith(post), onSent, "cl_new", drafts));
+        const first = open();
+        act(() => {
+            first.result.current.setBody("Your kit is packed");
+        });
+        act(() => {
+            first.result.current.submit();
+        });
+        await waitFor(() => {
+            expect(first.result.current.error).toBe(strings.messaging.unconfirmed);
+        });
+        first.unmount();
+        const again = open();
+        expect(again.result.current).toMatchObject({
+            body: "Your kit is packed",
+            error: strings.messaging.unconfirmed,
+        });
+        expect(renderComposer(apiWith(post), drafts, "cl_new").result.current).toMatchObject({
+            body: "Your kit is packed",
+            error: strings.messaging.unconfirmed,
+        });
+        act(() => {
+            again.result.current.submit();
+        });
+        await waitFor(() => {
+            expect(again.result.current.error).toBe(strings.messaging.sendError);
+        });
+        again.unmount();
+        const last = open();
+        act(() => {
+            last.result.current.submit();
+        });
+        await waitFor(() => {
+            expect(last.result.current.body).toBe("");
+        });
+        expect(post.mock.calls[2]).toEqual(post.mock.calls[1]);
+        expect(onSent).toHaveBeenCalledTimes(1);
+        expect(onSent).toHaveBeenCalledWith({ clientId: "cl_new", name: "" });
     });
-    act(() => {
-        result.current.submit();
+
+    it("takes words written before a client is picked to that client, but not over their own", () => {
+        const drafts = new MessageDrafts();
+        drafts.change(drafts.entry("cl_written"), { body: "Already here" });
+        const { result } = renderHook(() => useNewMessage(apiWith(vi.fn()), vi.fn(), "", drafts));
+        act(() => {
+            result.current.submit();
+        });
+        expect(result.current.error).toBe(strings.messaging.selectClient);
+        act(() => {
+            result.current.setBody("See you at ten");
+        });
+        act(() => {
+            result.current.setClientId("cl_picked");
+        });
+        expect(result.current).toMatchObject({ body: "See you at ten", error: null });
+        act(() => {
+            result.current.setClientId("cl_written");
+        });
+        expect(result.current.body).toBe("Already here");
+        expect(drafts.entry("cl_picked").draft.body).toBe("See you at ten");
     });
-    act(() => {
-        result.current.setBody(box);
-    });
-    await act(() => settle(0, { status: "sent", unconfirmed: false }));
-    expect(result.current).toMatchObject({ body: left, busy: false });
 });
 
 it("adds a quick reply to typed words and swaps it for another quick reply", () => {

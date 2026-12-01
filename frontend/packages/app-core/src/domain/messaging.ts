@@ -216,10 +216,22 @@ export class MessageDrafts {
         this.notify();
     }
 
+    /** Takes words written before a recipient was picked, or to the wrong one, to the client picked. */
+    carry(from: string, to: string): void {
+        const source = this.entries.get(from);
+        if (from === to || source === undefined || source.draft.sending) return;
+        if (source.attempt.current !== null || this.entry(to).draft.body !== "") return;
+        this.change(this.entry(to), { body: source.draft.body, error: null });
+        this.entries.delete(from);
+    }
+
     private notify(): void {
         for (const listener of this.listeners) listener();
     }
 }
+
+/** One store for the whole app, so a draft waits for its client in every composer that writes to them. */
+const messageDrafts = new MessageDrafts();
 
 interface InboxView {
     load: Load;
@@ -239,7 +251,7 @@ export function useInbox(): InboxView {
     const zone = useBusinessZone();
     const [filter, setFilter] = useState<InboxFilter>("all");
     const [q, setQ] = useState("");
-    const [drafts] = useState(() => new MessageDrafts());
+    const drafts = messageDrafts;
     const owners = useRef(new Map<string, string>());
     useEffect(() => {
         for (const row of rows.data) {
@@ -555,10 +567,28 @@ export interface ThreadComposer {
     canSend: boolean;
 }
 
-/** Words added while a text was sending belong to the next one; the sent ones don't go again. */
-function unsent(written: string, sent: string): string {
+/** Words added after a sending text belong to the next one; a draft changed mid-send stays with a warning. */
+function afterSend(written: string, sent: string): Pick<Draft, "body" | "error"> {
     const typed = written.trimStart();
-    return typed.startsWith(sent) ? typed.slice(sent.length).trimStart() : written;
+    if (typed.startsWith(sent)) return { body: typed.slice(sent.length).trimStart(), error: null };
+    if (typed.trim() === "") return { body: "", error: null };
+    return { body: written, error: m.editedWhileSending };
+}
+
+function startSend(
+    api: ApiLike,
+    drafts: MessageDrafts,
+    clientId: string,
+    onSent: (() => void) | undefined,
+): void {
+    const entry = drafts.entry(clientId);
+    if (entry.draft.sending) return;
+    const tooLong = textLengthError(entry.draft.body);
+    if (tooLong !== null) {
+        drafts.change(entry, { error: tooLong });
+        return;
+    }
+    sendDraft(api, drafts, clientId, onSent).catch(() => undefined);
 }
 
 async function sendDraft(
@@ -577,7 +607,7 @@ async function sendDraft(
         return;
     }
     entry.attempt.current = null;
-    drafts.change(entry, { sending: false, body: unsent(entry.draft.body, body) });
+    drafts.change(entry, { sending: false, ...afterSend(entry.draft.body, body) });
     onSent?.();
 }
 
@@ -617,14 +647,7 @@ export function useThreadComposer(
         busy: sending,
         error,
         submit: () => {
-            const entry = drafts.entry(clientId);
-            if (!canSend || entry.draft.sending) return;
-            const tooLong = textLengthError(body);
-            if (tooLong !== null) {
-                drafts.change(entry, { error: tooLong });
-                return;
-            }
-            sendDraft(api, drafts, clientId, onSent).catch(() => undefined);
+            if (canSend) startSend(api, drafts, clientId, onSent);
         },
         segments: smsSegments(body),
         segmentNote: segmentNote(body),
@@ -647,59 +670,54 @@ interface NewMessage {
     submit: () => void;
 }
 
+/** A first text to a picked client, written into the same per-client draft as their conversation. */
 export function useNewMessage(
     api: ApiLike,
     onSent: (sent: { clientId: string; name: string }) => void,
     initialClientId = "",
+    drafts = messageDrafts,
 ): NewMessage {
     const photos = usePeoplePhotos();
     const clients = useClients();
     const consents = useConsents();
-    const [clientId, setClientIdRaw] = useState(initialClientId);
-    const [body, setBody] = useState("");
-    const { busy, error, setError, run } = useAsyncAction();
-    const attempt = useRef<Attempt | null>(null);
+    const [clientId, setClientId] = useState(initialClientId);
+    const { body, sending, error } = useSyncExternalStore(
+        drafts.subscribe,
+        () => drafts.entry(clientId).draft,
+    );
     const smsBlocked = consents.stopped.has(clientId);
+    const refuse = (message: string): void => {
+        drafts.change(drafts.entry(clientId), { error: message });
+    };
     return {
         clients: clients.map((c) => clientOption(c, photos.client(c.id))),
         clientId,
         setClientId: (id) => {
-            setClientIdRaw(id);
-            setError(null);
+            drafts.carry(clientId, id);
+            setClientId(id);
         },
         body,
         setBody: (text) => {
-            setBody(text);
-            setError(null);
+            drafts.change(drafts.entry(clientId), { body: text, error: null });
         },
         smsBlocked,
         segments: smsSegments(body),
         segmentNote: segmentNote(body),
-        busy,
+        busy: sending,
         error,
         submit: () => {
             if (clientId === "") {
-                setError(m.selectClient);
+                refuse(m.selectClient);
                 return;
             }
             if (body.trim() === "") {
-                setError(m.writeMessage);
-                return;
-            }
-            const tooLong = textLengthError(body);
-            if (tooLong !== null) {
-                setError(tooLong);
+                refuse(m.writeMessage);
                 return;
             }
             if (smsBlocked) return;
             const name = clients.find((c) => c.id === clientId)?.name ?? "";
-            run(() => sendMessage(api, { client_id: clientId, body: body.trim() }, attempt), {
-                onSuccess: () => {
-                    attempt.current = null;
-                    setBody("");
-                    onSent({ clientId, name });
-                },
-                errorMessage: sendFailure,
+            startSend(api, drafts, clientId, () => {
+                onSent({ clientId, name });
             });
         },
     };

@@ -2352,6 +2352,7 @@ interface Strings {
         readonly sendError: string;
         readonly notDelivered: string;
         readonly unconfirmed: string;
+        readonly editedWhileSending: string;
     };
     readonly broadcasts: {
         readonly subtitle: string;

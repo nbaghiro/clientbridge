@@ -6596,6 +6596,9 @@
     "messaging.unconfirmed": {
         "message": "[Ŵé çöûļðñ'ţ çöñƒîŕɱ ţĥîš ţéẋţ ŵéñţ öûţ. Çĥéçķ ŵîţĥ ţĥéɱ ƀéƒöŕé ýöû šéñð îţ åĝåîñ. one two three four five]"
     },
+    "messaging.editedWhileSending": {
+        "message": "[Ýöûŕ ţéẋţ ŵåš šéñţ. Ţĥé ƀöẋ ñöŵ ĥöļðš ŵĥåţ ýöû çĥåñĝéð ŵĥîļé îţ ŵåš šéñðîñĝ, šö çĥéçķ îţ ƀéƒöŕé ýöû šéñð åĝåîñ. one two three four five six seven]"
+    },
     "broadcasts.subtitle": {
         "message": "[Šéñð ñéŵš åñð öƒƒéŕš ţö çļîéñţš ŵĥö åĝŕééð ţö ĥéåŕ ƒŕöɱ ýöû. one two three four]"
     },
