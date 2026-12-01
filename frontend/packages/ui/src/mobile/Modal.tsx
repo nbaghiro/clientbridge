@@ -5,6 +5,7 @@ import {
     Animated,
     KeyboardAvoidingView,
     Modal as NativeModal,
+    Platform,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -89,7 +90,11 @@ export function Modal({
             animationType="fade"
             onRequestClose={onClose}
         >
-            <KeyboardAvoidingView style={styles.fill} behavior="padding">
+            {/* An Android dialog's own window already shrinks for the keyboard */}
+            <KeyboardAvoidingView
+                style={styles.fill}
+                behavior={Platform.OS === "ios" ? "padding" : undefined}
+            >
                 <View
                     style={[
                         styles.backdrop,
