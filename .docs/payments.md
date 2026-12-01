@@ -389,7 +389,10 @@ A payment with an open or lost dispute can't be refunded: the refund and its pre
 `payment_disputed`, and a won dispute allows refunds again. Stripe fails a refund still on its way when
 the charge is disputed (`charge_for_pending_refund_disputed`); that failure isn't a bank refusal, so the
 refund is recorded as `canceled`, never sets the `refund_refused` block, and a won dispute allows a new
-refund. A refund the bank turned down stays blocked even after a won dispute.
+refund. A refund the bank turned down stays blocked even after a won dispute. Stripe's sandbox doesn't
+always withdraw the funds of an inquiry escalated while a refund was pending, and it closes a dispute it
+took nothing for as won, so the Stripe case (STR-E02) stops at the escalation and a backend test covers
+losing the dispute after it canceled a refund.
 
 Ordinary refunds leave the original Stripe and application fees in place. Refunds we start for our own
 reasons ask Stripe to return the application fee (`refund_application_fee`): an online order paid after it
