@@ -3,10 +3,20 @@ appId: ${APP_ID}
 # opens NAME's visit on DAY from Schedule; a short swipe lifts a block off the bottom edge first
 - tapOn: "Schedule"
 - tapOn: ${DAY}
+# the schedule keeps where it was scrolled, so a visit earlier in the day can be above it
 - scrollUntilVisible:
       element: ${".*" + NAME + ".*"}
       direction: DOWN
       timeout: 60000
+      optional: true
+- runFlow:
+      when:
+          notVisible: ${".*" + NAME + ".*"}
+      commands:
+          - scrollUntilVisible:
+                element: ${".*" + NAME + ".*"}
+                direction: UP
+                timeout: 60000
 - swipe:
       start: 50%, 70%
       end: 50%, 40%
