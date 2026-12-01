@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { CommonPowerSyncDatabase } from "@powersync/common";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiLike } from "../api";
@@ -17,6 +18,7 @@ import {
     useNewMessage,
     useThreadComposer,
 } from "./messaging";
+import { useReplicaSession } from "./sync";
 
 let inboxRows = [
     { id: "th_ann", client_name: "Ann Lee", unread_count: 2, last_body: "Running late" },
@@ -408,6 +410,43 @@ describe("drafts", () => {
         expect(drafts.entry("cl_kept").draft.body).toBe("Hello");
         drafts.move("cl_unwritten", "cl_kept");
         expect(drafts.entry("cl_kept").draft.body).toBe("Hello");
+    });
+
+    it("and their warnings are gone once the session ends, by sign-out or by the server", async () => {
+        let signedOut: () => void = () => undefined;
+        const options = {
+            restore: () => Promise.resolve({} as CommonPowerSyncDatabase),
+            pause: () => Promise.resolve(),
+            discard: () => Promise.resolve(),
+            clearCredentials: () => Promise.resolve(),
+            subscribe: (handler: () => void) => {
+                signedOut = handler;
+            },
+        };
+        const { result } = renderHook(() => ({
+            session: useReplicaSession(options),
+            inbox: useInbox(),
+        }));
+        const write = () => {
+            const drafts = result.current.inbox.drafts;
+            drafts.change(drafts.entry("cl_left"), {
+                body: "Hello",
+                error: strings.messaging.unconfirmed,
+            });
+        };
+        const left = () => result.current.inbox.drafts.entry("cl_left").draft;
+        write();
+        await act(async () => {
+            result.current.session.discard();
+            await Promise.resolve();
+        });
+        expect(left()).toMatchObject({ body: "", error: null });
+        write();
+        await act(async () => {
+            signedOut();
+            await Promise.resolve();
+        });
+        expect(left()).toMatchObject({ body: "", error: null });
     });
 
     it("move when the inbox shows their thread under the client kept in a merge", () => {

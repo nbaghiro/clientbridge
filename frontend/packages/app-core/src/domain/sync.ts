@@ -503,6 +503,19 @@ export function useJoinedBusiness(): string | null {
     return useSyncExternalStore(subscribeJoined, () => joinedId);
 }
 
+const sessionEndListeners = new Set<() => void>();
+
+/** Drops in-memory state that belongs to the signed-in account when its session ends. */
+export function onSessionEnd(listener: () => void): void {
+    sessionEndListeners.add(listener);
+}
+
+function endSession(): void {
+    // a join belongs to the account that made it, so leaving the session drops it
+    holdJoinedBusiness(null);
+    for (const listener of sessionEndListeners) listener();
+}
+
 export function useReplicaSession(options: ReplicaSessionOptions) {
     const [db, setDb] = useState<CommonPowerSyncDatabase | null>(null);
     const [loading, setLoading] = useState(true);
@@ -514,8 +527,7 @@ export function useReplicaSession(options: ReplicaSessionOptions) {
         async (action: "load" | "discard" | "reauthenticate"): Promise<void> => {
             const current = ++generation.current;
             let cancelled = false;
-            // a join belongs to the account that made it, so leaving the session drops it
-            if (action !== "load") holdJoinedBusiness(null);
+            if (action !== "load") endSession();
             setDb(null);
             setLoading(true);
             setFailed(null);
@@ -565,7 +577,7 @@ export function useReplicaSession(options: ReplicaSessionOptions) {
     useEffect(() => {
         options.subscribe(() => {
             const current = ++generation.current;
-            holdJoinedBusiness(null);
+            endSession();
             setDb(null);
             setLoading(true);
             setFailed(null);

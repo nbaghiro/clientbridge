@@ -25,7 +25,7 @@ import type { Intent, SelectOption } from "../ui";
 import { type MarketingConsent, consentFor, smsSegments, useConsents } from "./broadcasts";
 import { clientOption, mergeById, useClients } from "./clients";
 import { staffNameSql } from "./staff";
-import { useReplicaLoad } from "./sync";
+import { onSessionEnd, useReplicaLoad } from "./sync";
 
 type Schemas = import("@clientbridge/api-client").components["schemas"];
 
@@ -225,6 +225,11 @@ export class MessageDrafts {
         this.entries.delete(from);
     }
 
+    clear(): void {
+        this.entries.clear();
+        this.notify();
+    }
+
     private notify(): void {
         for (const listener of this.listeners) listener();
     }
@@ -232,6 +237,9 @@ export class MessageDrafts {
 
 /** One store for the whole app, so a draft waits for its client in every composer that writes to them. */
 const messageDrafts = new MessageDrafts();
+onSessionEnd(() => {
+    messageDrafts.clear();
+});
 
 interface InboxView {
     load: Load;
