@@ -1501,8 +1501,8 @@ test("BILL-DOC-27 an invoice, an estimate and a receipt printed to PDF carry the
         });
     };
     const printFrom = async (path: string, button: string): Promise<Printed> => {
-        // leaving the page closes the record printed before, so the dialog is this record's
-        await navigate(page, "/payments");
+        // leaving the page closes the record printed before; /payments itself redirects late
+        await navigate(page, "/payments/invoices");
         await expect(page.getByRole("dialog")).toHaveCount(0);
         await navigate(page, path);
         return printToPdf(page, () =>
@@ -1602,7 +1602,7 @@ test("BILL-DOC-27 an invoice, an estimate and a receipt printed to PDF carry the
         expectCopy(receiptCopy, "receipt", paid.receipt);
         expect(receiptCopy.pages).toHaveLength(1);
         // leaving the visit closes its receipt, and the sheet it printed goes with it
-        await navigate(page, "/payments");
+        await navigate(page, "/payments/invoices");
         await expect(page.locator(".print-sheet")).toHaveCount(0);
     }
 });
