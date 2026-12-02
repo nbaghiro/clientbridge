@@ -204,6 +204,20 @@ becomes `ambiguous` and is not blindly resent. An outbound message's `status` fo
 and `queued` only while a retry is pending, so the synced inbox shows what happened. The send's own answer
 adds `unconfirmed`, so the composer asks staff to check before sending an ambiguous text again. Admin email
 history distinguishes provider acceptance from delivery.
+A push goes out as one delivery per 100 phones, the most Expo takes at once, so a retry repeats none of
+the others. Expo's tickets answer at once and its receipts a quarter of an hour later, which a
+`push_receipts` delivery queued by the send asks for, again after a failure or while one is missing, up to
+an hour; a phone either reports `DeviceNotRegistered` is dropped from `devices`, unless it registered again
+since, and any other refusal is logged. A phone Expo asks to be sent to later (`MessageRateExceeded`) gets
+the push again alone, up to three times. A push carries the subject a tap opens
+(`pushLink` in app-core) and reaches whoever may see it: a payment's amount goes to managers, a visit to
+whoever leads it (a program, any of its days) and the managers but not its helpers, whose bell holds no visit of
+theirs, a message or an online order (without its price) to everyone. It goes to
+every phone of those people whichever business the app has open, and names its business, so the tap
+switches to that one first. A phone
+registers when a business opens and, if that failed, whenever the app comes back; signing out, or a
+session ended elsewhere, also takes it off the push service, and a new password drops the person's other
+phones from `devices` (`POST /v1/devices/forget`, which the app that saved it sends).
 SMS uses the business's unique `sms_number` for outbound identity and inbound routing; a retired number
 cannot be reassigned to another business. Public abuse controls use Redis outside development.
 
@@ -270,7 +284,7 @@ shown after it.
 `sch_`recurrences `rs_`resources · `inv_`invoices `est_`estimates `ord_`orders `ln_`lines · `pay_`payments
 `pm_`payment_methods `psl_`payment_setup_links `acc_`accounts `ent_`entries `jrn_`journal `prun_`pay runs (an id in the pay journals' `meta`, not a table) · `th_`threads `msg_`messages `dlv_`deliveries `bro_`broadcasts
 · `frm_`forms `ff_`fields `fr_`responses `vr_`visit_records (rows moved from responses keep `fr_`) `con_`contracts `sig_`signatures · `rrq_`review requests (preserved historical invitation IDs remain unchanged) `gbc_`google_business_connections `gbo_`google_business_operations
-· `fl_`files `aud_`audits `wh_`webhooks `dvt_`devices `idk_`commands `sur_`sync_receipts · `rtc_`returning_challenges
+· `fl_`files `aud_`audits `wh_`webhooks `dvt_`devices `nrd_`notification_reads `idk_`commands `sur_`sync_receipts · `rtc_`returning_challenges
 
 ### Tables by domain
 
@@ -306,7 +320,7 @@ by line and reason; `items.stock_on_hand` is the running total).
 
 **scheduling (6)** — `slots` (the calendar event: capacity-bearing block; appointment = capacity 1, class
 = capacity N; seats taken are counted from its live bookings; `recurrence_id`; `resource_id`, the room or equipment it holds), `resources` (rooms and equipment by `name`, unique per business in any case, and `active`; turning one off keeps its visits and offers it for nothing new), `bookings` _(soft-del)_ (client↔slot via `slot_id`; denormalized
-`staff_id`; status pending→confirmed→completed/canceled/no_show, or waitlisted on a full class (a seat freed before the session starts goes to the earliest sign-up waiting, and the overnight job closes what is left once the class ends); `source`; deposit terms (the deposit's
+`staff_id`; status pending→confirmed→completed/canceled/no_show, or waitlisted on a full class (a seat freed before the session starts goes to the earliest sign-up waiting, and the overnight job closes what is left once the class ends; `waitlisted_at`, when they joined the line, kept once seated or let go); `source`; deposit terms (the deposit's
 state is derived from the ledger, and a deposit is due when `deposit_amount_cents > 0`); `reminded_at`;
 `departed_at`, set once by `POST /v1/bookings/{id}/depart` ("On my way", which texts the client), and
 `checked_in_at`, the client arriving or, for a property, site or vehicle business, the member arriving),
@@ -385,10 +399,11 @@ answer 503 `google_not_configured`, no review request goes out (a manual one is 
 `google_reconnect_required`), queued reply operations wait, and the Reviews screen says Google reviews are coming soon. Verification against real Google accounts waits on
 Google's approval of API access. Setup is in [operations](operations.md#google-business-profile).
 
-**platform (6)** — `files` (S3 key, `purpose` logo/image/photo/signature/attachment), `audits` (activity
+**platform (7)** — `files` (S3 key, `purpose` logo/image/photo/signature/attachment), `audits` (activity
 feed, written only by the app; server-only), `webhooks` (inbound provider events, `event` = the provider's event name;
 **not** business-scoped — routed during processing; a Stripe event's `payload` is cleared once it is
-processed and kept on a failed row; server-only), `devices` (Expo push tokens; server-only), `commands`
+processed and kept on a failed row; server-only), `devices` (Expo push tokens, each its person's across every team they are on; server-only),
+`notification_reads` (what one member has read in the bell; synced to that member alone), `commands`
 (unique per business+scope+key — backs `run_command` replay; server-only), `sync_receipts` (one per
 user+device+operation for the hours outbox: payload hash and result, so a replayed upload returns the
 original answer; server-only).
@@ -590,7 +605,10 @@ Four auto-subscribed streams and three history streams implement the read model 
   including removed members, since a member's name lives only on their account and past visits still
   show it.
 - **`staff_self`** (per staff, sliced by `staff_id`) — a member's **own** addons, hours and recurrences,
-  plus their own staff `accounts` and `entries` (earnings).
+  their own staff `accounts` and `entries` (earnings), and what they have read in the bell
+  (`notification_reads`). The bell keeps marks on the device first and sends them with
+  `POST /v1/notifications/read`, again when the connection returns; the server only adds to them, so a
+  repeat or a device that was offline takes nothing back.
 - **`business_full`** (owner/admin only) — **all** members' addons, hours and recurrences, all financials
   (including the whole ledger), review requests, broadcasts, form responses and signatures. Visit
   records stay on the server.
@@ -916,7 +934,8 @@ The server enforces the cut-offs and the move limit (`bookings.reschedule_count`
 another time counts, with `rescheduled_at` for the last one) and refunds a paid deposit on an allowed
 cancel. The page shows the moves left, and a change the server refuses after the page loaded (409
 `change_blocked`, whose `detail` carries the `reason` and `hours`) reloads the visit and shows why. Each
-move pushes to the visit's member and the managers and shows in the bell, and the visit's history in the
+move pushes to the visit's member and the managers, as a new online booking, a request (one that owes a
+deposit once it lands) and a client's online cancel do, and shows in the bell. The visit's history in the
 staff apps says how often the client moved it online and when. A booked visit whose deposit is still pending can be paid
 from the same page (`POST /manage/{token}/deposit`): it opens the deposit PaymentIntent the booking page
 uses, replays a live attempt, cancels a failed or older one first, and refuses with 409 when the business

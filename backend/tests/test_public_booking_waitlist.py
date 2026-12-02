@@ -8,8 +8,9 @@ from clientbridge.core.ids import new_id
 from clientbridge.models.catalog import Item
 from clientbridge.models.clients import Client
 from clientbridge.models.messaging import Delivery
+from clientbridge.models.platform import Device
 from clientbridge.models.scheduling import Booking, BookingStatus, Slot
-from tests.conftest import BIZ, Factory, FakeJobs
+from tests.conftest import BIZ, Factory, FakeJobs, FakePushSender
 from tests.helpers import key, new_client, queued_subjects
 
 SLUG = "birchbark"
@@ -101,8 +102,9 @@ async def test_a_full_class_is_offered_as_a_waitlist_time(
 
 
 async def test_joining_the_waitlist_online_puts_the_client_in_line(
-    api: httpx.AsyncClient, db: AsyncSession
+    api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender
 ) -> None:
+    db.add(Device(id="dvt_own", business_id=BIZ, user_id="us_dev", token="Own", platform="ios"))
     slot_id = await _session(db)
     first = await _join(api, "Wait Lister")
     assert first["status"] == "waitlisted" and first["waitlist_position"] == 1
@@ -115,6 +117,9 @@ async def test_joining_the_waitlist_online_puts_the_client_in_line(
     [waitlisted] = await queued_subjects(db, f"booking:{first['booking_id']}")
     assert waitlisted.startswith(f"{CLASS} with")
     assert "you're on the waitlist" in waitlisted
+    assert push.sent == []  # a place in line is no booking yet
+    row = await db.get(Booking, first["booking_id"], populate_existing=True)
+    assert row is not None and row.waitlisted_at is not None and row.confirmed_at is None
     view = (await api.get(f"/manage/{first['manage_token']}")).json()
     assert view["status"] == "waitlisted" and view["waitlist_position"] == 1
     assert view["can_cancel"] is True and view["can_move"] is False
@@ -166,14 +171,16 @@ async def test_a_seat_canceled_online_goes_to_the_first_person_waiting(
 
 
 async def test_leaving_the_waitlist_online_seats_nobody(
-    api: httpx.AsyncClient, db: AsyncSession
+    api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender
 ) -> None:
+    db.add(Device(id="dvt_own", business_id=BIZ, user_id="us_dev", token="Own", platform="ios"))
     slot_id = await _session(db)
     first = await _join(api)
     second = await _join(api, "Next Lister", "+16045550264")
     res = await api.post(f"/manage/{first['manage_token']}/cancel", headers=key())
     assert res.status_code == 200, res.text
     assert res.json()["deposit"] == "none"
+    assert push.sent == []
     view = (await api.get(f"/manage/{second['manage_token']}")).json()
     assert view["status"] == "waitlisted" and view["waitlist_position"] == 1
     seats = await db.scalar(

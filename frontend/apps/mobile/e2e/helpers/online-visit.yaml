@@ -1,0 +1,17 @@
+appId: ${APP_ID}
+---
+# a new client asks for a visit with the owner on a service of its own, on Connect
+- evalScript: ${output.serviceName = "Nail check " + String(Date.now()).slice(-5)}
+- evalScript: ${output.clientPhone = "250" + String(700 + Math.floor(Math.random() * 200)) + String(1000 + Math.floor(Math.random() * 8000))}
+- runScript:
+      file: client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/items
+          BODY: "${JSON.stringify({ kind: 'service', name: output.serviceName, duration_min: 30, price_cents: 3000, deposit_type: 'none', online_bookable: true })}"
+- evalScript: ${output.itemId = output.response.id}
+- runScript:
+      file: book-next-week.js
+      env:
+          SLUG: birchbark-${E2E_NAMESPACE}
+          BODY: "${JSON.stringify({ item_id: output.itemId, staff_id: 'st_owner_' + E2E_NAMESPACE, client: { name: NAME, phone: output.clientPhone }, subject_name: 'Biscuit' })}"

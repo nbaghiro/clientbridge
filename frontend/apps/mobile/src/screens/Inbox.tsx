@@ -167,6 +167,8 @@ function Messages({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
                         size="sm"
                         icon="edit"
                         onPress={() => {
+                            // a conversation still on its way must not open over the new message
+                            if (open === null) setOpenId(null);
                             setSentTo(null);
                             setComposing("");
                         }}

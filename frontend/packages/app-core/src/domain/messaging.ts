@@ -132,20 +132,16 @@ export interface InboxThread extends InboxRow {
     textsOff: boolean;
 }
 
+/** A named conversation opens even before it syncs; a client's opens, or starts as a new message. */
 export function resolveInboxTarget(
     threads: readonly Pick<InboxThread, "id" | "client_id">[],
     target: { threadId?: string | undefined; clientId?: string | undefined },
 ): { threadId: string | null; clientId: string | null } {
-    const thread =
-        target.threadId !== undefined
-            ? threads.find((item) => item.id === target.threadId)
-            : threads.find((item) => item.client_id === target.clientId);
+    if (target.threadId !== undefined) return { threadId: target.threadId, clientId: null };
+    const thread = threads.find((item) => item.client_id === target.clientId);
     return {
         threadId: thread?.id ?? null,
-        clientId:
-            thread === undefined && target.threadId === undefined
-                ? (target.clientId ?? null)
-                : null,
+        clientId: thread === undefined ? (target.clientId ?? null) : null,
     };
 }
 

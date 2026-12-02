@@ -38,7 +38,7 @@ import {
 } from "@clientbridge/ui";
 import { Fragment } from "react";
 
-import { apiBaseUrl } from "../lib/api";
+import { api, apiBaseUrl } from "../lib/api";
 import { useViewer } from "../lib/auth";
 import { useOpenLink } from "../lib/links";
 
@@ -554,7 +554,7 @@ export function TeamPanel({ team }: { team: TeamDay[] }) {
 
 /** The week's latest events from the notification feed, newest first. */
 export function ActivityPanel() {
-    const feed = useNotifications(useViewer());
+    const feed = useNotifications(api, useViewer());
     const items = feed.groups.flatMap((g) => g.items).slice(0, 5);
     return (
         <Panel title={t.activity} flush>

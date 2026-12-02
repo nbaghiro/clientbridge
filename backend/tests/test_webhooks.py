@@ -328,7 +328,7 @@ async def test_charge_dispute_alerts_the_owners_by_push_and_email(
     assert res.status_code == 200
     alerts = [p for p in push.sent if "disput" in p.body.lower()]
     assert [p.tokens for p in alerts] == [["OwnerTok"]]  # owners and admins, not every member
-    assert alerts[0].data == {"type": "dispute", "payment_id": "pay_disp"}
+    assert alerts[0].data == {"type": "dispute", "payment_id": "pay_disp", "business_id": BIZ}
     mail = [e for e in email.sent if "disputed" in e.subject]
     assert [e.to for e in mail] == ["owner@birchbark.ca"]
     assert "October 20" in mail[0].body and "/payments/refunds?view=disputes" in mail[0].body

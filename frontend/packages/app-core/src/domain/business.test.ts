@@ -7,6 +7,7 @@ import type { ApiLike } from "../api";
 import { strings } from "../strings";
 import {
     BusinessSwitchProvider,
+    useBusinessReach,
     useBusinessSwitch,
     brandColourName,
     industryOptions,
@@ -655,5 +656,23 @@ describe("useBusinessSwitch", () => {
         expect(renderHook(() => useBusinessSwitch(), within(null)).result.current).toBeNull();
         const two = picker(2);
         expect(renderHook(() => useBusinessSwitch(), within(two)).result.current).toBe(two);
+    });
+
+    it("tells the open business from the viewer's others and from no business of theirs", () => {
+        const two = picker(2);
+        const { of, choose } = renderHook(() => useBusinessReach(), within(two)).result.current;
+        expect([of("bz_0"), of(null), of("bz_1"), of("bz_9")]).toEqual([
+            "open",
+            "open",
+            "other",
+            "none",
+        ]);
+        choose("bz_1");
+        expect(two.choose).toHaveBeenCalledWith("bz_1");
+        const outside = renderHook(() => useBusinessReach(), within(null)).result.current;
+        expect(outside.of("bz_1")).toBe("open");
+        expect(() => {
+            outside.choose("bz_1");
+        }).not.toThrow();
     });
 });

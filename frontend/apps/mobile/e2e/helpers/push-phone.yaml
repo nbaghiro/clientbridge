@@ -1,0 +1,10 @@
+appId: ${APP_ID}
+---
+# a phone token of the owner's that only the lane delivers to
+- evalScript: ${output.pushPhone = "e2e-phone-" + E2E_NAMESPACE + "-" + Date.now()}
+- runScript:
+      file: client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/devices/register
+          BODY: "${JSON.stringify({ token: output.pushPhone, platform: maestro.platform })}"

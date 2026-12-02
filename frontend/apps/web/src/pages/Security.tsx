@@ -1,4 +1,4 @@
-import { strings, useSecuritySettings } from "@clientbridge/app-core";
+import { forgetDevices, strings, useSecuritySettings } from "@clientbridge/app-core";
 import { Button, Field, Loading, Notice, PageHeader, Panel, TextField } from "@clientbridge/ui";
 
 import { PersonPhoto } from "../components/PersonPhoto";
@@ -14,6 +14,9 @@ export function Security() {
     const userId = getUserId();
     const s = useSecuritySettings(identity, {
         api,
+        onPasswordSaved: () => {
+            forgetDevices(api, null).catch(() => undefined);
+        },
         ...(webauthn ? { webauthn } : {}),
         returnTo: `${window.location.origin}/setup/security`,
         openUrl: (url) => leave(url).then(() => null),

@@ -1,0 +1,106 @@
+appId: ${APP_ID}
+name: NATIVE-PUSH-02 An online booking's push opens the visit, its client's cancel opens the schedule, an order's opens the board to pack it, and the bell lists the same booking and message and stays read after a relaunch
+tags:
+    - lane
+---
+- runFlow: helpers/push-phone.yaml
+- runFlow: helpers/owner.yaml
+- pressKey: home
+- runFlow:
+      file: helpers/online-visit.yaml
+      env:
+          NAME: Rowan Halvorsen
+- runFlow:
+      file: helpers/tap-push.yaml
+      env:
+          KEY: ${"booking-created:" + output.booking.booking_id}
+          TEXT: "${'.*Booking request from Rowan Halvorsen: ' + output.serviceName + ', .*'}"
+- extendedWaitUntil:
+      visible: "Approve"
+      timeout: 60000
+- assertVisible: ${".*" + output.serviceName + ".*"}
+- takeScreenshot: push-opened-visit
+- runFlow: helpers/close-sheet.yaml
+- runScript:
+      file: helpers/manage-link.js
+      env:
+          TOKEN: ${output.booking.manage_token}
+          ACTION: message
+          WORDS: "Can we bring two brushes?"
+- tapOn:
+      id: "tab-today"
+- tapOn: "Notifications.*"
+- extendedWaitUntil:
+      visible: "Unread: Message from Rowan Halvorsen\\. Can we bring two brushes\\?"
+      timeout: 60000
+- assertVisible: "${'Unread: Booking request. Rowan Halvorsen, ' + output.serviceName + '.*'}"
+- tapOn: "${'Unread: Booking request. Rowan Halvorsen, ' + output.serviceName + '.*'}"
+- extendedWaitUntil:
+      visible: "Approve"
+      timeout: 30000
+- runFlow: helpers/close-sheet.yaml
+- extendedWaitUntil:
+      visible: "${'Booking request. Rowan Halvorsen, ' + output.serviceName + '.*'}"
+      timeout: 15000
+- tapOn: "Unread: Message from Rowan Halvorsen.*"
+- extendedWaitUntil:
+      visible: "Client details"
+      timeout: 30000
+- assertVisible: "Rowan Halvorsen"
+- tapOn:
+      id: "tab-today"
+- tapOn: "Notifications.*"
+- assertVisible: "Message from Rowan Halvorsen\\. Can we bring two brushes\\?"
+- tapOn: "Mark all read"
+- tapOn: "Unread [0-9]+"
+- assertVisible: "No unread notifications\\."
+- takeScreenshot: bell-read
+- stopApp
+- runFlow: helpers/owner.yaml
+- tapOn: "Notifications.*"
+- assertVisible: "Message from Rowan Halvorsen\\. Can we bring two brushes\\?"
+- assertNotVisible: "Unread: .*Rowan Halvorsen.*"
+- tapOn: "Back|Go back|Navigate up"
+- extendedWaitUntil:
+      visible: "Booked today.*"
+      timeout: 30000
+- pressKey: home
+- runScript:
+      file: helpers/manage-link.js
+      env:
+          TOKEN: ${output.booking.manage_token}
+          ACTION: cancel
+- runFlow:
+      file: helpers/tap-push.yaml
+      env:
+          KEY: ${"booking:" + output.booking.booking_id}
+          TEXT: "${'.*Cancelled online by Rowan Halvorsen: ' + output.serviceName + ', .*'}"
+- extendedWaitUntil:
+      visible: "Next"
+      timeout: 60000
+- assertNotVisible: "Visit not available"
+- takeScreenshot: cancel-opened-schedule
+- tapOn:
+      id: "tab-today"
+# an order's push switches a Payments screen that is already open to the orders board
+- scrollUntilVisible:
+      element: "View payments"
+      direction: DOWN
+- tapOn: "View payments"
+- assertVisible: "Search client or number"
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: order-alert
+          PAYLOAD: "5"
+- pressKey: home
+- runFlow:
+      file: helpers/tap-push.yaml
+      env:
+          KEY: ${"order-alert:" + output.control.order}
+          TEXT: ".*Online order paid, for pickup.*"
+- extendedWaitUntil:
+      visible: "To prepare.*"
+      timeout: 30000
+- assertVisible: "Online orders to pack"
+- takeScreenshot: push-opened-orders

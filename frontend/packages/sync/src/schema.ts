@@ -523,6 +523,22 @@ const recurrences = new Table(
     },
 );
 
+const notification_reads = new Table(
+    {
+        staff_id: column.text,
+        seen_at: column.text,
+        read_ids: column.text,
+        business_id: column.text,
+        created_at: column.text,
+        updated_at: column.text,
+    },
+    {
+        indexes: {
+            notification_reads_business_id: ["business_id"],
+        },
+    },
+);
+
 const accounts = new Table(
     {
         owner_type: column.text,
@@ -917,6 +933,7 @@ const bookings = new Table(
         deposit_amount_cents: column.integer,
         deposit_status: column.text,
         confirmed_at: column.text,
+        waitlisted_at: column.text,
         departed_at: column.text,
         checked_in_at: column.text,
         order_id: column.text,
@@ -1004,6 +1021,7 @@ export const AppSchema = new Schema({
     lines,
     addons,
     recurrences,
+    notification_reads,
     accounts,
     entries,
     invoices,

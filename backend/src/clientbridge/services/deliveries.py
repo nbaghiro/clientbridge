@@ -2,12 +2,13 @@ import hashlib
 import json
 import logging
 import secrets
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +21,7 @@ from clientbridge.core.errors import AppError, Undelivered, Unprocessable
 from clientbridge.core.ids import new_id
 from clientbridge.core.phones import e164, reserved_phone
 from clientbridge.core.scoping import scoped_update
-from clientbridge.integrations.expo import Push, PushSender
+from clientbridge.integrations.expo import Push, PushReceiptReport, PushSender, PushTickets
 from clientbridge.integrations.jobs import Jobs
 from clientbridge.integrations.resend import (
     ConsoleEmailSender,
@@ -32,7 +33,7 @@ from clientbridge.integrations.resend import (
 from clientbridge.integrations.twilio import ConsoleSmsSender, Sms, SmsSender, SmtpSmsSender
 from clientbridge.models.billing import Order
 from clientbridge.models.messaging import Delivery, DeliveryState, Message, MessageStatus
-from clientbridge.models.platform import Webhook, WebhookStatus
+from clientbridge.models.platform import Device, Webhook, WebhookStatus
 from clientbridge.schemas.deliveries import (
     DELIVERY_PAYLOAD,
     DeliveryPayload,
@@ -40,6 +41,7 @@ from clientbridge.schemas.deliveries import (
     EmailEventBody,
     EmailEventData,
     PushDelivery,
+    PushReceipts,
     SmsDelivery,
 )
 from clientbridge.services.consents import number_stopped
@@ -52,6 +54,12 @@ _EMAIL_FAILURES = frozenset(
     {"email.bounced", "email.failed", "email.suppressed", "email.complained"}
 )
 _EVENT_GRACE = timedelta(minutes=10)
+# Expo asks for a quarter of an hour before its receipts are read
+_RECEIPTS_AFTER = timedelta(minutes=15)
+# a receipt still missing this long after its push is not asked for again
+_RECEIPTS_FOR = timedelta(hours=1)
+# a phone Expo asks to be sent to again later gets this many more tries, each wait twice the last
+_PUSH_TRIES = 3
 _QUEUED = "queued_deliveries"
 # the worker function a request wakes for the deliveries it leaves
 DELIVERIES_JOB = "send_deliveries"
@@ -67,20 +75,7 @@ async def enqueue(
     db: AsyncSession, payload: DeliveryPayload, *, key: str, business_id: str | None
 ) -> str:
     body = payload.model_dump(mode="json")
-    identity = await db.scalar(
-        insert(Delivery)
-        .values(
-            id=new_id("delivery"),
-            business_id=business_id,
-            key=key,
-            payload=body,
-            state="queued",
-            next_at=clock.now(),
-            created_at=clock.now(),
-        )
-        .on_conflict_do_nothing(index_elements=["key"])
-        .returning(Delivery.id)
-    )
+    identity = await _insert(db, body, key=key, business_id=business_id, at=clock.now())
     if identity is None:
         existing = (await db.scalars(select(Delivery).where(Delivery.key == key))).one()
         if existing.business_id != business_id or existing.payload != body:
@@ -90,6 +85,26 @@ async def enqueue(
         identity = existing.id
     db.info.setdefault(_QUEUED, {})[identity] = key
     return identity
+
+
+async def _insert(
+    db: AsyncSession, body: dict[str, object], *, key: str, business_id: str | None, at: datetime
+) -> str | None:
+    """The new row's id, or None when the key is already taken."""
+    return await db.scalar(
+        insert(Delivery)
+        .values(
+            id=new_id("delivery"),
+            business_id=business_id,
+            key=key,
+            payload=body,
+            state="queued",
+            next_at=at,
+            created_at=clock.now(),
+        )
+        .on_conflict_do_nothing(index_elements=["key"])
+        .returning(Delivery.id)
+    )
 
 
 async def send_queued(
@@ -143,7 +158,9 @@ async def dispatch(
         await db.commit()
         return False
     payload = DELIVERY_PAYLOAD.validate_python(row.payload)
-    if row.state == "sending":
+    # asking for receipts again repeats nothing, so only a send is left unconfirmed
+    asks = isinstance(payload, PushReceipts)
+    if row.state == "sending" and not asks:
         row.state, row.error, row.next_at, row.claim = "ambiguous", "lease_expired", None, None
         await _follow(db, row, payload)
         await db.commit()
@@ -177,6 +194,9 @@ async def dispatch(
     state: DeliveryState = "accepted"
     error: str | None = None
     reference: str | None = None
+    tickets = PushTickets()
+    report = PushReceiptReport()
+    gone: list[str] = []
     try:
         match payload:
             case EmailDelivery(message=message):
@@ -193,7 +213,11 @@ async def dispatch(
             case SmsDelivery(message=message):
                 reference = await sms.send(message)
             case PushDelivery(message=message):
-                await push.send(message)
+                tickets = await push.send(message)
+                gone = tickets.gone
+            case PushReceipts(tokens=tokens):
+                report = await push.receipts(list(tokens))
+                gone = [tokens[ticket] for ticket in report.gone]
     except AppError as exc:
         state, error = "failed", exc.code
     except Undelivered as exc:
@@ -206,6 +230,8 @@ async def dispatch(
         error = f"provider_http_{status}"
     except Exception:
         state, error = "ambiguous", "delivery_unconfirmed"
+    if asks and state == "ambiguous":
+        state = "queued"
     row = await db.scalar(
         select(Delivery)
         .where(Delivery.id == delivery_id)
@@ -215,8 +241,23 @@ async def dispatch(
     if row is None or row.claim != claim or row.state != "sending":
         await db.commit()
         return False
+    if row.business_id is not None:
+        await _keep_tickets(db, row, row.business_id, tickets, sent_at=now)
+        await _send_later(db, row, row.business_id, payload, tickets)
+        await _retire(db, gone, payload)
+    if tickets.refused and not tickets.accepted:
+        state, error = "failed", "push_refused"
+    if report.refused:
+        _log.warning("push receipts %s: %s", row.id, sorted(set(report.refused.values())))
+    if (
+        report.waiting
+        and isinstance(payload, PushReceipts)
+        and clock.now() - payload.sent_at < _RECEIPTS_FOR
+    ):
+        state, error = "queued", "receipts_pending"
     row.state, row.error, row.provider_ref = state, error, reference
-    row.next_at = clock.now() + _RETRY if state == "queued" else None
+    wait = _RECEIPTS_AFTER if asks else _RETRY
+    row.next_at = clock.now() + wait if state == "queued" else None
     row.claim = None
     await _follow(db, row, payload)
     await db.commit()
@@ -250,6 +291,59 @@ async def _follow(db: AsyncSession, row: Delivery, payload: DeliveryPayload) -> 
         .where(Message.id == payload.message_id, Message.status.in_(earlier))
         .values(status=status, provider_ref=func.coalesce(Message.provider_ref, row.provider_ref))
     )
+
+
+async def _keep_tickets(
+    db: AsyncSession, row: Delivery, business_id: str, tickets: PushTickets, *, sent_at: datetime
+) -> None:
+    """Queue the later check on the phones Expo took a push for, and log why it refused any."""
+    if tickets.refused:
+        _log.warning("push %s refused: %s", row.id, sorted(set(tickets.refused.values())))
+    if tickets.accepted:
+        check = PushReceipts(
+            tokens={ticket: token for token, ticket in tickets.accepted.items()}, sent_at=sent_at
+        )
+        await _insert(
+            db,
+            check.model_dump(mode="json"),
+            key=f"push-receipts:{row.id}",
+            business_id=business_id,
+            at=sent_at + _RECEIPTS_AFTER,
+        )
+
+
+async def _send_later(
+    db: AsyncSession,
+    row: Delivery,
+    business_id: str,
+    payload: DeliveryPayload,
+    tickets: PushTickets,
+) -> None:
+    """Queue a push again for only the phones Expo asked to be sent to later."""
+    if not tickets.too_fast or not isinstance(payload, PushDelivery):
+        return
+    if payload.attempt >= _PUSH_TRIES:
+        return
+    again = PushDelivery(
+        message=replace(payload.message, tokens=tickets.too_fast), attempt=payload.attempt + 1
+    )
+    await _insert(
+        db,
+        again.model_dump(mode="json"),
+        key=f"push-again:{row.id}",
+        business_id=business_id,
+        at=clock.now() + _RETRY * 2**payload.attempt,
+    )
+
+
+async def _retire(db: AsyncSession, tokens: list[str], payload: DeliveryPayload) -> None:
+    """Forget phones Expo reports gone, unless one registered again after that push went out."""
+    if not tokens:
+        return
+    gone = delete(Device).where(Device.token.in_(tokens))
+    if isinstance(payload, PushReceipts):
+        gone = gone.where(Device.updated_at <= payload.sent_at)
+    await db.execute(gone)
 
 
 async def _texts_stopped(db: AsyncSession, business_id: str, payload: DeliveryPayload) -> bool:
@@ -331,8 +425,12 @@ class QueuedPush:
     def __init__(self, queue: DeliveryQueue) -> None:
         self.queue = queue
 
-    async def send(self, push: Push) -> None:
+    async def send(self, push: Push) -> PushTickets:
         await self.queue.add(PushDelivery(message=push))
+        return PushTickets()
+
+    async def receipts(self, tickets: Sequence[str]) -> PushReceiptReport:
+        return PushReceiptReport()
 
 
 class EmailEventPending(Exception):

@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from clientbridge.core.config import get_settings
-from clientbridge.integrations.expo import ExpoPushSender, Push
+from clientbridge.integrations.expo import ExpoPushSender, Push, PushTickets
 from clientbridge.integrations.resend import Email, ResendEmailSender
 from clientbridge.integrations.twilio import Sms, TwilioSmsSender
 
@@ -60,7 +60,7 @@ async def test_delivery_checks_the_provider_http_status(
             await send
     else:
         result = await send
-        assert result == ("email_1" if provider == "resend" else None)
+        assert result == ("email_1" if provider == "resend" else PushTickets())
     retried = provider == "resend" and status == 429
     assert len(requests) == (2 if retried else 1)
     assert sleeper.waits == ([2.0] if retried else [])

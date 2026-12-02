@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -110,16 +111,50 @@ class NativeDevice:
         if not started:
             raise RuntimeError(f"start the {self.platform} device {self.device} before the lane")
 
-    def push(self, payload: bytes) -> None:
-        if self.platform != "ios":
-            raise RuntimeError("only the iOS simulator accepts a push without a push service")
-        result = subprocess.run(
-            ["xcrun", "simctl", "push", self.device, NATIVE_APP_ID, "-"],
-            input=payload,
-            capture_output=True,
-        )
-        if result.returncode:
-            raise RuntimeError(result.stderr.decode().strip())
+    def push(self, message: Mapping[str, object]) -> None:
+        """Delivers a message as Expo's push service has Apple or Google hand it to the phone."""
+        title, body = str(message["title"]), str(message["body"])
+        if self.platform == "ios":
+            # Expo puts a push's data under "body" on iOS, beside the alert
+            payload = {
+                "aps": {"alert": {"title": title, "body": body}, "sound": message["sound"]},
+                "body": message["data"],
+            }
+            result = subprocess.run(
+                ["xcrun", "simctl", "push", self.device, NATIVE_APP_ID, "-"],
+                input=json.dumps(payload).encode(),
+                capture_output=True,
+            )
+            if result.returncode:
+                raise RuntimeError(result.stderr.decode().strip())
+            return
+        channel = str(message["channelId"])
+        extras = {
+            "google.message_id": f"e2e-{secrets.token_hex(8)}",
+            "google.original_priority": message["priority"],
+            "google.delivered_priority": message["priority"],
+            # gcm.n.* is the notification Google shows itself while the app is in the background
+            "gcm.n.e": 1,
+            "gcm.n.title": title,
+            "gcm.n.body": body,
+            "gcm.n.android_channel_id": channel,
+            "title": title,
+            "message": body,
+            "body": json.dumps(message["data"]),
+            "channelId": channel,
+        }
+        # as Google's services do, let the closed app start its service for a high-priority push
+        self.run("shell", "cmd", "deviceidle", "tempwhitelist", "-d", "10000", NATIVE_APP_ID)
+        # the emulator's Google services send this broadcast; only root may stand in for them
+        command = [
+            "am broadcast --include-stopped-packages -f 0x10000000",
+            "-a com.google.android.c2dm.intent.RECEIVE",
+            f"-n {NATIVE_APP_ID}/com.google.firebase.iid.FirebaseInstanceIdReceiver",
+            *(f"--es {name} {shlex.quote(str(value))}" for name, value in extras.items()),
+        ]
+        answer = self.run("shell", f"su 0 {' '.join(command)}")
+        if "Broadcast completed" not in answer:
+            raise RuntimeError(answer.strip())
 
     def add_photo(self, name: str) -> None:
         """Adds a flow asset to the photo library; Maestro's addMedia refuses a HEIC."""
@@ -427,8 +462,6 @@ def run_native(
         [
             # flows tagged stripe need the stand-in Stripe, and every other flow runs without one
             *(["--include-tags", "stripe"] if args.fake_stripe else ["--exclude-tags", "stripe"]),
-            # only the iOS simulator takes a push without a push service
-            *(["--exclude-tags", "ios"] if args.platform == "android" else []),
         ],
     )
     device = NativeDevice(args.platform, args.device)
@@ -436,24 +469,8 @@ def run_native(
     link.online()
     processes.callback(link.close)
 
-    def message_push(body: bytes) -> None:
-        # a flow names the seeded client; the run holds its own namespaced copy
-        request = json.loads(body)
-        payload = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "e2e.actions",
-                "native-push",
-                f"{request['client_id']}_{stack.namespace}",
-                str(request["preview"]),
-            ],
-            cwd=ROOT / "backend",
-            env=stack.env,
-            capture_output=True,
-            check=True,
-        ).stdout
-        device.push(payload)
+    def push(body: bytes) -> None:
+        device.push(json.loads(e2e_action("native-push", body.decode().split())))
 
     def e2e_action(name: str, argv: list[str]) -> bytes:
         return subprocess.run(
@@ -517,7 +534,8 @@ def run_native(
         native_control(
             link,
             {
-                "/push": message_push,
+                "/push": push,
+                "/order-alert": lambda body: e2e_action("order-alert", [body.decode()]),
                 "/account": payment_account,
                 "/photo": lambda body: device.add_photo(body.decode()),
                 "/bank": authorized_bank,
