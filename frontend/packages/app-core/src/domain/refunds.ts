@@ -491,7 +491,12 @@ export function useRefundComposer(
                               formatCredit(r.amount_cents, BUSINESS_CURRENCY),
                           ])
                         : formatParts([
-                              r.status === "pending" ? s.pendingEvent : s.failedEvent,
+                              r.status === "pending"
+                                  ? s.pendingEvent
+                                  : // a dispute canceled it, as the staff feed reads a canceled refund
+                                    r.status === "canceled"
+                                    ? s.disputedEvent
+                                    : s.failedEvent,
                               formatMoney(r.amount_cents, BUSINESS_CURRENCY),
                           ]),
                 detail: s.reasons[r.reason ?? ""] ?? s.noReason,
@@ -572,6 +577,8 @@ interface DisputeRow {
     returned_cents: number;
     // the dispute fee net of any part Stripe gave back
     fee_cents: number;
+    // refunds Stripe canceled because this dispute opened while they were on their way
+    canceled_refund_cents: number;
     opened_at: string | null;
 }
 
@@ -593,7 +600,10 @@ SELECT p.id, c.name AS client_name, p.method, p.amount_cents, p.paid_at, p.creat
                  WHERE fe.ref LIKE 'dispute_fee:%' AND fe.source_id = p.id
                    AND fa.category = 'processing_fee'), 0) AS fee_cents,
        (SELECT MIN(oe.occurred_at) FROM entries oe
-        WHERE oe.event = 'dispute' AND oe.source_id = p.id) AS opened_at
+        WHERE oe.event = 'dispute' AND oe.source_id = p.id) AS opened_at,
+       COALESCE((SELECT SUM(cr.amount_cents) FROM payments cr
+                 WHERE cr.parent_payment_id = p.id AND cr.kind = 'refund'
+                   AND cr.status = 'canceled'), 0) AS canceled_refund_cents
 FROM payments p
 LEFT JOIN clients c ON c.id = p.client_id
 LEFT JOIN invoices i ON i.id = p.invoice_id
@@ -602,7 +612,7 @@ LEFT JOIN gift_cards g ON g.payment_id = p.id
 LEFT JOIN packages pk ON pk.payment_id = p.id
 LEFT JOIN items pi ON pi.id = pk.item_id
 WHERE p.dispute_status IS NOT NULL OR p.dispute_respond_by IS NOT NULL
-ORDER BY p.dispute_respond_by DESC`;
+ORDER BY p.dispute_respond_by DESC, p.created_at DESC, p.id DESC`;
 
 function disputeIntent(status: string): Intent {
     switch (status) {
@@ -660,7 +670,12 @@ export function disputeView(d: DisputeRow, now: Date, zone: string): DisputeView
         intent: disputeIntent(d.dispute_status),
         deadline,
         deadlineTone: answer ? "danger" : d.dispute_status === "won" ? "success" : "info",
-        note: inquiry ? s.inquiryNote : null,
+        note:
+            open && d.canceled_refund_cents > 0
+                ? s.refundCanceledNote(formatMoney(d.canceled_refund_cents, BUSINESS_CURRENCY))
+                : inquiry
+                  ? s.inquiryNote
+                  : null,
         reason,
         facts: [
             { label: s.reasonLabel, value: reason },

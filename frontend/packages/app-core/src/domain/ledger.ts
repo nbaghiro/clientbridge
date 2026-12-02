@@ -34,6 +34,18 @@ export function clientValueSql(clientIdExpr: string): string {
           AND lp.client_id = ${clientIdExpr} AND ${settledSql("le")})`;
 }
 
+/** What a client still owes; an open dispute's receivable legs are the bank's case, not a debt. */
+export function clientOwedSql(clientIdExpr: string, currency: string): string {
+    return `((SELECT SUM(oa.balance_cents) FROM accounts oa WHERE oa.owner_type = 'client'
+          AND oa.owner_id = ${clientIdExpr} AND oa.category = 'receivable'
+          AND oa.currency = '${currency}')
+      - COALESCE((SELECT SUM(de.amount_cents) FROM payments dp
+          JOIN entries de ON de.source_type = 'payment' AND de.source_id = dp.id
+          JOIN accounts da ON da.id = de.account_id
+          WHERE dp.client_id = ${clientIdExpr} AND dp.dispute_status IN ('needs_response', 'under_review')
+            AND de.event = 'dispute' AND da.category = 'receivable' AND da.currency = '${currency}'), 0))`;
+}
+
 /** The liability still owed on an entity's own account (a gift card's spendable balance). */
 export function ownedLiabilitySql(ownerType: string, category: string, idExpr: string): string {
     return `COALESCE(-(SELECT la.balance_cents FROM accounts la

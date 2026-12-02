@@ -29,6 +29,14 @@ describe("Stripe appearance", () => {
         expect(stripeElementsAppearance(marked, false).rules?.[".Input"]?.fontSize).toBe("14px");
     });
 
+    it("keeps the Connect setup free of escapes, which the phone reads inside a JS template literal", () => {
+        const json = JSON.stringify({
+            appearance: stripeConnectAppearance(marked),
+            fonts: STRIPE_FONTS,
+        });
+        expect(json).not.toMatch(/\\|`|\$\{/);
+    });
+
     it("leaves the comma, full stop and colon to the system font", () => {
         for (const font of STRIPE_FONTS) {
             const ranges = (font.unicodeRange ?? "").split(", ");

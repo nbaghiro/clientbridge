@@ -42,7 +42,7 @@ import { personMedia } from "./files";
 import { utcSql } from "../datetime";
 import { TEXTS_STOPPED_SQL } from "./broadcasts";
 import { type MembershipPhase, membershipPhase } from "./entitlements";
-import { clientValueSql, invoiceStatusSql } from "./ledger";
+import { clientOwedSql, clientValueSql, invoiceStatusSql } from "./ledger";
 import {
     type SavedCardRow,
     canBeDefault,
@@ -203,9 +203,7 @@ SELECT c.id, c.name, c.phone, c.status, c.tags, c.archived_at,
        (SELECT json_group_array(sj.name) FROM subjects sj
           WHERE sj.client_id = c.id AND sj.deleted_at IS NULL) AS subject_names,
        ${nextVisitSql("c.id")} AS next_visit_at,
-       (SELECT SUM(a.balance_cents) FROM accounts a WHERE a.owner_type = 'client'
-          AND a.owner_id = c.id AND a.category = 'receivable'
-          AND a.currency = '${BUSINESS_CURRENCY}') AS balance_cents
+       ${clientOwedSql("c.id", BUSINESS_CURRENCY)} AS balance_cents
 FROM clients c`;
 
 export const CLIENT_DIRECTORY_SQL = `${DIRECTORY_SELECT} ORDER BY c.name COLLATE NOCASE`;

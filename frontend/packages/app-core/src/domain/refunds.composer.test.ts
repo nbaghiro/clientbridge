@@ -94,11 +94,12 @@ function api(post: ApiLike["post"], preview: object = PREVIEW): ApiLike {
 }
 
 describe("the refund composer", () => {
-    it("names a refund that failed or is still processing, not as refunded", () => {
+    it("names a refund that failed, is processing or a dispute canceled, not as refunded", () => {
         const rows = [
             refund("r1", "succeeded", "CN-7-1"),
             refund("r2", "failed", "CN-7-2"),
             refund("r3", "pending", null),
+            refund("r4", "canceled", "CN-7-3"),
         ];
         const { result } = renderHook(
             () => useRefundComposer(api(vi.fn()), summary("+12505550100"), rows),
@@ -109,6 +110,7 @@ describe("the refund composer", () => {
             [`${s.refundEvent("CN-7-1")} · −${amount}`, "neutral"],
             [`${s.failedEvent} · ${amount}`, "danger"],
             [`${s.pendingEvent} · ${amount}`, "warning"],
+            [`${s.disputedEvent} · ${amount}`, "danger"],
         ]);
     });
 

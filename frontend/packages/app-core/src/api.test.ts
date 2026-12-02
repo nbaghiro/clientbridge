@@ -87,6 +87,22 @@ describe("refused requests", () => {
         expect(failedDetail(Object.assign(new Error("x"), { detail: [1] }))).toEqual({});
     });
 
+    it("names the sale a visit is already on, rather than blaming the payment", async () => {
+        const onSale = refusal(
+            Response.json(
+                { error: "visit_on_sale", message: "x", detail: { number: 27 } },
+                { status: 409 },
+            ),
+        );
+        expect(failureMessage(await onSale, "fallback")).toBe(strings.api.visitOnSale(27));
+        expect(failureMessage(refused(409, "visit_charged"), "fallback")).toBe(
+            strings.api.visitCharged,
+        );
+        expect(failureMessage(refused(409, "visit_billed"), "fallback")).toBe(
+            strings.api.visitBilled,
+        );
+    });
+
     it("says why a gift card was refused, with what is left on it", async () => {
         const refusedWith = (code: string, detail: object) =>
             refusal(Response.json({ error: code, message: "x", detail }, { status: 409 }));

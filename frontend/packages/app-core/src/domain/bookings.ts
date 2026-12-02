@@ -104,6 +104,8 @@ export interface CalendarEvent {
     depositStatus: string;
     // An online request's deposit, or its class enrolment's, that the client hasn't paid yet.
     awaitingDepositCents?: number | null;
+    // The client's bank's dispute of the paid deposit, open or lost, which decides where it goes.
+    depositDispute?: string | null;
     itemId: string;
     // The service's buffers, which the server counts as part of the visit when checking overlaps.
     bufferBeforeMin: number;
@@ -276,6 +278,7 @@ interface EventRow {
     deposit_amount_cents: number | null;
     deposit_status: string | null;
     awaiting_deposit_cents: number | null;
+    deposit_dispute: string | null;
     booking_price: number | null;
     departed_at: string | null;
     checked_in_at: string | null;
@@ -340,6 +343,9 @@ SELECT s.id AS slot_id, s.starts_at, s.ends_at, s.staff_id, s.capacity, s.status
        b.id AS booking_id, b.status AS booking_status, b.client_id, c.name AS client_name,
        sj.name AS subject_name, b.source, b.deposit_amount_cents, b.deposit_status,
        ${awaitingDepositCentsSql} AS awaiting_deposit_cents,
+       (SELECT p.dispute_status FROM payments p WHERE p.booking_id = b.id AND p.kind = 'deposit'
+          AND +p.dispute_status IN ('needs_response', 'under_review', 'lost')
+        ORDER BY p.dispute_status = 'lost' LIMIT 1) AS deposit_dispute,
        b.price_cents AS booking_price, b.departed_at, b.checked_in_at, b.created_at AS booked_at,
        b.reminded_at, b.reschedule_count, b.rescheduled_at,
        (SELECT COUNT(*) FROM addons a WHERE a.booking_id = b.id) AS addon_count,
@@ -391,6 +397,7 @@ function enrich(r: EventRow, staff: Map<string, StaffRow>, now: Date, zone: stri
         depositAmountCents: r.deposit_amount_cents ?? 0,
         depositStatus: r.deposit_status ?? "none",
         awaitingDepositCents: r.awaiting_deposit_cents,
+        depositDispute: r.deposit_dispute,
         kind: isClass ? "class" : "visit",
         itemId: r.item_id,
         bufferBeforeMin: r.buffer_before_min,
@@ -2006,9 +2013,26 @@ export function askedCopy(
     }
 }
 
+// a deposit the client's bank disputes is neither refunded nor kept by the visit: the dispute decides
+function disputedDepositNote(event: ScheduleEvent): string | null {
+    if (!event.depositRequired || event.depositStatus !== "collected") return null;
+    const amount = formatMoney(event.depositAmountCents, BUSINESS_CURRENCY);
+    switch (event.depositDispute) {
+        case "needs_response":
+        case "under_review":
+            return s.depositDisputed(amount);
+        case "lost":
+            return s.depositDisputeLost(amount);
+        default:
+            return null;
+    }
+}
+
 /** What a no-show does with the deposit, said before the person marks it. */
 export function noShowNote(event: ScheduleEvent): string {
     const amount = formatMoney(event.depositAmountCents, BUSINESS_CURRENCY);
+    const disputed = disputedDepositNote(event);
+    if (disputed !== null) return disputed;
     if (event.depositRequired && event.depositStatus === "collected") return s.noShowKeep(amount);
     if (event.depositRequired && event.depositStatus === "pending") return s.noShowCharge(amount);
     return s.noShowNoDeposit;
@@ -2032,6 +2056,7 @@ export function useBookingActions(
     );
     const amount = formatMoney(event?.depositAmountCents ?? 0, BUSINESS_CURRENCY);
     const paid = event !== null && event.depositRequired && event.depositStatus === "collected";
+    const disputed = event === null ? null : disputedDepositNote(event);
     // a cancel keeps only what the visit's bill hasn't already taken of the deposit
     const held = useQuery<{ cents: number }>(DEPOSIT_HELD_SQL, [event?.bookingId ?? ""]).data[0];
     const kept = formatMoney(
@@ -2051,8 +2076,8 @@ export function useBookingActions(
         busy,
         error,
         noShowNote: event === null ? s.noShowNoDeposit : noShowNote(event),
-        cancelNote: paid ? s.cancelKept(kept) : s.cancelNotify,
-        declineNote: paid ? s.declineRefund(amount) : s.declineNotify,
+        cancelNote: disputed ?? (paid ? s.cancelKept(kept) : s.cancelNotify),
+        declineNote: disputed ?? (paid ? s.declineRefund(amount) : s.declineNotify),
         settling: settling ? s.settling : null,
         outcome:
             gone && done.action === "decline"

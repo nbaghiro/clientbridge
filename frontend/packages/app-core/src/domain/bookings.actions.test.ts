@@ -28,7 +28,7 @@ afterEach(() => {
 const s = strings.bookings;
 const NOW = new Date("2026-10-13T17:00:00Z");
 
-const visit = (status: string): ScheduleEvent =>
+const visit = (status: string, depositDispute: string | null = null): ScheduleEvent =>
     ({
         bookingId: "bk_1",
         status,
@@ -36,6 +36,7 @@ const visit = (status: string): ScheduleEvent =>
         depositRequired: true,
         depositStatus: "collected",
         depositAmountCents: 2750,
+        depositDispute,
     }) as unknown as ScheduleEvent;
 
 function api(patch: ApiLike["patch"]): ApiLike {
@@ -91,4 +92,21 @@ it("says a staff cancel keeps only what the visit's bill left of the deposit", (
     replica.heldCents = 1250;
     const rest = renderHook(() => useBookingActions(api(patch), visit("confirmed"), NOW));
     expect(rest.result.current.cancelNote).toBe(s.cancelKept("$12.50"));
+});
+
+it("says a deposit the client's bank disputes is left to the dispute, not kept or refunded", () => {
+    replica.heldCents = 1250;
+    const patch = vi.fn().mockResolvedValue({});
+    const open = renderHook(() =>
+        useBookingActions(api(patch), visit("pending", "under_review"), NOW),
+    );
+    expect(open.result.current.cancelNote).toBe(s.depositDisputed("$27.50"));
+    expect(open.result.current.declineNote).toBe(s.depositDisputed("$27.50"));
+    expect(open.result.current.noShowNote).toBe(s.depositDisputed("$27.50"));
+    const lost = renderHook(() => useBookingActions(api(patch), visit("pending", "lost"), NOW));
+    expect(lost.result.current.cancelNote).toBe(s.depositDisputeLost("$27.50"));
+    expect(lost.result.current.declineNote).toBe(s.depositDisputeLost("$27.50"));
+    expect(lost.result.current.noShowNote).toBe(s.depositDisputeLost("$27.50"));
+    const won = renderHook(() => useBookingActions(api(patch), visit("pending", "won"), NOW));
+    expect(won.result.current.declineNote).toBe(s.declineRefund("$27.50"));
 });

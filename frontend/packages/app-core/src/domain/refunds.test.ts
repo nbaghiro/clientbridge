@@ -95,6 +95,7 @@ describe("disputeView", () => {
         withdrawn_cents: 0,
         returned_cents: 0,
         fee_cents: 1500,
+        canceled_refund_cents: 0,
         opened_at: null,
         ...extra,
     });
@@ -226,5 +227,14 @@ describe("disputeView", () => {
             held: [],
         });
         expect(disputeView(dispute(), now, ZONE).note).toBeNull();
+    });
+
+    it("tells staff not to pay back a refund the open dispute canceled", () => {
+        const canceled = dispute({ canceled_refund_cents: 2000 });
+        expect(disputeView(canceled, now, ZONE).note).toBe(s.refundCanceledNote("$20.00"));
+        const asked = dispute({ canceled_refund_cents: 2000, dispute_status: "inquiry" });
+        expect(disputeView(asked, now, ZONE).note).toBe(s.refundCanceledNote("$20.00"));
+        const lost = dispute({ canceled_refund_cents: 2000, dispute_status: "lost" });
+        expect(disputeView(lost, now, ZONE).note).toBeNull();
     });
 });
