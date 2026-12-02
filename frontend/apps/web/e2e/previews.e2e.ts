@@ -266,13 +266,22 @@ test("MSG-E2E-22 the ready, moved, form and contract previews each match the tex
         await page.getByRole("button", { name: b.close, exact: true }).click();
         await expect(panel).toBeHidden();
         const loaded = previewLoaded(page, `/v1/previews/bookings/${visit.id}/rescheduled`);
-        await dragCard(page, page.getByTestId(`event-${visit.id}`), 2);
         const review = page.getByRole("dialog").filter({
             has: page.getByRole("heading", {
                 name: b.review.moveTitle(fixture.clientName),
                 exact: true,
             }),
         });
+        // a press the calendar takes before the card is draggable opens a new booking instead
+        const draft = page.getByRole("form", { name: b.newBooking, exact: true });
+        await expect(async () => {
+            if (await draft.isVisible())
+                await draft
+                    .getByRole("button", { name: strings.common.cancel, exact: true })
+                    .click();
+            await dragCard(page, page.getByTestId(`event-${visit.id}`), 2);
+            await expect(review).toBeVisible({ timeout: 10_000 });
+        }).toPass({ timeout: 90_000 });
         const preview = await expectPreview(review, await loaded);
         expect(preview.text?.to).toBe(fixture.clientPhone);
         expect(await textsTo(page.request, fixture.clientPhone)).toEqual([]);
