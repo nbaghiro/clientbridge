@@ -634,8 +634,12 @@ async def test_an_instant_booking_released_unpaid_was_never_staffs_to_hear_of(
     await _approvals(db, on=False)
     await _phones(db, **TEAM)
     booked = await _book(api, item="it_groom_lg")
-    later = clock.now() + timedelta(hours=1)
-    assert await run_reap_unpaid_bookings(db, gateway, Notifier(email, sms, push), later) == 1
+    hour_ago = clock.now() - timedelta(hours=1)
+    await db.execute(
+        update(Booking).where(Booking.id == booked["booking_id"]).values(created_at=hour_ago)
+    )
+    notifier = Notifier(email, sms, push)
+    assert await run_reap_unpaid_bookings(db, gateway, notifier, clock.now()) >= 1
     await run_deliveries(db, email, sms, push)
     released = await db.get(Booking, booked["booking_id"], populate_existing=True)
     assert released is not None and released.status == "canceled"

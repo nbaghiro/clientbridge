@@ -31,10 +31,6 @@ export function PaymentsScreen() {
         nav.setParams({ tab: undefined });
     }, [nav]);
     useLinkOnce(params?.tab, setTab, clearTab);
-    // Sales has taken the view by now, so the next link to the same view switches again
-    useEffect(() => {
-        if (params?.view !== undefined) nav.setParams({ view: undefined });
-    }, [nav, params?.view]);
     const current = tabs.find((t) => t.key === tab) ?? tabs[0];
     const shown = current?.key;
     // tabs wait on the role, so the dispute is cleared only once Refunds has rendered and taken it
@@ -42,7 +38,7 @@ export function PaymentsScreen() {
         if (params?.dispute !== undefined && shown === "refunds")
             nav.setParams({ dispute: undefined });
     }, [nav, params?.dispute, shown]);
-    // Sales takes the view as it shows
+    // cleared only once Sales shows and has taken it, so the next link to the same view switches again
     useEffect(() => {
         if (params?.view !== undefined && shown === "sales") nav.setParams({ view: undefined });
     }, [nav, params?.view, shown]);
