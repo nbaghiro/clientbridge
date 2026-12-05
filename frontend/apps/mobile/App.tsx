@@ -1,6 +1,6 @@
 import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
-import { type ReactElement, type ReactNode, useEffect, useState } from "react";
+import { type ReactElement, type ReactNode, useState } from "react";
 import {
     type BusinessSwitch,
     BusinessSwitchProvider,
@@ -41,7 +41,7 @@ import { clearSession, getSession, rememberUser, signIn } from "./src/lib/auth";
 import { stripePublishableKey } from "./src/lib/config";
 import { isTablet } from "./src/lib/device";
 import { connectPowerSync, replica, signOut } from "./src/lib/powersync";
-import { registerForPush, unregisterFromPush, usePushTaps } from "./src/lib/push";
+import { silencePush, unregisterFromPush, usePushRegistration, usePushTaps } from "./src/lib/push";
 import { useOpenLink } from "./src/lib/links";
 import { SignOutContext } from "./src/lib/session";
 import type { RootStackParamList, TabParamList } from "./src/navigation";
@@ -149,6 +149,7 @@ const lifecycle = {
         // A replaced restore (development runs effects twice) must not touch the replica.
         if (stale()) return null;
         if (session.state !== "user") {
+            if (session.state === "none") silencePush();
             await replica.pause();
             return session.state === "unverified" ? "unverified" : null;
         }
@@ -162,7 +163,12 @@ const lifecycle = {
         await endSession();
         await signOut();
     },
-    subscribe: onSignedOut,
+    subscribe: (signedOut: () => void) => {
+        onSignedOut(() => {
+            silencePush();
+            signedOut();
+        });
+    },
     clearCredentials: endSession,
 };
 
@@ -235,10 +241,7 @@ function AuthedApp({ onSignOut }: { onSignOut: () => void }) {
     const business = useBusinessLoad();
     // A newer server zone table rerenders every formatted time once.
     const zones = useServerZones(api);
-    useEffect(() => {
-        // Not before a business exists, when nothing yet explains why it would notify anyone.
-        if (business.ready) registerForPush().catch(() => undefined);
-    }, [business.ready]);
+    usePushRegistration(business.ready);
     if (!business.ready) {
         if (business.state === "empty") return <OnboardingScreen onSignOut={onSignOut} />;
         return (

@@ -55,6 +55,7 @@ streams:
       - SELECT booking_id, staff_id, item_id, description, quantity, unit_amount_cents, id, business_id, created_at, updated_at FROM addons WHERE staff_id IN own
       - SELECT staff_id, basis, weekday, date, start_time, end_time, available, note, starts_at, ends_at, reason, id, business_id, created_at, updated_at FROM hours WHERE staff_id IN own
       - SELECT item_id, staff_id, client_id, frequency, interval, byday, monthly_by, count, until, status, id, business_id, created_at, updated_at FROM recurrences WHERE staff_id IN own
+      - SELECT staff_id, seen_at, read_ids, id, business_id, created_at, updated_at FROM notification_reads WHERE staff_id IN own
       - SELECT owner_type, owner_id, category, code, currency, balance_cents, id, business_id, created_at, updated_at FROM accounts WHERE owner_type = 'staff' AND owner_id IN own
       - SELECT journal_id, account_id, owner_type, owner_id, amount_cents, currency, event, source_type, source_id, subject_type, subject_id, ref, leg, meta, occurred_at, available_at, created_at, id, business_id FROM entries WHERE owner_type = 'staff' AND owner_id IN own
 
@@ -98,11 +99,11 @@ streams:
       own: SELECT id FROM staff WHERE user_id = auth.user_id() AND status = 'active'
     queries:
       - SELECT item_id, staff_id, resource_id, recurrence_id, starts_at, ends_at, capacity, status, id, business_id, created_at, updated_at FROM slots WHERE staff_id IN own AND substring(starts_at, 1, 7) IN subscription.parameter('months')
-      - SELECT slot_id, starts_at, staff_id, client_id, subject_id, package_id, subscription_id, invoice_id, estimate_id, status, source, price_cents, deposit_amount_cents, deposit_status, confirmed_at, departed_at, checked_in_at, order_id, charged_at, completed_at, canceled_at, reminded_at, reschedule_count, rescheduled_at, id, business_id, created_at, updated_at, deleted_at FROM bookings WHERE staff_id IN own AND deleted_at IS NULL AND substring(starts_at, 1, 7) IN subscription.parameter('months')
+      - SELECT slot_id, starts_at, staff_id, client_id, subject_id, package_id, subscription_id, invoice_id, estimate_id, status, source, price_cents, deposit_amount_cents, deposit_status, confirmed_at, waitlisted_at, departed_at, checked_in_at, order_id, charged_at, completed_at, canceled_at, reminded_at, reschedule_count, rescheduled_at, id, business_id, created_at, updated_at, deleted_at FROM bookings WHERE staff_id IN own AND deleted_at IS NULL AND substring(starts_at, 1, 7) IN subscription.parameter('months')
 
   history_full:
     with:
       managed: SELECT business_id FROM staff WHERE user_id = auth.user_id() AND status = 'active' AND (role = 'owner' OR role = 'admin')
     queries:
       - SELECT item_id, staff_id, resource_id, recurrence_id, starts_at, ends_at, capacity, status, id, business_id, created_at, updated_at FROM slots WHERE business_id IN managed AND substring(starts_at, 1, 7) IN subscription.parameter('months')
-      - SELECT slot_id, starts_at, staff_id, client_id, subject_id, package_id, subscription_id, invoice_id, estimate_id, status, source, price_cents, deposit_amount_cents, deposit_status, confirmed_at, departed_at, checked_in_at, order_id, charged_at, completed_at, canceled_at, reminded_at, reschedule_count, rescheduled_at, id, business_id, created_at, updated_at, deleted_at FROM bookings WHERE business_id IN managed AND deleted_at IS NULL AND substring(starts_at, 1, 7) IN subscription.parameter('months')
+      - SELECT slot_id, starts_at, staff_id, client_id, subject_id, package_id, subscription_id, invoice_id, estimate_id, status, source, price_cents, deposit_amount_cents, deposit_status, confirmed_at, waitlisted_at, departed_at, checked_in_at, order_id, charged_at, completed_at, canceled_at, reminded_at, reschedule_count, rescheduled_at, id, business_id, created_at, updated_at, deleted_at FROM bookings WHERE business_id IN managed AND deleted_at IS NULL AND substring(starts_at, 1, 7) IN subscription.parameter('months')

@@ -105,6 +105,18 @@ selfservice:
       use: code
       after:
         hooks:
+          # first: Kratos merges env overrides into a hook list by index and nulls the entries they skip
+          - hook: web_hook
+            config:
+              url: http://host.docker.internal:8701/webhooks/auth-password
+              method: POST
+              body: file:///etc/config/auth/password.jsonnet
+              auth:
+                type: api_key
+                config:
+                  name: X-Webhook-Secret
+                  value: unset
+                  in: header
           - hook: revoke_active_sessions
     settings:
       ui_url: http://localhost:8700/setup/security
@@ -113,6 +125,18 @@ selfservice:
       after:
         password:
           hooks:
+            # first: Kratos merges env overrides into a hook list by index and nulls the entries they skip
+            - hook: web_hook
+              config:
+                url: http://host.docker.internal:8701/webhooks/auth-password
+                method: POST
+                body: file:///etc/config/auth/password.jsonnet
+                auth:
+                  type: api_key
+                  config:
+                    name: X-Webhook-Secret
+                    value: unset
+                    in: header
             - hook: revoke_active_sessions
     logout:
       after:

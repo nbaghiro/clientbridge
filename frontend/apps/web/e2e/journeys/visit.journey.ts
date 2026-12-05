@@ -2210,3 +2210,192 @@ test("SCH-E2E-24 a paid deposit on a visit that doesn't go ahead ends kept: a no
         await policy(true);
     }
 });
+
+test("PUSH-E2E-01 a request and a message made on Connect push to the visit's member and the managers, and their bells open the visit and the conversation, stay read on another device, and hear the client cancel", async ({
+    page,
+    browser,
+}) => {
+    test.setTimeout(240_000);
+    const b = strings.publicBooking;
+    const m = strings.publicManage;
+    const n = strings.notifications;
+    await signIn(page);
+    const fixture = { ...(await raceFixture(page)), staffId: demoId("st_diego") };
+    const contact = raceContact("Clementine");
+    const team: Record<"owner" | "diego" | "priya", { on: Page; phone: string }> = {
+        owner: { on: page, phone: `e2e-owner-${randomUUID()}` },
+        diego: { on: page, phone: `e2e-diego-${randomUUID()}` },
+        priya: { on: page, phone: `e2e-priya-${randomUUID()}` },
+    };
+    const contexts = [];
+    for (const who of ["diego", "priya"] as const) {
+        const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
+        contexts.push(context);
+        team[who].on = await context.newPage();
+        await signIn(team[who].on, {
+            email: runEmail(`${who}@birchbark.example`),
+            password: "demo1234",
+        });
+    }
+    const phones = Object.values(team);
+    for (const { on, phone } of phones)
+        await apiCall(
+            on,
+            "POST",
+            "/v1/devices/register",
+            { token: phone, platform: "android" },
+            200,
+        );
+    // the run's own phones, whoever else's the shared business has
+    const pushes = async (key: "booking_id" | "client_id", id: string) =>
+        (
+            await select<{ tokens: string[]; body: string; state: string }>`
+                SELECT payload->'message'->'tokens' AS tokens, payload->'message'->>'body' AS body,
+                    state
+                FROM deliveries WHERE payload->>'channel' = 'push'
+                    AND payload->'message'->'data'->>${key} = ${id}
+                ORDER BY id`
+        ).map((push) => ({
+            ...push,
+            tokens: push.tokens
+                .filter((token) => phones.some(({ phone }) => phone === token))
+                .sort(),
+        }));
+    const bellOf = async (on: Page) => {
+        const bell = on.getByRole("dialog", { name: n.title });
+        if (!(await bell.isVisible()))
+            await on.locator("aside").getByRole("button", { name: n.title }).click();
+        await expect(bell).toBeVisible();
+        return bell;
+    };
+    const rowsOf = async (on: Page, text: string) =>
+        (await bellOf(on)).getByRole("button").filter({ hasText: text });
+
+    const context = await customerContext(browser);
+    const client = await context.newPage();
+    const day = await raceTimePicker(client, fixture, 2);
+    await client
+        .getByRole("radiogroup", { name: b.date, exact: true })
+        .getByRole("radio")
+        .nth(day)
+        .click();
+    await client
+        .getByRole("radiogroup", { name: b.openTimes, exact: true })
+        .getByRole("radio")
+        .first()
+        .click();
+    await raceDetails(client, contact);
+    const posted = client.waitForResponse(
+        (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname.endsWith(`/book/${fixture.slug}`),
+    );
+    await client.getByRole("button", { name: b.confirm, exact: true }).click();
+    const booked = (await (await posted).json()) as { booking_id: string; manage_token: string };
+    await expect
+        .poll(() => pushes("booking_id", booked.booking_id), { timeout: 90_000 })
+        .toEqual([
+            {
+                tokens: [team.diego.phone, team.owner.phone],
+                body: expect.stringContaining(
+                    `Booking request from ${contact.name}: ${fixture.itemName}, `,
+                ) as unknown,
+                state: "accepted",
+            },
+        ]);
+
+    const opened = async (on: Page): Promise<void> => {
+        await (await rowsOf(on, contact.name)).filter({ hasText: n.kinds.bookingRequest }).click();
+        await expect(on.getByRole("dialog").getByText(contact.pet).first()).toBeVisible({
+            timeout: 60_000,
+        });
+        await expect(on.getByRole("dialog").getByText(fixture.itemName).first()).toBeVisible();
+        await on.keyboard.press("Escape");
+    };
+    for (const { on } of [team.owner, team.diego]) {
+        await expect(await rowsOf(on, contact.name)).toHaveCount(1, { timeout: 60_000 });
+        await opened(on);
+    }
+
+    await client.goto(manageUrl(booked.manage_token));
+    const body = `Which door do we use? ${randomUUID().slice(0, 8)}`;
+    await client.getByRole("textbox", { name: m.messageLabel, exact: true }).fill(body);
+    await client.getByRole("button", { name: m.messageSend, exact: true }).click();
+    await expect(client.getByText(m.messageSent, { exact: true })).toBeVisible();
+    const [thread] = await select<{ id: string; client_id: string }>`
+        SELECT t.id, t.client_id FROM threads t JOIN bookings b ON b.client_id = t.client_id
+        WHERE b.id = ${booked.booking_id}`;
+    if (thread === undefined) throw new Error("the message opened no conversation");
+    await expect
+        .poll(() => pushes("client_id", thread.client_id), { timeout: 90_000 })
+        .toEqual([
+            {
+                tokens: phones.map(({ phone }) => phone).sort(),
+                body: `Message from ${contact.name}: ${body}`,
+                state: "accepted",
+            },
+        ]);
+
+    for (const { on } of [team.owner, team.diego]) {
+        const row = (await rowsOf(on, body)).first();
+        await expect(row).toBeVisible({ timeout: 60_000 });
+        await expect(row).toHaveAccessibleName(n.unreadLabel(n.kinds.message(contact.name), body));
+        await row.click();
+        await expect(on).toHaveURL(/\/inbox$/);
+        await expect(on.getByRole("heading", { name: contact.name, exact: true })).toBeVisible({
+            timeout: 60_000,
+        });
+        // the thread list's preview comes first, then the message in the open conversation
+        await expect(on.getByText(body, { exact: true }).last()).toBeVisible();
+        await expect((await rowsOf(on, body)).first()).toHaveAccessibleName(
+            n.readLabel(n.kinds.message(contact.name), body),
+        );
+    }
+    // another member's bell has neither, as the visit and its client aren't theirs
+    await expect(await rowsOf(team.priya.on, contact.name)).toHaveCount(0);
+
+    const bell = await bellOf(page);
+    const readAll = bell.getByRole("button", { name: n.markAllRead, exact: true });
+    if (await readAll.isEnabled()) await readAll.click();
+    await page.reload();
+    await expect((await rowsOf(page, body)).first()).toHaveAccessibleName(
+        n.readLabel(n.kinds.message(contact.name), body),
+        { timeout: 60_000 },
+    );
+
+    // another device that opened nothing shows them read too, and what comes next as new
+    const elsewhere = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    contexts.push(elsewhere);
+    const second = await elsewhere.newPage();
+    await signIn(second);
+    await expect((await rowsOf(second, body)).first()).toHaveAccessibleName(
+        n.readLabel(n.kinds.message(contact.name), body),
+        { timeout: 60_000 },
+    );
+    await client.reload();
+    await client.getByRole("button", { name: m.cancel, exact: true }).click();
+    await client.getByRole("button", { name: m.cancelConfirm, exact: true }).click();
+    await expect(client.getByRole("heading", { name: m.canceledTitle })).toBeVisible();
+    await context.close();
+    await expect
+        .poll(async () => (await pushes("booking_id", booked.booking_id)).at(-1), {
+            timeout: 120_000,
+        })
+        .toEqual({
+            tokens: [team.diego.phone, team.owner.phone],
+            body: expect.stringContaining(
+                `Canceled online by ${contact.name}: ${fixture.itemName}, `,
+            ) as unknown,
+            state: "accepted",
+        });
+    const canceled = (await rowsOf(second, contact.name)).filter({
+        hasText: n.kinds.bookingCanceled,
+    });
+    await expect(canceled).toHaveAccessibleName(/^Unread: /, { timeout: 60_000 });
+    await canceled.click();
+    const here = (await rowsOf(page, contact.name)).filter({ hasText: n.kinds.bookingCanceled });
+    await expect(here).toHaveAccessibleName(/^(?!Unread: )/, { timeout: 60_000 });
+    for (const { on, phone } of phones)
+        await apiCall(on, "POST", "/v1/devices/unregister", { token: phone }, 200);
+    for (const other of contexts) await other.close();
+});

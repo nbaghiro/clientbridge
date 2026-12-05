@@ -31,6 +31,7 @@ LAPSED_WRITES = frozenset(
         ("POST", "/v1/me/verification"),
         ("POST", "/v1/devices/register"),
         ("POST", "/v1/devices/unregister"),
+        ("POST", "/v1/notifications/read"),
         ("POST", "/v1/staff/invites/preview"),
         ("POST", "/v1/staff/invites/accept"),
         ("POST", "/v1/staff/invites/{invite_id}/revoke"),

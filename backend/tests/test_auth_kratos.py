@@ -5,10 +5,12 @@ import re
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 import httpx
 import pytest
+import yaml
 
 from clientbridge.core import clock
 from clientbridge.core.config import get_settings
@@ -428,7 +430,35 @@ def test_the_deployed_auth_env_replaces_every_local_url() -> None:
     assert env["SELFSERVICE_METHODS_WEBAUTHN_CONFIG_RP_ID"] == "app.staging.clientbridge.ca"
     assert env["SELFSERVICE_ALLOWED_RETURN_URLS"] == f"{app},clientbridge://auth/callback"
     assert env["COURIER_HTTP_REQUEST_CONFIG_URL"] == "http://api:8000/webhooks/auth-email"
+    forget = "http://api:8000/webhooks/auth-password"
+    assert env["SELFSERVICE_FLOWS_SETTINGS_AFTER_PASSWORD_HOOKS_0_CONFIG_URL"] == forget
+    assert env["SELFSERVICE_FLOWS_RECOVERY_AFTER_HOOKS_0_CONFIG_URL"] == forget
+    hooked = KRATOS_YML.read_text().count("/webhooks/auth-")
+    assert hooked == sum(v.startswith("http://api:8000/webhooks/auth-") for v in env.values())
     assert not set(env) & set(AUTH_SECRETS)
+
+
+def test_every_hook_override_targets_the_first_hook_of_its_list() -> None:
+    config = cast(dict[str, object], yaml.safe_load(KRATOS_YML.read_text()))
+    root = KRATOS_YML.parents[2]
+    sources = (
+        "docker-compose.yml",
+        "backend/e2e/tier.py",
+        "backend/src/clientbridge/core/deployment.py",
+    )
+    found = {
+        m
+        for source in sources
+        for m in re.findall(r"SELFSERVICE_FLOWS_(\w+?)_HOOKS_(\d+)_", (root / source).read_text())
+    }
+    assert {flow for flow, _ in found} == {"SETTINGS_AFTER_PASSWORD", "RECOVERY_AFTER"}
+    for flow, index in found:
+        node: object = config["selfservice"]
+        for key in ["flows", *flow.lower().split("_"), "hooks"]:
+            node = cast(dict[str, object], node)[key]
+        hooks = cast(list[dict[str, object]], node)
+        # Kratos nulls every list entry an override skips, so only the first can be overridden
+        assert (index, hooks[0]["hook"]) == ("0", "web_hook")
 
 
 @pytest.mark.kratos

@@ -1,0 +1,130 @@
+appId: ${APP_ID}
+name: NATIVE-PUSH-03 A member of two teams gets the other business's push while one is open, and the tap switches to it and opens the conversation, from the background and from closed
+tags:
+    - lane
+onFlowComplete:
+    - runScript:
+          file: helpers/team.js
+          env:
+              ACTION: remove
+              STAFF_ID: ${output.joined}
+    - runScript:
+          file: helpers/team.js
+          env:
+              ACTION: revoke
+              PREFIX: ${"owner+" + E2E_NAMESPACE + "@northlight"}
+    - runFlow: helpers/restore-owner.yaml
+---
+- evalScript: ${output.other = "owner+" + E2E_NAMESPACE + "@northlight.example"}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          METHOD: POST
+          PATH: /v1/staff/invites
+          BODY: "${JSON.stringify({ email: output.other, role: 'staff' })}"
+- runScript:
+      file: helpers/client-api.js
+      env:
+          LOGIN: ${output.other}
+          METHOD: POST
+          PATH: /v1/staff/invites/accept
+          BODY: "${JSON.stringify({ token: output.response.invite_token })}"
+- evalScript: ${output.joined = output.response.staff_id}
+# the phone is registered while Northlight is open, and hears about Birchbark too
+- evalScript: ${output.pushPhone = "e2e-phone-" + E2E_NAMESPACE + "-" + Date.now()}
+- runScript:
+      file: helpers/client-api.js
+      env:
+          LOGIN: ${output.other}
+          BUSINESS: bz_northlight
+          METHOD: POST
+          PATH: /v1/devices/register
+          BODY: "${JSON.stringify({ token: output.pushPhone, platform: maestro.platform })}"
+- runFlow:
+      file: helpers/online-visit.yaml
+      env:
+          NAME: Juniper Halvorsen
+- runFlow: helpers/owner.yaml
+- tapOn: "Setup"
+- scrollUntilVisible:
+      element: "Sign out"
+      direction: DOWN
+- tapOn: "Sign out"
+- extendedWaitUntil:
+      visible: "Sign in"
+      timeout: 30000
+- tapOn: "you@business.ca"
+- inputText: ${output.other}
+- tapOn: "••••••••"
+- eraseText
+- inputText: "demo1234"
+- runFlow: helpers/sign-in.yaml
+- runFlow: helpers/decline-save-password.yaml
+- extendedWaitUntil:
+      visible: "Which business\\?"
+      timeout: 60000
+# iOS names the empty picker by its label, below the text of the same name; Android reads its placeholder
+- runFlow:
+      when:
+          platform: iOS
+      commands:
+          - tapOn:
+                text: "Business"
+                index: 1
+- runFlow:
+      when:
+          platform: Android
+      commands:
+          - tapOn: "Choose a business to continue"
+- tapOn: "Northlight Security"
+- extendedWaitUntil:
+      visible: "Booked today.*"
+      timeout: 90000
+- pressKey: home
+- runScript:
+      file: helpers/manage-link.js
+      env:
+          TOKEN: ${output.booking.manage_token}
+          ACTION: message
+          WORDS: "Is there parking out back?"
+- runFlow:
+      file: helpers/tap-push.yaml
+      env:
+          KEY: ${"inbound:" + output.messageId}
+          TEXT: ".*Message from Juniper Halvorsen: Is there parking out back\\?.*"
+- extendedWaitUntil:
+      visible: "Client details"
+      timeout: 60000
+- assertVisible: "Juniper Halvorsen"
+- assertVisible: "Is there parking out back\\?"
+- takeScreenshot: push-switched-business
+# the app now has Birchbark open, where staff see no sales
+- tapOn:
+      id: "tab-today"
+- extendedWaitUntil:
+      visible: "Good .*, Erik"
+      timeout: 60000
+- assertNotVisible: "Booked today.*"
+# back to Northlight, then the same from a closed app
+- tapOn: "Setup"
+- tapOn: "Northlight Security"
+- extendedWaitUntil:
+      visible: "Booked today.*"
+      timeout: 90000
+- stopApp
+- runScript:
+      file: helpers/manage-link.js
+      env:
+          TOKEN: ${output.booking.manage_token}
+          ACTION: message
+          WORDS: "Found the lot, thanks"
+- runFlow:
+      file: helpers/tap-push.yaml
+      env:
+          KEY: ${"inbound:" + output.messageId}
+          TEXT: ".*Message from Juniper Halvorsen: Found the lot, thanks.*"
+- extendedWaitUntil:
+      visible: "Client details"
+      timeout: 90000
+- assertVisible: "Juniper Halvorsen"
+- assertVisible: "Found the lot, thanks"

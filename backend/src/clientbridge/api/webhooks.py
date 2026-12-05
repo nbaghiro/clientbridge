@@ -23,14 +23,14 @@ from clientbridge.core.deps import (
 from clientbridge.integrations.resend import valid_resend_signature
 from clientbridge.integrations.stripe import WebhookVerificationError, WebhookVersionError
 from clientbridge.integrations.twilio import valid_twilio_signature
-from clientbridge.schemas.auth import AuthEmailIn
+from clientbridge.schemas.auth import AuthEmailIn, AuthPasswordIn
 from clientbridge.services.deliveries import (
     EmailEventPending,
     process_email_event,
     send_queued,
 )
 from clientbridge.services.messaging import process_inbound_sms
-from clientbridge.services.notifications import send_auth_email
+from clientbridge.services.notifications import forget_devices, send_auth_email
 from clientbridge.services.payments import process_stripe_event
 
 _log = logging.getLogger(__name__)
@@ -104,6 +104,19 @@ async def auth_email_webhook(
     if not secret or not secrets.compare_digest(x_webhook_secret, secret):
         return Response(status_code=401)
     await send_auth_email(email, body)
+    return Response(status_code=200)
+
+
+@router.post("/auth-password")
+async def auth_password_webhook(
+    body: AuthPasswordIn,
+    db: DbSession,
+    secret: AuthEmailSecretDep,
+    x_webhook_secret: Annotated[str, Header(alias="X-Webhook-Secret")] = "",
+) -> Response:
+    if not secret or not secrets.compare_digest(x_webhook_secret, secret):
+        return Response(status_code=401)
+    await forget_devices(db, str(body.identity_id))
     return Response(status_code=200)
 
 

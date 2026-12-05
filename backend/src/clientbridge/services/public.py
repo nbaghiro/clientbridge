@@ -94,6 +94,7 @@ from clientbridge.services.bookings import (
     OVERLAP,
     Availability,
     addon_minutes,
+    awaiting_deposit,
     booked_count_expr,
     carry_crew,
     create_booking_core,
@@ -485,6 +486,10 @@ class PublicBookingService:
             await notifier.on_series_booked(self.db, result.booking_ids, "booked")
         else:
             await notifier.on_booking_confirmed(self.db, result.booking_id)
+        booking = await self.db.get(Booking, result.booking_id)
+        # staff hear of an online booking once its deposit lands, as the reaper may release it
+        if booking is not None and not awaiting_deposit(booking):
+            await notifier.on_booked_online(self.db, booking.id)
         return result
 
     async def _enrol(
@@ -594,6 +599,7 @@ class PublicBookingService:
                 client_id=client.id,
                 subject_id=subject_id,
                 status="waitlisted",
+                waitlisted_at=clock.now(),
                 source="online",
                 price_cents=item.price_cents,
                 deposit_amount_cents=deposit,
@@ -1219,11 +1225,16 @@ class PublicManageService:
         request = {"booking_id": booking.id}
         days = await self._program_days(booking, slot)
 
-        async def notify(canceled: list[str]) -> None:
-            if canceled:
-                await queued_notifier(
-                    self.db, business.id, delivery_key("booking", booking.id, each=True)
-                ).on_visits_canceled(self.db, canceled)
+        async def notify(canceled: list[str], *, known: bool) -> None:
+            if not canceled:
+                return
+            notifier = queued_notifier(
+                self.db, business.id, delivery_key("booking", booking.id, each=True)
+            )
+            await notifier.on_visits_canceled(self.db, canceled)
+            # staff never heard of a waitlist place or of a request still on its deposit
+            if known:
+                await notifier.on_canceled_online(self.db, canceled)
 
         async def run(cmd: Command) -> ManageCancelResult:
             was = booking.status
@@ -1242,14 +1253,16 @@ class PublicManageService:
                     for b in await lock_bookings(self.db, business.id, [b.id for b in days])
                     if b.status in ("pending", "confirmed")
                 ]
+                known = not any(awaiting_deposit(b) for b in live)
                 refunded = await withdraw(self.db, self.gateway, live, cmd)
                 cmd.record(_CANCEL_SCOPE, entity_type="booking", entity_id=booking.id)
-                await notify([b.id for b in live] if was != "canceled" else [])
+                await notify([b.id for b in live] if was != "canceled" else [], known=known)
                 return ManageCancelResult(
                     deposit="refunded" if refunded > 0 else "none", refund_cents=refunded
                 )
             refunded = 0
             paying = False
+            known = was in ("pending", "confirmed") and not awaiting_deposit(booking)
             if booking.deposit_status == "collected":
                 refunded = await refund_deposit(self.db, self.gateway, booking)
             elif booking.deposit_status == "pending":
@@ -1277,7 +1290,7 @@ class PublicManageService:
                 ),
                 refund_cents=refunded,
             )
-            await notify([booking.id] if was != "canceled" else [])
+            await notify([booking.id] if was != "canceled" else [], known=known)
             cmd.record(_CANCEL_SCOPE, entity_type="booking", entity_id=booking.id)
             return result
 

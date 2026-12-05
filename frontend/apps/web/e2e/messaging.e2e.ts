@@ -926,10 +926,16 @@ test("MSG-E2E-26 the contact panel tells texts from offers through a STOP and a 
     await reply.fill("Welcome back!");
     await page.getByRole("button", { name: s.send, exact: true }).click();
     await expect(reply).toHaveValue("");
-    // the open conversation marks the synced START read a moment after it arrives
+    // the open conversation marks START read once it syncs, which can take as long as the panel above
     await expect
-        .poll(async () =>
-            (await clientOutreach(contact.id)).messages.map((m) => [m.direction, m.status, m.body]),
+        .poll(
+            async () =>
+                (await clientOutreach(contact.id)).messages.map((m) => [
+                    m.direction,
+                    m.status,
+                    m.body,
+                ]),
+            { timeout: 30_000 },
         )
         .toEqual([
             ["in", "read", "Here's Maple\n(Sent 2 attachments that can't be shown here)"],

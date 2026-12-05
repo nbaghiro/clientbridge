@@ -6,7 +6,15 @@ import {
 } from "@clientbridge/sync";
 import type { CommonPowerSyncDatabase, SyncStatus } from "@powersync/common";
 import { usePowerSync, useQuery } from "@powersync/react";
-import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import {
+    useCallback,
+    useEffect,
+    useMemo,
+    useReducer,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 
 import { type ApiLike, failedStatus } from "../api";
 import {
@@ -103,13 +111,16 @@ export function useServerZones(api: ApiLike): string {
 /** A JSON list kept on this device, newest first and capped at `max`. */
 export function useDeviceList(key: string, max = 8): [string[], (next: string[]) => void] {
     const [raw, set] = useDevicePref(key);
-    let list: string[] = [];
-    try {
-        const parsed: unknown = raw === null ? [] : JSON.parse(raw);
-        if (Array.isArray(parsed)) list = parsed.filter((v): v is string => typeof v === "string");
-    } catch {
-        list = [];
-    }
+    const list = useMemo((): string[] => {
+        try {
+            const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+            return Array.isArray(parsed)
+                ? parsed.filter((v): v is string => typeof v === "string")
+                : [];
+        } catch {
+            return [];
+        }
+    }, [raw]);
     const save = useCallback(
         (next: string[]) => {
             set(next.length === 0 ? null : JSON.stringify(next.slice(0, max)));

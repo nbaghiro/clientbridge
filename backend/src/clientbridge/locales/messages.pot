@@ -10,6 +10,11 @@ msgstr ""
 msgid "booking_canceled.body"
 msgstr ""
 
+msgid "booking_canceled.push"
+msgid_plural "booking_canceled.push"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "booking_confirmed.body"
 msgstr ""
 
@@ -37,6 +42,9 @@ msgstr ""
 msgid "booking_moved.push"
 msgstr ""
 
+msgid "booking_new.push"
+msgstr ""
+
 msgid "booking_reassigned.body"
 msgstr ""
 
@@ -47,6 +55,9 @@ msgid "booking_reminder.body"
 msgstr ""
 
 msgid "booking_reminder.body_link"
+msgstr ""
+
+msgid "booking_request.push"
 msgstr ""
 
 msgid "booking_requested.body"
@@ -259,6 +270,9 @@ msgid "online_order.body"
 msgstr ""
 
 msgid "online_order.heading"
+msgstr ""
+
+msgid "online_order.push"
 msgstr ""
 
 msgid "online_order.subject"

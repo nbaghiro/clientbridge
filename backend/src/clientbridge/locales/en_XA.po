@@ -10,6 +10,11 @@ msgstr "[Šîĝñ-îñ çöðé~~~~~]"
 msgid "booking_canceled.body"
 msgstr "[Ýöûŕ åþþöîñţɱéñţ ŵîţĥ {business} öñ {when} ŵåš çåñçéļéð.~~~~~~~~~~~~~~]"
 
+msgid "booking_canceled.push"
+msgid_plural "booking_canceled.push"
+msgstr[0] "[Çåñçéļéð öñļîñé ƀý {client}: {service}, {when}~~~~~~~~~]"
+msgstr[1] "[Çåñçéļéð öñļîñé ƀý {client}: {service}, {count} ðåýš ƒŕöɱ {when}~~~~~~~~~~~~]"
+
 msgid "booking_confirmed.body"
 msgstr "[Ýöû'ŕé ƀööķéð ƒöŕ {when} ŵîţĥ {business}.~~~~~~~~~]"
 
@@ -37,6 +42,9 @@ msgstr "[Å ɱéɱƀéŕ öƒ ţĥé ţéåɱ~~~~~~~]"
 msgid "booking_moved.push"
 msgstr "[Ṽîšîţ ɱöṽéð ƀý {client}: {when}~~~~~~]"
 
+msgid "booking_new.push"
+msgstr "[Ɓööķéð öñļîñé ƀý {client}: {service}, {when}~~~~~~~~]"
+
 msgid "booking_reassigned.body"
 msgstr "[Ýöûŕ åþþöîñţɱéñţ ŵîţĥ {business} öñ {when} îš ñöŵ ŵîţĥ {member}.~~~~~~~~~~~~~~]"
 
@@ -48,6 +56,9 @@ msgstr "[Ŕéɱîñðéŕ: ýöû ĥåṽé åñ åþþöîñţɱéñţ öñ {wh
 
 msgid "booking_reminder.body_link"
 msgstr "[Ŕéɱîñðéŕ: ýöû ĥåṽé åñ åþþöîñţɱéñţ öñ {when} ŵîţĥ {business}. Çĥåñĝé öŕ çåñçéļ: {link}~~~~~~~~~~~~~~~~~~~~~~~]"
+
+msgid "booking_request.push"
+msgstr "[Ɓööķîñĝ ŕéǫûéšţ ƒŕöɱ {client}: {service}, {when}~~~~~~~~~]"
 
 msgid "booking_requested.body"
 msgstr "[{business} ŕéçéîṽéð ýöûŕ ŕéǫûéšţ ƒöŕ {when} åñð ŵîļļ ļéţ ýöû ķñöŵ öñçé îţ'š çöñƒîŕɱéð.~~~~~~~~~~~~~~~~~~~~~~~~~]"
@@ -262,6 +273,9 @@ msgstr "[Å çļîéñţ þåîð {amount} ƒöŕ åñ öñļîñé öŕðéŕ. 
 
 msgid "online_order.heading"
 msgstr "[Öñļîñé öŕðéŕ þåîð~~~~~~]"
+
+msgid "online_order.push"
+msgstr "[Öñļîñé öŕðéŕ þåîð, ƒöŕ þîçķûþ~~~~~~~~~~~]"
 
 msgid "online_order.subject"
 msgstr "[Öñļîñé öŕðéŕ þåîð: {amount}, ƒöŕ þîçķûþ~~~~~~~~~~~]"

@@ -85,6 +85,7 @@ def _builders() -> dict[str, Render]:
             order=LINK,
         ),
         "receipt_pickup_line": lambda c: n.receipt_pickup_line(c, NAME),
+        "online_order_alert_text": n.online_order_alert_text,
         "online_order_alert_message": lambda c: n.online_order_alert_message(c, amount(c)),
         "sale_receipt_message": lambda c: (
             n.sale_receipt_message(c, NAME, 42, LINK),
@@ -210,6 +211,14 @@ def _builders() -> dict[str, Render]:
         "pad_link_message": lambda c: n.pad_link_message(c, NAME, LINK),
         "inbound_message_text": lambda c: n.inbound_message_text(c, "Sale", 2),
         "inbound_message_alert_text": lambda c: n.inbound_message_alert_text(c, NAME, "Sale"),
+        "booking_new_alert_text": lambda c: n.booking_new_alert_text(c, NAME, "Sale", when(c)),
+        "booking_request_alert_text": lambda c: n.booking_request_alert_text(
+            c, NAME, "Sale", when(c)
+        ),
+        "booking_canceled_alert_text": lambda c: (
+            n.booking_canceled_alert_text(c, NAME, "Sale", when(c), 1)
+            + n.booking_canceled_alert_text(c, NAME, "Sale", when(c), 3)
+        ),
         "booking_moved_alert_text": lambda c: n.booking_moved_alert_text(c, NAME, when(c)),
         "visit_note_body": lambda c: n.visit_note_body(c, "Sale", LINK),
         "broadcast_text": lambda c: n.broadcast_text(c, NAME, "Sale"),
@@ -278,6 +287,11 @@ def test_plural_follows_the_count() -> None:
     one = plural(SOURCE_LOCALE, "returning_code.body", 1, code="1")
     many = plural(SOURCE_LOCALE, "returning_code.body", 10, code="1")
     assert "expires in 1 minute." in one and "expires in 10 minutes." in many
+
+
+def test_a_plurals_count_is_formatted_as_a_number() -> None:
+    days = plural(SOURCE_LOCALE, "booking_canceled.push", 1200, client="A", service="B", when="C")
+    assert days == "Canceled online by A: B, 1,200 days from C"
 
 
 @pytest.mark.parametrize(

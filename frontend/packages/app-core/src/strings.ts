@@ -5104,6 +5104,7 @@ interface Strings {
     };
     readonly notifications: {
         readonly title: string;
+        readonly channel: string;
         readonly markAllRead: string;
         readonly all: string;
         readonly unreadCount: (n: number) => string;

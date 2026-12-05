@@ -1,0 +1,9 @@
+appId: ${APP_ID}
+---
+# delivers the push queued under KEY to this phone and taps the banner that says TEXT, which stays a few seconds
+- runScript:
+      file: control.js
+      env:
+          ACTION: push
+          PAYLOAD: ${KEY + " " + output.pushPhone}
+- tapOn: ${TEXT}

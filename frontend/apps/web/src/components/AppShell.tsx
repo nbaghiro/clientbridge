@@ -80,7 +80,7 @@ export function AppShell({ onSignOut }: { onSignOut: () => void }) {
 
     const viewer = useViewer();
     const nav = useShellNav(viewer);
-    const notifications = useNotifications(viewer);
+    const notifications = useNotifications(api, viewer);
     const sync = useSyncState();
     const [createOpen, setCreateOpen] = useState(false);
     const [searchOpen, setSearchOpen] = useState(false);

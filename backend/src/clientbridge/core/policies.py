@@ -42,6 +42,7 @@ TABLE_POLICIES: Mapping[str, TablePolicy] = MappingProxyType(
         "lines": TablePolicy("tenant", "business_id", "billing"),
         "messages": TablePolicy("tenant", "business_id", "messaging"),
         "notes": TablePolicy("tenant", "business_id", "clients"),
+        "notification_reads": TablePolicy("tenant", "business_id", "platform"),
         "orders": TablePolicy("tenant", "business_id", "billing"),
         "packages": TablePolicy("tenant", "business_id", "catalog"),
         "payment_methods": TablePolicy("tenant", "business_id", "payments"),

@@ -1,4 +1,4 @@
-// Changes a client as another device would: METHOD on PATH with BODY (and KEY as its retry key), signed in as the owner or LOGIN.
+// Changes a client as another device would: METHOD on PATH with BODY (and KEY as its retry key), signed in as the owner or LOGIN, in Birchbark or BUSINESS.
 if (typeof API_URL === "undefined" || typeof AUTH_URL === "undefined")
     throw new Error("API_URL or AUTH_URL is not set: run the flows through the native lane");
 var flow = json(http.get(AUTH_URL + "/self-service/login/api").body);
@@ -21,7 +21,8 @@ var request = {
         {
             "Content-Type": "application/json",
             "X-Session-Token": session.session_token,
-            "X-Business-Id": "bz_birchbark_" + E2E_NAMESPACE,
+            "X-Business-Id":
+                (typeof BUSINESS === "undefined" ? "bz_birchbark" : BUSINESS) + "_" + E2E_NAMESPACE,
         },
         typeof KEY === "undefined" ? {} : { "Idempotency-Key": KEY },
     ),

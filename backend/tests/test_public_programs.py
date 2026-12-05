@@ -1,14 +1,17 @@
 from datetime import timedelta
 
 import httpx
+import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
 from clientbridge.core.ids import new_id
 from clientbridge.models.business import Business
+from clientbridge.models.platform import Device
 from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.services.bookings import booked_count, run_reap_unpaid_bookings
+from clientbridge.services.deliveries import run_deliveries
 from clientbridge.services.notifications import Notifier
 from tests.conftest import (
     BIZ,
@@ -17,7 +20,7 @@ from tests.conftest import (
     FakePushSender,
     FakeSmsSender,
 )
-from tests.helpers import enable_payments, key
+from tests.helpers import deposit_payment, enable_payments, key, settle
 from tests.test_programs import FIRST, days, enrol, program_item, schedule
 
 SLUG = "birchbark"
@@ -136,6 +139,58 @@ async def test_a_new_client_asks_to_enrol_when_the_business_approves_them(
     assert {b.status for b in rows} == {"pending"}
 
 
+@pytest.mark.parametrize("asked", [False, True])
+async def test_an_enrolment_alerts_whoever_teaches_any_of_its_days(
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    unauth: httpx.AsyncClient,
+    push: FakePushSender,
+    asked: bool,
+) -> None:
+    item_id = await _program(as_owner, db)
+    if not asked:
+        await _no_approval(db)
+    last = await db.scalar(
+        select(Slot).where(Slot.item_id == item_id).order_by(Slot.starts_at.desc()).limit(1)
+    )
+    assert last is not None
+    last.staff_id = "st_diego"
+    for token, user in (("Own", "us_dev"), ("Die", "us_diego"), ("Pri", "us_priya")):
+        db.add(
+            Device(id=f"dvt_{token}", business_id=BIZ, user_id=user, token=token, platform="ios")
+        )
+    await db.flush()
+    await _book(unauth, _body(item_id))
+    [alert] = push.sent
+    assert sorted(alert.tokens) == ["Die", "Own"]
+    assert alert.body.startswith("Booking request" if asked else "Booked online")
+
+
+async def test_a_program_request_alerts_the_same_members_once_its_deposit_lands(
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    unauth: httpx.AsyncClient,
+    push: FakePushSender,
+) -> None:
+    await enable_payments(db)
+    item_id = await _program(as_owner, db, deposit=True)
+    last = await db.scalar(
+        select(Slot).where(Slot.item_id == item_id).order_by(Slot.starts_at.desc()).limit(1)
+    )
+    assert last is not None
+    last.staff_id = "st_diego"
+    for token, user in (("Own", "us_dev"), ("Die", "us_diego")):
+        db.add(
+            Device(id=f"dvt_{token}", business_id=BIZ, user_id=user, token=token, platform="ios")
+        )
+    await db.flush()
+    booked = await _book(unauth, _body(item_id))
+    assert booked["status"] == "pending" and push.sent == []
+    await settle(unauth, db, await deposit_payment(db, str(booked["booking_id"])))
+    [alert] = [p for p in push.sent if p.data["type"] == "booking"]
+    assert sorted(alert.tokens) == ["Die", "Own"]
+
+
 async def test_siblings_enrol_online_in_one_run(
     as_owner: httpx.AsyncClient, db: AsyncSession, unauth: httpx.AsyncClient
 ) -> None:
@@ -165,10 +220,14 @@ async def test_the_manage_link_cancels_the_whole_enrolment(
     db: AsyncSession,
     unauth: httpx.AsyncClient,
     sms: FakeSmsSender,
+    push: FakePushSender,
 ) -> None:
     item_id = await _program(as_owner, db)
     await _no_approval(db)
     booked = _ids(await _book(unauth, _body(item_id)))
+    db.add(Device(id="dvt_own", business_id=BIZ, user_id="us_dev", token="Own", platform="ios"))
+    await db.flush()
+    push.sent.clear()
     wednesday = await db.get(Booking, booked[1])
     assert wednesday is not None and wednesday.manage_token is not None
     view = (await unauth.get(f"/manage/{wednesday.manage_token}")).json()
@@ -182,6 +241,11 @@ async def test_the_manage_link_cancels_the_whole_enrolment(
     )
     assert {b.status for b in rows} == {"canceled"}
     assert len(sms.sent) == 2 and sms.sent[-1].to == "+16045550323"
+    await run_deliveries(db, FakeEmailSender(), FakeSmsSender(), push)
+    [alert] = push.sent
+    assert alert.body.startswith("Canceled online by Rosa Diaz: ")
+    assert ", 3 days from Tuesday, March 2 at " in alert.body
+    assert alert.data["booking_id"] == booked[0]
 
 
 async def test_a_run_is_booked_only_from_its_first_day(

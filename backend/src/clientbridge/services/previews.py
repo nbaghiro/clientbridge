@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,7 +9,7 @@ from clientbridge.core.deps import Principal, assert_role
 from clientbridge.core.errors import Conflict, NotFound
 from clientbridge.core.locale import locale_for
 from clientbridge.core.scoping import scoped
-from clientbridge.integrations.expo import Push
+from clientbridge.integrations.expo import Push, PushReceiptReport, PushTickets
 from clientbridge.integrations.resend import ConsoleEmailSender
 from clientbridge.integrations.twilio import Sms
 from clientbridge.models.billing import Estimate, Invoice, Order
@@ -39,8 +39,11 @@ class _SmsOutbox:
 
 
 class _PushOutbox:
-    async def send(self, push: Push) -> None:
-        return None
+    async def send(self, push: Push) -> PushTickets:
+        return PushTickets()
+
+    async def receipts(self, tickets: Sequence[str]) -> PushReceiptReport:
+        return PushReceiptReport()
 
 
 class PreviewService:

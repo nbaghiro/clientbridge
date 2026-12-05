@@ -15137,6 +15137,10 @@
     "notifications.title": {
         "message": "Notifications"
     },
+    "notifications.channel": {
+        "message": "Bookings, messages and payments",
+        "description": "The name of the app's alerts in Android's notification settings"
+    },
     "notifications.markAllRead": {
         "message": "Mark all read"
     },

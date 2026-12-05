@@ -2174,7 +2174,7 @@ def _serving(handler: type[BaseHTTPRequestHandler]) -> Iterator[str]:
         thread.join(timeout=5)
 
 
-def test_the_relay_hands_auth_mail_and_key_fetches_to_the_runs_that_own_them(
+def test_the_relay_hands_auth_mail_hooks_and_key_fetches_to_the_runs_that_own_them(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(tier_relay, "RUNS", tmp_path)
@@ -2237,6 +2237,14 @@ def test_the_relay_hands_auth_mail_and_key_fetches_to_the_runs_that_own_them(
         assert courier(json.dumps({"subject": "no recipient"})).status_code == 400
         assert courier(json.dumps({"to": "pat+0422@example.ca"})).status_code == 502
         assert len(received) == 2
+        status[0] = 200
+        hook = json.dumps({"identity_id": "id-1", "email": "pat+0420@example.ca"})
+        password = httpx.post(f"{url}/password", content=hook, headers=headers)
+        assert (password.status_code, received[-1][0]) == (200, "/webhooks/auth-password")
+        assert received[-1][1] == "courier-secret" and received[-1][4] == hook.encode()
+        for path, stray in (("/password", {"to": "pat+0420@example.ca"}), ("/other", {})):
+            assert httpx.post(f"{url}{path}", content=json.dumps(stray)).status_code in (400, 404)
+        assert len(received) == 3
         assert httpx.get(f"{url}/keys").json() == {"keys": [{"kid": "run-key"}]}
         assert httpx.get(f"{url}/health").status_code == 200
         assert httpx.get(f"{url}/elsewhere").status_code == 404

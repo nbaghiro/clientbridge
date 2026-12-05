@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -22,6 +23,12 @@ class MeOut(BaseModel):
 
 class DevVerificationIn(BaseModel):
     code: str = Field(min_length=1, max_length=64)
+
+
+class AuthPasswordIn(BaseModel):
+    """A new password, from the auth service's settings and recovery hooks (password.jsonnet)."""
+
+    identity_id: UUID
 
 
 class AuthEmailIn(BaseModel):

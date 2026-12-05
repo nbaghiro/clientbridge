@@ -1126,9 +1126,17 @@ test("staff: today, schedule and clients", async ({ page }) => {
         await expect(composer).toBeVisible();
         await composer.getByRole("button", { name: strings.common.close }).click();
         await expect(composer).toBeHidden();
-        await main.getByRole("button", { name: b.next, exact: true }).click();
-        for (let day = 0; day < 7 && (await gridVisits(main).count()) === 0; day++) {
+        // a day's visits render a moment after it opens, so each day gets a few seconds to show one
+        for (let day = 0; day < 8; day++) {
             await main.getByRole("button", { name: b.next, exact: true }).click();
+            const shown = await gridVisits(main)
+                .first()
+                .waitFor({ timeout: 5_000 })
+                .then(
+                    () => true,
+                    () => false,
+                );
+            if (shown) break;
         }
         await gridVisits(main).first().click();
         const panel = main.getByRole("complementary").filter({

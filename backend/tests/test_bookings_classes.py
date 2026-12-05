@@ -66,6 +66,11 @@ async def test_full_class_puts_the_next_client_on_the_waitlist(
     assert third["status"] == "waitlisted" and third["waitlist_position"] == 1
     assert fourth["waitlist_position"] == 2
     assert await booked_count(db, sid) == 2
+    rows = await db.scalars(select(Booking).where(Booking.slot_id == sid))
+    assert {b.status: b.waitlisted_at is not None for b in rows} == {
+        "confirmed": False,
+        "waitlisted": True,
+    }
 
 
 async def test_check_in_undo_and_no_show(as_owner: httpx.AsyncClient, db: AsyncSession) -> None:

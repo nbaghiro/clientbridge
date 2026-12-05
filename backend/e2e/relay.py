@@ -1,4 +1,4 @@
-"""The test tier's relay: Kratos's courier and PowerSync's key fetches reach their own run."""
+"""The test tier's relay: Kratos's courier and hooks, and PowerSync's key fetches, reach a run."""
 
 import json
 import re
@@ -11,6 +11,11 @@ RUNS = Path("/runs")
 # every address an e2e run writes ends its local part in +<the run's four digits>
 NAMESPACE = re.compile(r"\+(\d{4})@")
 FORWARDED = ("X-Webhook-Secret", "Content-Type")
+# Kratos's path → the run's webhook, and the body field naming the person it is about
+ROUTES = {
+    "/courier": ("/webhooks/auth-email", "to"),
+    "/password": ("/webhooks/auth-password", "email"),
+}
 
 
 def runs() -> dict[str, dict[str, str]]:
@@ -51,20 +56,25 @@ class Relay(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        route = ROUTES.get(self.path)
+        if route is None:
+            self.reply(404)
+            return
+        target, field = route
         try:
-            recipient = str(json.loads(body)["to"])
+            recipient = str(json.loads(body)[field])
         except (ValueError, KeyError, TypeError):
-            self.reply(400, b"the courier body names no recipient")
+            self.reply(400, b"the body names no person")
             return
         match = NAMESPACE.search(recipient)
         run = runs().get(match.group(1)) if match else None
         if run is None:
             # nobody is waiting for this mail; accepting it stops the courier retrying forever
-            print(f"dropped auth mail to {recipient}: no live run owns it", flush=True)
+            print(f"dropped {self.path} for {recipient}: no live run owns it", flush=True)
             self.reply(202)
             return
         request = urllib.request.Request(
-            f"{run['api']}/webhooks/auth-email",
+            f"{run['api']}{target}",
             data=body,
             method="POST",
             headers={name: self.headers[name] for name in FORWARDED if self.headers[name]},

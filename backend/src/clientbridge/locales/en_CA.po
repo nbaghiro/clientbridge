@@ -7,6 +7,11 @@ msgstr ""
 msgid "booking_canceled.body"
 msgstr "Your appointment with {business} on {when} was canceled."
 
+msgid "booking_canceled.push"
+msgid_plural "booking_canceled.push"
+msgstr[0] "Canceled online by {client}: {service}, {when}"
+msgstr[1] "Canceled online by {client}: {service}, {count} days from {when}"
+
 msgid "booking_confirmed.body"
 msgstr "You're booked for {when} with {business}."
 
@@ -34,6 +39,9 @@ msgstr "A member of the team"
 msgid "booking_moved.push"
 msgstr "Visit moved by {client}: {when}"
 
+msgid "booking_new.push"
+msgstr "Booked online by {client}: {service}, {when}"
+
 msgid "booking_reassigned.body"
 msgstr "Your appointment with {business} on {when} is now with {member}."
 
@@ -45,6 +53,9 @@ msgstr "Reminder: you have an appointment on {when} with {business}."
 
 msgid "booking_reminder.body_link"
 msgstr "Reminder: you have an appointment on {when} with {business}. Change or cancel: {link}"
+
+msgid "booking_request.push"
+msgstr "Booking request from {client}: {service}, {when}"
 
 msgid "booking_requested.body"
 msgstr "{business} received your request for {when} and will let you know once it's confirmed."
@@ -287,6 +298,9 @@ msgstr "A client paid {amount} for an online order. It is waiting under Payments
 
 msgid "online_order.heading"
 msgstr "Online order paid"
+
+msgid "online_order.push"
+msgstr "Online order paid, for pickup"
 
 msgid "online_order.subject"
 msgstr "Online order paid: {amount}, for pickup"

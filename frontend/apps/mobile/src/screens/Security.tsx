@@ -5,6 +5,7 @@ import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { api, identity, openAuthSession } from "../lib/api";
 import { getSession, keepSessionToken, useRole, useUserId } from "../lib/auth";
+import { registerAgain } from "../lib/push";
 import { PersonPhoto } from "../components/PersonPhoto";
 import { Plans } from "./Plans";
 
@@ -13,6 +14,7 @@ const a = strings.auth;
 
 const settingsOptions = {
     api,
+    onPasswordSaved: registerAgain,
     sessionToken: async () => (await getSession())?.session_token,
     openUrl: openAuthSession,
     onSessionToken: keepSessionToken,

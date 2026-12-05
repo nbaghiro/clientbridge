@@ -48,7 +48,7 @@ const t = strings.today;
 
 export function TodayScreen() {
     const viewer = useViewer();
-    const notifications = useNotifications(viewer);
+    const notifications = useNotifications(api, viewer);
     const [debugOpen, setDebugOpen] = useState(false);
     const taps = useRef<number[]>([]);
     const onSecretTap = (): void => {

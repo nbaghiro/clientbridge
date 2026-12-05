@@ -1,4 +1,4 @@
-// Does ACTION ("move" or "cancel") from the client's manage link TOKEN, as Connect would.
+// Does ACTION ("move", "cancel" or "message" with WORDS) from the client's manage link TOKEN, as Connect would.
 if (typeof API_URL === "undefined")
     throw new Error("API_URL is not set: run the flows through the native lane");
 var base = API_URL + "/manage/" + TOKEN;
@@ -24,6 +24,13 @@ if (ACTION === "move") {
     });
     if (moved.status !== 200) throw new Error("move failed: " + moved.status + " " + moved.body);
     output.managed = json(moved.body);
+} else if (ACTION === "message") {
+    var said = http.post(base + "/message", {
+        headers: key,
+        body: JSON.stringify({ body: WORDS }),
+    });
+    if (said.status !== 200) throw new Error("message failed: " + said.status + " " + said.body);
+    output.messageId = json(said.body).id;
 } else {
     var canceled = http.post(base + "/cancel", { headers: key, body: "{}" });
     if (canceled.status !== 200)

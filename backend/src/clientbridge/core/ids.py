@@ -51,6 +51,7 @@ PREFIXES: dict[str, str] = {
     "file": "fl",
     "audit": "aud",
     "device": "dvt",
+    "notification_read": "nrd",
     "webhook": "wh",
     "idempotency_key": "idk",
     "returning_challenge": "rtc",

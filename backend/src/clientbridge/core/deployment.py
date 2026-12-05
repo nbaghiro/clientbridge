@@ -10,6 +10,8 @@ AUTH_SECRETS = (
     "SECRETS_COOKIE",
     "SECRETS_CIPHER",
     "COURIER_HTTP_REQUEST_CONFIG_AUTH_CONFIG_VALUE",
+    "SELFSERVICE_FLOWS_SETTINGS_AFTER_PASSWORD_HOOKS_0_CONFIG_AUTH_CONFIG_VALUE",
+    "SELFSERVICE_FLOWS_RECOVERY_AFTER_HOOKS_0_CONFIG_AUTH_CONFIG_VALUE",
     "SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_0_CLIENT_ID",
     "SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS_0_CLIENT_SECRET",
 )
@@ -44,6 +46,7 @@ def payment_domains(base_domain: str) -> tuple[str, ...]:
 def auth_env(base_domain: str, *, api_url: str, admin_url: str) -> dict[str, str]:
     """The auth service's environment over infra/auth/kratos.yml; the URLs are in-cluster."""
     app = f"https://app.{base_domain}"
+    forget = f"{api_url.rstrip('/')}/webhooks/auth-password"
     return {
         "SERVE_PUBLIC_BASE_URL": f"https://api.{base_domain}/auth/",
         "SERVE_PUBLIC_CORS_ALLOWED_ORIGINS": app,
@@ -66,6 +69,8 @@ def auth_env(base_domain: str, *, api_url: str, admin_url: str) -> dict[str, str
         "SELFSERVICE_FLOWS_SETTINGS_UI_URL": f"{app}/setup/security",
         "SELFSERVICE_FLOWS_LOGOUT_AFTER_DEFAULT_BROWSER_RETURN_URL": f"{app}/login",
         "COURIER_HTTP_REQUEST_CONFIG_URL": f"{api_url.rstrip('/')}/webhooks/auth-email",
+        "SELFSERVICE_FLOWS_SETTINGS_AFTER_PASSWORD_HOOKS_0_CONFIG_URL": forget,
+        "SELFSERVICE_FLOWS_RECOVERY_AFTER_HOOKS_0_CONFIG_URL": forget,
         "LOG_FORMAT": "json",
     }
 

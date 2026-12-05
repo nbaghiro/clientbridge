@@ -68,8 +68,10 @@ onFlowComplete:
       file: helpers/pick-client.yaml
       env:
           NAME: ".*${output.name}"
-- extendedWaitUntil:
-      visible: "Biscuit ${output.tag}"
+# other walkthroughs' packages can push the pet choices below the fold
+- scrollUntilVisible:
+      element: "Biscuit ${output.tag}"
+      direction: DOWN
       timeout: 20000
 # the pet rule sits under the pet choices, below the fold on a phone
 - scrollUntilVisible:
