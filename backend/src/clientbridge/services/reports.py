@@ -766,12 +766,26 @@ class DashboardService:
                 Entry.occurred_at >= day_start,
             )
         )
+        # an open dispute's receivable legs are the bank's case, not money a client owes
+        disputed = await self.db.execute(
+            scoped(Payment, self.biz)
+            .with_only_columns(func.coalesce(func.sum(Entry.amount_cents), 0))
+            .join_from(
+                Payment, Entry, (Entry.source_type == "payment") & (Entry.source_id == Payment.id)
+            )
+            .join(Account, Account.id == Entry.account_id)
+            .where(
+                Payment.dispute_status.in_(("needs_response", "under_review")),
+                Entry.event == "dispute",
+                Account.category == "receivable",
+                Account.currency == BUSINESS_CURRENCY,
+            )
+        )
+        receivable = await ledger.account_total(self.db, self.biz, Account.category == "receivable")
         due = await RemittanceService(self.db, self.principal).next_due()
         return DashboardSummary(
             today_revenue_cents=int(received.scalar_one()),
-            awaiting_payment_cents=await ledger.account_total(
-                self.db, self.biz, Account.category == "receivable"
-            ),
+            awaiting_payment_cents=receivable - int(disputed.scalar_one()),
             gst_hst_set_aside_cents=-await ledger.account_total(
                 self.db, self.biz, Account.category == "tax"
             ),

@@ -552,15 +552,21 @@ class OrderService:
                     code="visit_already_covered",
                 )
             if booking.charged_at is not None:
-                raise Conflict("this visit has already been paid for")
+                raise Conflict("this visit has already been paid for", code="visit_charged")
             if booking.invoice_id is not None:
                 invoice = await self.db.get(Invoice, booking.invoice_id)
                 if invoice is not None and invoice.status != "void":
-                    raise Conflict("this visit is already billed on an invoice")
+                    raise Conflict(
+                        "this visit is already billed on an invoice", code="visit_billed"
+                    )
             if booking.order_id not in (None, order.id):
                 other = await self.db.get(Order, booking.order_id)
                 if other is not None and other.status != "void":
-                    raise Conflict(f"this visit is already on sale S-{other.number}")
+                    raise Conflict(
+                        f"this visit is already on sale S-{other.number}",
+                        code="visit_on_sale",
+                        detail={"number": other.number},
+                    )
             if booking.order_id != order.id:
                 await self._assert_addons_rung_up(booking, lines)
             booking.order_id = order.id

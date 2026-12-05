@@ -2397,8 +2397,11 @@ async def _update_payment_method(
 
 def refund_status(status: object) -> PaymentStatus:
     match status:
-        case str("succeeded" | "failed" | "canceled" as terminal):
+        case str("succeeded" | "failed" as terminal):
             return terminal
+        case "canceled":
+            # Stripe cancels only a refund waiting on an action; canceled is kept for a dispute's
+            return "failed"
         case _:
             return "pending"
 

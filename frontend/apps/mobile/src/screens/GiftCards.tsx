@@ -26,6 +26,7 @@ import {
     Meter,
     Modal,
     Notice,
+    PageHeader,
     Panel,
     Skeleton,
     StatusPill,
@@ -339,6 +340,7 @@ function RedeemGiftCard({ onClose }: { onClose: () => void }) {
     const form = useGiftCardRedeemForm(api);
     return (
         <View style={styles.page}>
+            <PageHeader title={g.redeemTitle} />
             <TextField
                 label={g.code}
                 value={form.code}

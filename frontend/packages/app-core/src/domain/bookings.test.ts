@@ -26,6 +26,7 @@ import {
     moveFailure,
     needsClosing,
     nextVisitStart,
+    noShowNote,
     offHourSpans,
     openStarts,
     placeEvents,
@@ -866,6 +867,21 @@ describe("closing a visit", () => {
         } as BookingActions;
         expect(askedCopy(unpaid, "cancel").confirm).toBe(s.confirmCancel);
         expect(askedCopy(unpaid, "no_show").note).toBe(s.noShowNoDeposit);
+    });
+
+    it("leaves a disputed deposit to the dispute when the no-show is marked from close-out", () => {
+        const paid = {
+            depositRequired: true,
+            depositAmountCents: 2750,
+            depositStatus: "collected",
+        };
+        const amount = formatMoney(2750, "CAD");
+        const kept = event("a", at(10), at(11), paid);
+        expect(noShowNote(kept)).toBe(s.noShowKeep(amount));
+        const open = event("b", at(10), at(11), { ...paid, depositDispute: "needs_response" });
+        expect(noShowNote(open)).toBe(s.depositDisputed(amount));
+        const lost = event("c", at(10), at(11), { ...paid, depositDispute: "lost" });
+        expect(noShowNote(lost)).toBe(s.depositDisputeLost(amount));
     });
 });
 

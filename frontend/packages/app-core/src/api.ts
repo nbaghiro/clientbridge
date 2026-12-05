@@ -78,6 +78,7 @@ export async function refusal(
 
 const detailCount = (d: FailureDetail): number => (typeof d.count === "number" ? d.count : 0);
 const detailStatus = (d: FailureDetail): string => (typeof d.status === "string" ? d.status : "");
+const detailNumber = (d: FailureDetail): number => (typeof d.number === "number" ? d.number : 0);
 const detailBalance = (d: FailureDetail): number =>
     typeof d.balance_cents === "number" ? d.balance_cents : 0;
 
@@ -178,6 +179,9 @@ const FAILURES: Record<string, (detail: FailureDetail) => string> = {
     cover_before_start: () => strings.api.coverBeforeStart,
     visit_covered: () => strings.api.visitCovered,
     visit_already_covered: () => strings.api.visitAlreadyCovered,
+    visit_charged: () => strings.api.visitCharged,
+    visit_billed: () => strings.api.visitBilled,
+    visit_on_sale: (d) => strings.api.visitOnSale(detailNumber(d)),
     visit_sold: () => strings.api.visitSold,
     visit_deposit_paid: () => strings.api.visitDepositPaid,
     visit_unpaid: () => strings.api.visitUnpaid,

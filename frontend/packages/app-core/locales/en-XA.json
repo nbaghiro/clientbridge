@@ -371,6 +371,15 @@
     "api.visitAlreadyCovered": {
         "message": "[Å þåçķåĝé öŕ ɱéɱƀéŕšĥîþ åļŕéåðý çöṽéŕéð ţĥîš ṽîšîţ. one two three four]"
     },
+    "api.visitCharged": {
+        "message": "[Ţĥîš ṽîšîţ ĥåš åļŕéåðý ƀééñ þåîð ƒöŕ. one two three]"
+    },
+    "api.visitBilled": {
+        "message": "[Ţĥîš ṽîšîţ îš åļŕéåðý ƀîļļéð öñ åñ îñṽöîçé. Ţåķé þåýɱéñţ öñ ţĥé îñṽöîçé îñšţéåð. one two three four five]"
+    },
+    "api.visitOnSale": {
+        "message": "[Ţĥîš ṽîšîţ îš åļŕéåðý öñ šåļé Š-{number, number, ::group-off}. Öþéñ ţĥåţ šåļé ƒŕöɱ Öŕðéŕš ţö ţåķé þåýɱéñţ. one two three four five]"
+    },
     "api.visitDepositPaid": {
         "message": "[Ţĥîš ṽîšîţ'š ðéþöšîţ îš þåîð. Åþþļý îţ åţ çĥéçķöûţ öŕ ŕéƒûñð îţ ƀéƒöŕé ûšîñĝ å þåçķåĝé öŕ ɱéɱƀéŕšĥîþ. one two three four five six seven]"
     },
@@ -2384,6 +2393,9 @@
     "pos.desk.heldNotice": {
         "message": "[{n} îš öñ ĥöļð. Ƒîñð îţ ûñðéŕ Öŕðéŕš, Öþéñ ţîçķéţš. one two three]"
     },
+    "pos.desk.saveError": {
+        "message": "[Çöûļðñ'ţ šåṽé ţĥîš šåļé, šö ţĥé ĝîƒţ çåŕð ŵåšñ'ţ ûšéð. Þļéåšé ţŕý åĝåîñ. one two three four five]"
+    },
     "pos.desk.holdError": {
         "message": "[Çöûļðñ'ţ ĥöļð ţĥîš šåļé. Þļéåšé ţŕý åĝåîñ. one two three]"
     },
@@ -3375,7 +3387,7 @@
         "message": "[Çļîéñţ one]"
     },
     "bookings.visitsCount": {
-        "message": "[{n, number} ṽîšîţš one]"
+        "message": "[{n,plural,one{# ṽîšîţ} other{# ṽîšîţš}} one two]"
     },
     "bookings.lastVisit": {
         "message": "[Ļåšţ ṽîšîţ {when} one two]"
@@ -3553,6 +3565,12 @@
     },
     "bookings.cancelKept": {
         "message": "[Ţĥé {amount} ðéþöšîţ îš ķéþţ. Ŕéƒûñð îţ ƒŕöɱ Þåýɱéñţš îƒ ýöû ŵåñţ ţö ĝîṽé îţ ƀåçķ. one two three four five]"
+    },
+    "bookings.depositDisputed": {
+        "message": "[Ţĥé çļîéñţ'š ƀåñķ ðîšþûţéš ţĥé {amount} ðéþöšîţ, šö ţĥé ðîšþûţé ðéçîðéš ŵĥéţĥéŕ îţ'š ŕéţûŕñéð. Îţ çåñ'ţ ƀé ŕéƒûñðéð ƒŕöɱ ĥéŕé. one two three four five six seven]"
+    },
+    "bookings.depositDisputeLost": {
+        "message": "[Ţĥé çļîéñţ'š ƀåñķ ţööķ ƀåçķ ţĥé {amount} ðéþöšîţ ŵĥéñ ţĥé ðîšþûţé ŵåš ļöšţ, šö ţĥéŕé'š ñöţĥîñĝ ţö ķééþ öŕ ŕéƒûñð. one two three four five six seven]"
     },
     "bookings.cancelNotify": {
         "message": "[Ţĥé çļîéñţ ĝéţš å çåñçéļļåţîöñ ɱéššåĝé. one two three]"
@@ -9455,6 +9473,12 @@
     "refunds.failedEvent": {
         "message": "[Ŕéƒûñð ðîðñ'ţ ĝö ţĥŕöûĝĥ one two]"
     },
+    "refunds.refundCanceledNote": {
+        "message": "[Šţŕîþé çåñçéļéð ýöûŕ {amount} ŕéƒûñð ŵĥéñ ţĥé çļîéñţ'š ƀåñķ öþéñéð ţĥîš ðîšþûţé. Đöñ'ţ ŕéţûŕñ ţĥé ɱöñéý åñöţĥéŕ ŵåý ŵĥîļé ţĥé ðîšþûţé îš öþéñ. one two three four five six seven eight]"
+    },
+    "refunds.disputedEvent": {
+        "message": "[Ŕéƒûñð çåñçéļéð ƀý å ðîšþûţé one two three]"
+    },
     "refunds.pendingEvent": {
         "message": "[Ŕéƒûñð þŕöçéššîñĝ one two]"
     },
@@ -10491,7 +10515,7 @@
         "message": "[Ɓåñķ îñǫûîŕý ţö åñšŵéŕ one two]"
     },
     "today.attention.disputeDetail": {
-        "message": "[{client}, {amount}, ŕéšþöñð ƀý {due} one two]"
+        "message": "[Ŕéšþöñð ƀý {due}: {client}, {amount} one two]"
     },
     "today.attention.disputeAction": {
         "message": "[Ŕéšþöñð one]"
@@ -11823,7 +11847,7 @@
         "message": "[Ŕéƒûñðéð ŵîţĥ çŕéðîţ ñöţé {note}, {when} one two three]"
     },
     "publicPay.refundedBody": {
-        "message": "[{businessName} ŕéƒûñðéð ţĥîš îñṽöîçé, šö ţĥéŕé'š ñöţĥîñĝ ţö þåý. Çöñţåçţ ţĥéɱ îƒ ýöû ĥåṽé å ǫûéšţîöñ åƀöûţ îţ. one two three four five six]"
+        "message": "[Ţĥé þåýɱéñţ öñ ţĥîš îñṽöîçé ŵåš ŕéţûŕñéð, šö ţĥéŕé'š ñöţĥîñĝ ţö þåý. Çöñţåçţ {businessName} îƒ ýöû ĥåṽé å ǫûéšţîöñ åƀöûţ îţ. one two three four five six seven]"
     },
     "publicPay.depositCredit": {
         "message": "[Đéþöšîţ ýöû þåîð ŵĥéñ ƀööķîñĝ one two three]"
@@ -14055,7 +14079,7 @@
         "message": "[Ŕéƒûñð çåñçéļéð ƀý å ðîšþûţé one two three]"
     },
     "notifications.kinds.refundDisputedBody": {
-        "message": "[{amount} ţö {client} ŵåš çåñçéļéð ŵĥéñ ţĥéý ðîšþûţéð ţĥé þåýɱéñţ. Đöñ'ţ ŕéţûŕñ îţ åñöţĥéŕ ŵåý ŵĥîļé ţĥé ðîšþûţé îš öþéñ. one two three four five six seven]"
+        "message": "[Đöñ'ţ ŕéţûŕñ {amount} ţö {client} åñöţĥéŕ ŵåý ŵĥîļé ţĥéîŕ ðîšþûţé îš öþéñ. Šţŕîþé çåñçéļéð ţĥé ŕéƒûñð. one two three four five six]"
     },
     "notifications.kinds.orderNew": {
         "message": "[Ñéŵ öñļîñé öŕðéŕ one two]"

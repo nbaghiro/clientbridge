@@ -1592,9 +1592,12 @@ export function useSale(
                     giftAction.setError(d.giftCardBeforeTip);
                     return;
                 }
+                // a sale that can't be saved never reached the card, so it isn't blamed on the card
+                let saving = true;
                 giftAction.run(
                     async () => {
                         const saved_ = await save();
+                        saving = false;
                         const out = await api.post<OrderOut>(
                             `/v1/orders/${saved_.id}/gift-card`,
                             { code },
@@ -1612,7 +1615,10 @@ export function useSale(
                             markPaid();
                         }
                     },
-                    { errorMessage: (e) => failureMessage(e, d.giftCardError) },
+                    {
+                        errorMessage: (e) =>
+                            failureMessage(e, saving ? d.saveError : d.giftCardError),
+                    },
                 );
             },
             busy: giftAction.busy,

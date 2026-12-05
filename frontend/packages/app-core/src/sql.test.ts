@@ -2,7 +2,13 @@ import { AppSchema, businessQuery } from "@clientbridge/sync";
 import initSqlJs, { type Database, type SqlValue } from "sql.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { clientValueSql, collectedSql, ownedLiabilitySql, subjectNetSql } from "./domain/ledger";
+import {
+    clientOwedSql,
+    clientValueSql,
+    collectedSql,
+    ownedLiabilitySql,
+    subjectNetSql,
+} from "./domain/ledger";
 import * as core from "./index";
 
 type Row = Record<string, SqlValue>;
@@ -1351,6 +1357,13 @@ describe("app-core SQL against the replica schema", () => {
             db.run("UPDATE payments SET dispute_status = ? WHERE id = 'pay_3'", [status]);
         };
         const inv3 = () => pick(run("INVOICE_SQL", ["inv_3"]), "status", "balance_cents")[0];
+        // the server keeps an account's balance as the sum of its entries
+        const owed = () => {
+            db.run(`UPDATE accounts SET balance_cents = (SELECT COALESCE(SUM(e.amount_cents), 0)
+                FROM entries e WHERE e.account_id = accounts.id) WHERE id = 'a_recv_ben'`);
+            return value(clientOwedSql("'cl_ben'", "CAD"));
+        };
+        const owedBefore = owed();
         journal(
             "j_dp3",
             "dispute",
@@ -1363,6 +1376,11 @@ describe("app-core SQL against the replica schema", () => {
         );
         disputed("needs_response");
         expect(inv3()).toEqual({ status: "paid", balance_cents: 0 });
+        // the bank's open case is not a debt the client owes the business
+        expect(owed()).toBe(owedBefore);
+        expect(value("(SELECT balance_cents FROM accounts WHERE id = 'a_recv_ben')")).toBe(
+            Number(owedBefore) + 2000,
+        );
         expect(value(collectedSql("invoice", "'inv_3'"))).toBe(2000);
         expect(value(clientValueSql("'cl_ben'"))).toBe(6800);
         disputed("lost");
@@ -1389,7 +1407,9 @@ describe("app-core SQL against the replica schema", () => {
         ]);
         expect(value(collectedSql("invoice", "'inv_3'"))).toBe(0);
         expect(value(clientValueSql("'cl_ben'"))).toBe(4800);
+        expect(owed()).toBe(owedBefore);
         db.run("DELETE FROM entries WHERE journal_id IN ('j_dp3', 'j_dp3_lost')");
+        db.run("UPDATE accounts SET balance_cents = NULL WHERE id = 'a_recv_ben'");
         disputed(null);
         expect(inv3()).toEqual({ status: "paid", balance_cents: 0 });
     });
@@ -1515,6 +1535,18 @@ describe("app-core SQL against the replica schema", () => {
             { slot_id: "ss_3", booking_id: null },
         ]);
         expect(run("BOOKING_EVENT_SQL", ["bk_none"])).toEqual([]);
+    });
+
+    it("gives a visit its deposit's open or lost dispute, and nothing once won", () => {
+        const dispute = () => run("BOOKING_EVENT_SQL", ["bk_1"])[0]?.deposit_dispute;
+        expect(dispute()).toBeNull();
+        for (const status of ["needs_response", "under_review", "lost"]) {
+            db.run("UPDATE payments SET dispute_status = ? WHERE id = 'pay_dep'", [status]);
+            expect(dispute()).toBe(status);
+        }
+        db.run("UPDATE payments SET dispute_status = 'won' WHERE id = 'pay_dep'");
+        expect(dispute()).toBeNull();
+        db.run("UPDATE payments SET dispute_status = NULL WHERE id = 'pay_dep'");
     });
 
     it("lists clients by name with their lifetime value", () => {
@@ -1856,6 +1888,36 @@ describe("app-core SQL against the replica schema", () => {
         ]);
         expect(history.map((h) => h.event)).not.toContain("fee");
         db.run("DELETE FROM entries WHERE journal_id IN ('j_gd', 'j_gdf', 'j_gdl', 'j_gdr')");
+    });
+
+    it("leads a gift card's history with its sale, even when the dispute on it was booked first", () => {
+        const onCard = { subject_type: "gift_card", subject_id: "gc_2" };
+        journal(
+            "j_g2d",
+            "dispute",
+            "dispute:du_g2",
+            [
+                ["a_stripe", -2000],
+                ["a_recv_ben", 2000],
+            ],
+            {
+                ...onCard,
+                occurred_at: "2026-06-26T08:00:00Z",
+            },
+        );
+        journal(
+            "j_g2p",
+            "payment",
+            "payment:pay_g2",
+            [
+                ["a_stripe", 2000],
+                ["a_gc2", -2000],
+            ],
+            onCard,
+        );
+        const events = run("ENTITLEMENT_HISTORY_SQL", ["gift_card", "gc_2"]).map((h) => h.event);
+        expect(events).toEqual(["payment", "dispute"]);
+        db.run("DELETE FROM entries WHERE journal_id IN ('j_g2d', 'j_g2p')");
     });
 
     it("gives a membership its end and what its last renewal charged, ignoring numbered, void and earlier memberships' invoices", () => {

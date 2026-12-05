@@ -298,11 +298,20 @@ test("STR-E04 a lost dispute takes back a forfeited deposit, and a deposit paid 
         const opened = await stripeDispute("show", deposit.id);
         expect(opened.disputes).toEqual([expect.objectContaining({ status: "needs_response" })]);
 
+        await expect
+            .poll(
+                async () => (await clientMoney(kept.booking.clientId)).payments[0]?.dispute_status,
+                {
+                    timeout: 90_000,
+                },
+            )
+            .toBe("needs_response");
         await openBooking(owner, kept.booking, kept.visit.id);
         const s = strings.bookings;
         await press(owner.getByRole("button", { name: s.markNoShow, exact: true }));
+        // the open dispute, not the policy, decides where the deposit goes
         await expect(
-            owner.getByText(s.noShowKeep(formatMoney(2000, "CAD")), { exact: true }),
+            owner.getByText(s.depositDisputed(formatMoney(2000, "CAD")), { exact: true }),
         ).toBeVisible();
         await press(owner.getByRole("button", { name: s.confirmNoShow, exact: true }));
         await expect

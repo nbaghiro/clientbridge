@@ -771,6 +771,39 @@ describe("a sale resumed from a held ticket", () => {
         expect(result.current.tipShares).toEqual([]);
         expect(result.current.tipSplitNote).toBe(strings.pos.desk.tipSplitAtCharge);
     });
+
+    it("blames a gift card only for what the card refused, not for a sale that couldn't save", async () => {
+        const fail = (refusal: object) =>
+            Promise.reject(Object.assign(new Error("refused"), refusal));
+        let saving: object | null = { code: "visit_on_sale", detail: { number: 27 } };
+        const api: ApiLike = {
+            ...saleApi({}),
+            patch: <T>() => (saving === null ? Promise.resolve(held as T) : fail(saving)),
+        };
+        const { result } = renderHook(() => useSale(api, { platform: "web" }), { wrapper });
+        const apply = async (code: string) => {
+            act(() => {
+                result.current.giftCard.setCode(code);
+            });
+            await act(async () => {
+                result.current.giftCard.apply();
+                await Promise.resolve();
+            });
+        };
+        act(() => {
+            result.current.resume({ ...held, lines: [{ ...crewVisit, booking_id: null }] }, []);
+        });
+        await apply("GIFT-1");
+        expect(result.current.giftCard.error).toBe(strings.api.visitOnSale(27));
+        saving = {};
+        await apply("GIFT-2");
+        expect(result.current.giftCard.error).toBe(strings.pos.desk.saveError);
+        saving = null;
+        await apply("GIFT-3");
+        await waitFor(() => {
+            expect(result.current.giftCard.error).toBe(strings.pos.desk.giftCardError);
+        });
+    });
 });
 
 describe("the member discount", () => {
