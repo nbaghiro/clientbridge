@@ -604,7 +604,7 @@ export function useEntitlementWallet(initialClientId: string | null = null): Ent
     };
 }
 
-// a dispute's fee and any funds Stripe hands back move only the business's cash, never the balance
+// a dispute's fee and funds Stripe hands back never move the balance; the sale leads even if booked later
 export const ENTITLEMENT_HISTORY_SQL = `
 SELECT e.journal_id,
        CASE WHEN e.ref LIKE 'dispute:%:lost' THEN 'dispute_lost'
@@ -614,7 +614,7 @@ SELECT e.journal_id,
 FROM entries e JOIN accounts a ON a.id = e.account_id
 WHERE e.subject_type = ? AND e.subject_id = ? AND e.event <> 'fee'
   AND e.ref NOT LIKE 'dispute:%:reinstated%'
-GROUP BY e.journal_id, e.ref, e.event ORDER BY at`;
+GROUP BY e.journal_id, e.ref, e.event ORDER BY e.event <> 'payment', at`;
 
 interface HistoryRow {
     journal_id: string;

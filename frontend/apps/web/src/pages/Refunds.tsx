@@ -38,8 +38,9 @@ const NOTE_GRID =
 
 const PAY_GRID =
     "grid grid-cols-[minmax(0,1.6fr)_minmax(0,1.4fr)_minmax(0,1fr)_7rem_8rem_6.5rem] items-center gap-4";
+// the reason column gives way below lg, so client and charge stay readable on a tablet
 const DISPUTE_GRID =
-    "grid grid-cols-[minmax(0,1.5fr)_minmax(0,1.4fr)_minmax(0,1.3fr)_8rem_6.5rem] items-center gap-4";
+    "grid grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_7.5rem_5.5rem] items-center gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.4fr)_minmax(0,1.3fr)_8rem_6.5rem] lg:gap-4";
 
 export function Refunds() {
     const [search, setSearch] = useSearchParams();
@@ -251,7 +252,7 @@ function Disputes({ desk }: { desk: DisputeDesk }) {
                     <div className={DISPUTE_GRID}>
                         <span>{s.colClient}</span>
                         <span>{s.colFor}</span>
-                        <span>{s.colReason}</span>
+                        <span className="hidden lg:block">{s.colReason}</span>
                         <span>{s.colStatus}</span>
                         <span className="text-right">{s.colAmount}</span>
                     </div>
@@ -275,7 +276,7 @@ function Disputes({ desk }: { desk: DisputeDesk }) {
                     <div className={DISPUTE_GRID}>
                         <span className="truncate font-medium text-ink">{d.client}</span>
                         <span className="truncate text-ink-soft">{d.subject}</span>
-                        <span className="truncate text-ink-soft">{d.reason}</span>
+                        <span className="hidden truncate text-ink-soft lg:block">{d.reason}</span>
                         <span>
                             <StatusPill status={d.statusLabel} intent={d.intent} />
                         </span>

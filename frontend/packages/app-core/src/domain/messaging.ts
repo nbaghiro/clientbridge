@@ -1,5 +1,6 @@
 import { historyStart } from "@clientbridge/sync";
 import { usePeoplePhotos } from "./files";
+import { clientOwedSql } from "./ledger";
 
 import { useBusinessQuery as useQuery } from "../hooks";
 
@@ -18,7 +19,7 @@ import {
     useBusinessZone,
     utcSql,
 } from "../datetime";
-import { formatParts, formatPhone } from "../format";
+import { BUSINESS_CURRENCY, formatParts, formatPhone } from "../format";
 import { isConnectionFailure, type Load, useAsyncAction } from "../hooks";
 import { strings } from "../strings";
 import type { Intent, SelectOption } from "../ui";
@@ -100,8 +101,7 @@ export const INBOX_CLIENT_SQL = `
 SELECT c.id, c.name, c.phone, c.status,
        (SELECT GROUP_CONCAT(s.name, ', ') FROM subjects s
           WHERE s.client_id = c.id AND s.deleted_at IS NULL) AS subject_names,
-       (SELECT SUM(a.balance_cents) FROM accounts a WHERE a.owner_type = 'client'
-          AND a.owner_id = c.id AND a.category = 'receivable') AS balance_cents,
+       ${clientOwedSql("c.id", BUSINESS_CURRENCY)} AS balance_cents,
        (SELECT sl.starts_at FROM bookings b JOIN slots sl ON sl.id = b.slot_id
         WHERE b.client_id = c.id AND b.status IN ('pending', 'confirmed') AND ${utcSql("sl.starts_at")} > datetime(?)
         ORDER BY ${utcSql("sl.starts_at")} LIMIT 1) AS next_at,

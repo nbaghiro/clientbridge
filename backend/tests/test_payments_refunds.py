@@ -3,6 +3,7 @@
 import json
 
 import httpx
+import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -811,12 +812,15 @@ async def test_a_refund_failed_event_puts_the_money_back(
     assert invoice is not None and (await ledger.invoice_state(db, invoice))[0] == "paid"
 
 
+# Stripe cancels only a refund waiting on an action, which to the business didn't go through either
+@pytest.mark.parametrize("stripe_status", ["failed", "canceled"])
 async def test_a_pending_refund_that_fails_alerts_the_owners_and_not_the_client(
     api: httpx.AsyncClient,
     db: AsyncSession,
     push: FakePushSender,
     sms: FakeSmsSender,
     email: FakeEmailSender,
+    stripe_status: str,
 ) -> None:
     await enable_payments(db)
     cid = await client_id(db)
@@ -830,7 +834,7 @@ async def test_a_pending_refund_that_fails_alerts_the_owners_and_not_the_client(
     )
     texts = len(sms.sent)
     await stripe_event(api, "refund.created", _refund_object("pi_refund_stalled", "pending"))
-    await stripe_event(api, "refund.updated", _refund_object("pi_refund_stalled", "failed"))
+    await stripe_event(api, "refund.updated", _refund_object("pi_refund_stalled", stripe_status))
     refund = await payment_by_ref(db, "re_pi_refund_stalled")
     assert refund.status == "failed"
     alerts = [p for p in push.sent if "didn't go through" in p.body]

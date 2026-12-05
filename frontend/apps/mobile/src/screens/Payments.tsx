@@ -1,7 +1,12 @@
-import { type PaymentsTabKey, type SalesView, visiblePaymentsTabs } from "@clientbridge/app-core";
+import {
+    type PaymentsTabKey,
+    type SalesView,
+    useLinkOnce,
+    visiblePaymentsTabs,
+} from "@clientbridge/app-core";
 import { type RouteProp, useNavigation, useRoute } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Tabs } from "@clientbridge/ui";
@@ -22,12 +27,14 @@ export function PaymentsScreen() {
     const tabs = visiblePaymentsTabs(useRole());
     const [tab, setTab] = useState<PaymentsTabKey>(params?.tab ?? "invoices");
     const nav = useNavigation<NativeStackNavigationProp<RootStackParamList, "Payments">>();
-    // cleared once taken, so the next link to the same tab or view switches again
-    useEffect(() => {
-        if (params?.tab === undefined) return;
-        setTab(params.tab);
+    const clearTab = useCallback(() => {
         nav.setParams({ tab: undefined });
-    }, [nav, params?.tab]);
+    }, [nav]);
+    useLinkOnce(params?.tab, setTab, clearTab);
+    // Sales has taken the view by now, so the next link to the same view switches again
+    useEffect(() => {
+        if (params?.view !== undefined) nav.setParams({ view: undefined });
+    }, [nav, params?.view]);
     const current = tabs.find((t) => t.key === tab) ?? tabs[0];
     const shown = current?.key;
     // tabs wait on the role, so the dispute is cleared only once Refunds has rendered and taken it

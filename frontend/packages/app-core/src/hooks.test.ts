@@ -2,10 +2,35 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { typedRows, useAsyncAction, useDraftList, useRemote, useSyncedDraft } from "./hooks";
+import {
+    typedRows,
+    useAsyncAction,
+    useDraftList,
+    useLinkOnce,
+    useRemote,
+    useSyncedDraft,
+} from "./hooks";
 import { strings } from "./strings";
 
 afterEach(cleanup);
+
+it("takes a link's value once, so the same link acts again after the screen moved on", () => {
+    let param: string | undefined = "refunds";
+    const take = vi.fn();
+    const clear = vi.fn(() => {
+        param = undefined;
+    });
+    const { rerender } = renderHook(() => {
+        useLinkOnce(param, take, clear);
+    });
+    rerender();
+    expect(take.mock.calls).toEqual([["refunds"]]);
+    expect(clear).toHaveBeenCalledTimes(1);
+    param = "refunds";
+    rerender();
+    rerender();
+    expect(take.mock.calls).toEqual([["refunds"], ["refunds"]]);
+});
 
 it("prevents simultaneous submissions before the busy state renders", async () => {
     let finish = (): void => undefined;

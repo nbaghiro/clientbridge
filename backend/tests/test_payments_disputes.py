@@ -26,6 +26,7 @@ from tests.helpers import (
     card_pay,
     client_id,
     enable_payments,
+    owner_balance,
     settle,
 )
 from tests.helpers import key as retry_key
@@ -247,6 +248,35 @@ async def test_an_open_or_lost_dispute_refuses_a_refund_and_a_won_one_allows_it(
         f"/v1/payments/{pay_id}/refund", json={"amount_cents": 1000}, headers=retry_key()
     )
     assert res.status_code == 200, res.text
+
+
+async def test_an_open_dispute_is_not_counted_as_money_a_client_owes(
+    as_owner: httpx.AsyncClient, api: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    async def awaiting() -> int:
+        res = await as_owner.get("/v1/dashboard/summary")
+        assert res.status_code == 200, res.text
+        return res.json()["awaiting_payment_cents"]
+
+    _, pay_id = await _paid_invoice(as_owner, db)
+    pi = await _intent(db, pay_id)
+    payer = await client_id(db)
+
+    async def owed_by_payer() -> int:
+        return await owner_balance(db, "client", payer, "receivable")
+
+    before, receivable = await awaiting(), await owed_by_payer()
+    pulled = [{"id": "txn_owed_out", "amount": -11200, "fee": 1500, "net": -12700}]
+    opened = _dispute(
+        "evt_open_owed", pi, "needs_response", 11200, "created", pulled, dispute="du_owed"
+    )
+    assert (await api.post("/webhooks/stripe", content=opened, headers=GOOD)).status_code == 200
+    assert await owed_by_payer() - receivable == 11200
+    assert await awaiting() == before
+    lost = _dispute("evt_lost_owed", pi, "lost", 11200, txns=pulled, dispute="du_owed")
+    assert (await api.post("/webhooks/stripe", content=lost, headers=GOOD)).status_code == 200
+    assert await owed_by_payer() == receivable
+    assert await awaiting() == before
 
 
 async def test_an_inquiry_alerts_staff_once_and_books_nothing(

@@ -113,6 +113,19 @@ export function useFlash(ms = 2000): [boolean, () => void] {
     return [on, flash];
 }
 
+/** Takes a link's value once and clears it, so the same link acts again after the screen moved on. */
+export function useLinkOnce<T>(
+    value: T | undefined,
+    take: (value: T) => void,
+    clear: () => void,
+): void {
+    useEffect(() => {
+        if (value === undefined) return;
+        take(value);
+        clear();
+    }, [value, take, clear]);
+}
+
 type LoadState = "loading" | "ready" | "empty" | "error";
 
 export interface Load {

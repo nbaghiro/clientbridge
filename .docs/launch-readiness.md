@@ -1943,6 +1943,7 @@ Money goes back correctly, every figure agrees with Stripe and the bank, tax is 
 - `NATIVE-REF-02 (native-ios, native-android)`
 - `NATIVE-ENT-06 (native-ios, native-android)`
 - `backend: test_payments_disputes.py › test_a_dispute_lost_after_it_canceled_a_refund_unwinds_the_sale_once`
+- `backend: test_payments_disputes.py › test_an_open_dispute_is_not_counted_as_money_a_client_owes`
 
 **Depends on:** Nothing
 

@@ -5,8 +5,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clientbridge.core import clock
 from clientbridge.core.ids import new_id
-from clientbridge.models.billing import Order
+from clientbridge.models.billing import Invoice, Order
 from clientbridge.models.payments import Payment
 from clientbridge.models.scheduling import Booking
 from clientbridge.services import ledger
@@ -383,10 +384,8 @@ async def test_receipt_text_needs_a_full_phone_number_422(as_owner: httpx.AsyncC
     assert res.json()["message"] == "that phone number doesn't look right"
 
 
-async def test_a_visit_on_one_sale_cannot_join_another_409(
-    as_owner: httpx.AsyncClient, db: AsyncSession
-) -> None:
-    booking = (
+async def _unbilled_visit(db: AsyncSession) -> Booking:
+    return (
         await db.execute(
             select(Booking)
             .where(
@@ -394,19 +393,57 @@ async def test_a_visit_on_one_sale_cannot_join_another_409(
                 Booking.charged_at.is_(None),
                 Booking.order_id.is_(None),
                 Booking.invoice_id.is_(None),
+                Booking.package_id.is_(None),
+                Booking.subscription_id.is_(None),
             )
             .order_by(Booking.id)
             .limit(1)
         )
     ).scalar_one()
-    visit = booking.id
+
+
+async def test_a_visit_on_one_sale_cannot_join_another_409(
+    as_owner: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    visit = (await _unbilled_visit(db)).id
     line = {"description": "Visit", "unit_amount_cents": 4000, "booking_id": visit}
     first = ok(await as_owner.post("/v1/orders", json={"lines": [line]}), 201).json()
     second = await as_owner.post("/v1/orders", json={"lines": [line]})
     assert second.status_code == 409
     assert second.json()["message"] == f"this visit is already on sale S-{first['number']}"
+    assert second.json()["error"] == "visit_on_sale"
+    assert second.json()["detail"] == {"number": first["number"]}
     linked = await db.get(Booking, visit, populate_existing=True)
     assert linked is not None and linked.order_id == first["id"]
+
+
+async def test_a_paid_or_invoiced_visit_cannot_join_a_sale_409(
+    as_owner: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    booking = await _unbilled_visit(db)
+    visit = booking.id
+    line = {"description": "Visit", "unit_amount_cents": 4000, "booking_id": visit}
+    booking.charged_at = clock.now()
+    await db.flush()
+    paid = await as_owner.post("/v1/orders", json={"lines": [line]})
+    assert (paid.status_code, paid.json()["error"]) == (409, "visit_charged")
+    invoice = (
+        await db.execute(
+            select(Invoice)
+            .where(Invoice.business_id == BIZ, Invoice.status != "void")
+            .order_by(Invoice.id)
+            .limit(1)
+        )
+    ).scalar_one()
+    booking = await db.get(Booking, visit, populate_existing=True)
+    assert booking is not None
+    booking.charged_at = None
+    booking.invoice_id = invoice.id
+    await db.flush()
+    billed = await as_owner.post("/v1/orders", json={"lines": [line]})
+    assert (billed.status_code, billed.json()["error"]) == (409, "visit_billed")
+    unlinked = await db.get(Booking, visit, populate_existing=True)
+    assert unlinked is not None and unlinked.order_id is None
 
 
 @pytest.mark.parametrize(

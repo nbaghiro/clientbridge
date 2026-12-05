@@ -7,7 +7,8 @@ import { themes } from "./themes";
 type Color = (key: ColorKey) => string;
 
 const FONT = "Clientbridge Sans";
-const FONT_STACK = `${FONT}, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+// unquoted: the phone's Connect frames read this JSON through a JS template literal that drops escapes
+const FONT_STACK = `${FONT}, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif`;
 // Tailwind's rounded-md, which every button and field draws with, and rounded-xl for dialogs.
 const CONTROL_RADIUS = "6px";
 const OVERLAY_RADIUS = "12px";

@@ -139,6 +139,9 @@ interface Strings {
         readonly visitCovered: string;
         readonly visitSold: string;
         readonly visitAlreadyCovered: string;
+        readonly visitCharged: string;
+        readonly visitBilled: string;
+        readonly visitOnSale: (number: number) => string;
         readonly visitDepositPaid: string;
         readonly serviceNotOffered: string;
         readonly visitNoRoom: string;
@@ -841,6 +844,7 @@ interface Strings {
             readonly ordersEmptyBody: string;
             readonly historyEmptyTitle: string;
             readonly heldNotice: (n: string) => string;
+            readonly saveError: string;
             readonly holdError: string;
             readonly actionError: string;
             readonly returnGiftSale: string;
@@ -1264,6 +1268,8 @@ interface Strings {
         readonly notStartedNote: string;
         readonly cancelTitle: string;
         readonly cancelKept: (amount: string) => string;
+        readonly depositDisputed: (amount: string) => string;
+        readonly depositDisputeLost: (amount: string) => string;
         readonly cancelNotify: string;
         readonly keepVisit: string;
         readonly confirmCancel: string;
@@ -3445,6 +3451,8 @@ interface Strings {
         readonly paymentEvent: string;
         readonly refundEvent: (note: string) => string;
         readonly failedEvent: string;
+        readonly refundCanceledNote: (amount: string) => string;
+        readonly disputedEvent: string;
         readonly pendingEvent: string;
         readonly method: {
             readonly card: string;

@@ -405,6 +405,17 @@
     "api.visitAlreadyCovered": {
         "message": "A package or membership already covered this visit."
     },
+    "api.visitCharged": {
+        "message": "This visit has already been paid for."
+    },
+    "api.visitBilled": {
+        "message": "This visit is already billed on an invoice. Take payment on the invoice instead."
+    },
+    "api.visitOnSale": {
+        "message": "This visit is already on sale S-{number, number, ::group-off}. Open that sale from Orders to take payment.",
+        "description": "Refusing to add a visit to a second desk sale; number is the other sale's number",
+        "args": ["number"]
+    },
     "api.visitDepositPaid": {
         "message": "This visit's deposit is paid. Apply it at checkout or refund it before using a package or membership."
     },
@@ -2611,6 +2622,9 @@
         "message": "{n} is on hold. Find it under Orders, Open tickets.",
         "args": ["n"]
     },
+    "pos.desk.saveError": {
+        "message": "Couldn't save this sale, so the gift card wasn't used. Please try again."
+    },
     "pos.desk.holdError": {
         "message": "Couldn't hold this sale. Please try again."
     },
@@ -3690,7 +3704,7 @@
         "message": "Client"
     },
     "bookings.visitsCount": {
-        "message": "{n, number} visits",
+        "message": "{n, plural, one {# visit} other {# visits}}",
         "args": ["n"]
     },
     "bookings.lastVisit": {
@@ -3891,6 +3905,14 @@
     },
     "bookings.cancelKept": {
         "message": "The {amount} deposit is kept. Refund it from Payments if you want to give it back.",
+        "args": ["amount"]
+    },
+    "bookings.depositDisputed": {
+        "message": "The client's bank disputes the {amount} deposit, so the dispute decides whether it's returned. It can't be refunded from here.",
+        "args": ["amount"]
+    },
+    "bookings.depositDisputeLost": {
+        "message": "The client's bank took back the {amount} deposit when the dispute was lost, so there's nothing to keep or refund.",
         "args": ["amount"]
     },
     "bookings.cancelNotify": {
@@ -10277,6 +10299,14 @@
     "refunds.failedEvent": {
         "message": "Refund didn't go through"
     },
+    "refunds.refundCanceledNote": {
+        "message": "Stripe canceled your {amount} refund when the client's bank opened this dispute. Don't return the money another way while the dispute is open.",
+        "args": ["amount"]
+    },
+    "refunds.disputedEvent": {
+        "message": "Refund canceled by a dispute",
+        "description": "A refund Stripe canceled because the client's bank disputed the payment"
+    },
     "refunds.pendingEvent": {
         "message": "Refund processing"
     },
@@ -11371,7 +11401,7 @@
         "message": "Bank inquiry to answer"
     },
     "today.attention.disputeDetail": {
-        "message": "{client}, {amount}, respond by {due}",
+        "message": "Respond by {due}: {client}, {amount}",
         "args": ["client", "amount", "due"]
     },
     "today.attention.disputeAction": {
@@ -12784,7 +12814,7 @@
         "args": ["note", "when"]
     },
     "publicPay.refundedBody": {
-        "message": "{businessName} refunded this invoice, so there's nothing to pay. Contact them if you have a question about it.",
+        "message": "The payment on this invoice was returned, so there's nothing to pay. Contact {businessName} if you have a question about it.",
         "args": ["businessName"]
     },
     "publicPay.depositCredit": {
@@ -15188,7 +15218,7 @@
         "message": "Refund canceled by a dispute"
     },
     "notifications.kinds.refundDisputedBody": {
-        "message": "{amount} to {client} was canceled when they disputed the payment. Don't return it another way while the dispute is open.",
+        "message": "Don't return {amount} to {client} another way while their dispute is open. Stripe canceled the refund.",
         "args": ["client", "amount"]
     },
     "notifications.kinds.orderNew": {
