@@ -105,8 +105,7 @@ selfservice:
       use: code
       after:
         hooks:
-          - hook: revoke_active_sessions
-          # the person's phones stop getting pushes; the app in use registers again
+          # first: Kratos merges env overrides into a hook list by index and nulls the entries they skip
           - hook: web_hook
             config:
               url: http://host.docker.internal:8701/webhooks/auth-password
@@ -118,6 +117,7 @@ selfservice:
                   name: X-Webhook-Secret
                   value: unset
                   in: header
+          - hook: revoke_active_sessions
     settings:
       ui_url: http://localhost:8700/setup/security
       privileged_session_max_age: 15m
@@ -125,7 +125,7 @@ selfservice:
       after:
         password:
           hooks:
-            - hook: revoke_active_sessions
+            # first: Kratos merges env overrides into a hook list by index and nulls the entries they skip
             - hook: web_hook
               config:
                 url: http://host.docker.internal:8701/webhooks/auth-password
@@ -137,6 +137,7 @@ selfservice:
                     name: X-Webhook-Secret
                     value: unset
                     in: header
+            - hook: revoke_active_sessions
     logout:
       after:
         default_browser_return_url: http://localhost:8700/login
