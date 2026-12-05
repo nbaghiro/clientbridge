@@ -143,6 +143,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/auth-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Auth Password Webhook */
+        post: operations["auth_password_webhook_webhooks_auth_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/email": {
         parameters: {
             query?: never;
@@ -2924,23 +2941,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/devices/forget": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Forget */
-        post: operations["forget_v1_devices_forget_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/notifications/read": {
         parameters: {
             query?: never;
@@ -4836,6 +4836,17 @@ export interface components {
             link?: string | null;
         };
         /**
+         * AuthPasswordIn
+         * @description A new password, from the auth service's settings and recovery hooks (password.jsonnet).
+         */
+        AuthPasswordIn: {
+            /**
+             * Identity Id
+             * Format: uuid
+             */
+            identity_id: string;
+        };
+        /**
          * BookingCheck
          * @description The server's verdict on a time before it is booked or moved; nothing is written.
          */
@@ -5795,11 +5806,6 @@ export interface components {
         DeviceUnregister: {
             /** Token */
             token: string;
-        };
-        /** DevicesForget */
-        DevicesForget: {
-            /** Keep */
-            keep?: string | null;
         };
         /** DiscountIn */
         DiscountIn: {
@@ -10977,6 +10983,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AuthEmailIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_password_webhook_webhooks_auth_password_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Webhook-Secret"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthPasswordIn"];
             };
         };
         responses: {
@@ -17204,42 +17245,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DeviceUnregister"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    forget_v1_devices_forget_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-expected-user"?: string;
-                "x-session-token"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DevicesForget"];
             };
         };
         responses: {

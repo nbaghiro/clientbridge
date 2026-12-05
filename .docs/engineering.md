@@ -549,8 +549,8 @@ imports it):
 - The auth service runs `AUTH_COMMAND` (`serve -c /etc/config/auth/kratos.yml --watch-courier`, no
   `--dev`) with `infra/auth/` mounted at `/etc/config/auth`, the variables from
   `auth_env(base_domain, api_url=..., admin_url=...)` and the secrets in `AUTH_SECRETS` (`DSN`,
-  `SECRETS_COOKIE`, `SECRETS_CIPHER`, the courier's `AUTH_EMAIL_HOOK_SECRET` and the Google client).
-  Kratos takes a list as comma-separated values and replaces the file's list with it. Without `--dev`
+  `SECRETS_COOKIE`, `SECRETS_CIPHER`, `AUTH_EMAIL_HOOK_SECRET` for the courier and the password
+  hooks, and the Google client). Kratos takes a list as comma-separated values and replaces the file's list with it. Without `--dev`
   every cookie is `Secure`, which the `__Host-cb_session` session cookie requires.
 - PowerSync reads `infra/powersync/powersync.deployed.yaml` (`powersync_env(api_url=...)` sets
   `POWERSYNC_CONFIG_PATH` and `PS_JWKS_URI`) with `PS_SOURCE_URI` and `PS_STORAGE_URI` from secrets:

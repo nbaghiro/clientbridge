@@ -129,7 +129,7 @@ Each environment has one Secret Manager secret per name below, with the id `<env
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Cloud Storage | secrets_init | API, worker, migrate                                                       |
 | `JWT_SECRET`                     | Clientbridge  | secrets_init | API, worker, migrate                                                       |
 | `POWERSYNC_PRIVATE_KEY_PEM`      | Clientbridge  | secrets_init | API, worker, migrate                                                       |
-| `AUTH_EMAIL_HOOK_SECRET`         | Clientbridge  | secrets_init | API, worker, migrate; auth courier                                         |
+| `AUTH_EMAIL_HOOK_SECRET`         | Clientbridge  | secrets_init | API, worker, migrate; auth courier and password hooks                      |
 | `AUTH_COOKIE_SECRET`             | Clientbridge  | secrets_init | auth (`SECRETS_COOKIE`)                                                    |
 | `AUTH_CIPHER_SECRET`             | Clientbridge  | secrets_init | auth (`SECRETS_CIPHER`)                                                    |
 | `POWERSYNC_KID`                  | Clientbridge  | secrets_init | API, worker, migrate; `clientbridge-<env>-1` at first                      |

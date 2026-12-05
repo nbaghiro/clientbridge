@@ -428,6 +428,11 @@ def test_the_deployed_auth_env_replaces_every_local_url() -> None:
     assert env["SELFSERVICE_METHODS_WEBAUTHN_CONFIG_RP_ID"] == "app.staging.clientbridge.ca"
     assert env["SELFSERVICE_ALLOWED_RETURN_URLS"] == f"{app},clientbridge://auth/callback"
     assert env["COURIER_HTTP_REQUEST_CONFIG_URL"] == "http://api:8000/webhooks/auth-email"
+    forget = "http://api:8000/webhooks/auth-password"
+    assert env["SELFSERVICE_FLOWS_SETTINGS_AFTER_PASSWORD_HOOKS_1_CONFIG_URL"] == forget
+    assert env["SELFSERVICE_FLOWS_RECOVERY_AFTER_HOOKS_1_CONFIG_URL"] == forget
+    hooked = KRATOS_YML.read_text().count("/webhooks/auth-")
+    assert hooked == sum(v.startswith("http://api:8000/webhooks/auth-") for v in env.values())
     assert not set(env) & set(AUTH_SECRETS)
 
 

@@ -90,6 +90,8 @@ services:
       SECRETS_COOKIE: ${AUTH_COOKIE_SECRET:-clientbridge-dev-cookie-secret-do-not-use-in-prod}
       SECRETS_CIPHER: ${AUTH_CIPHER_SECRET:-clientbridge-dev-cipher-key-0032}
       COURIER_HTTP_REQUEST_CONFIG_AUTH_CONFIG_VALUE: ${AUTH_EMAIL_HOOK_SECRET:-clientbridge-dev-courier-secret-do-not-use-in-prod}
+      SELFSERVICE_FLOWS_SETTINGS_AFTER_PASSWORD_HOOKS_1_CONFIG_AUTH_CONFIG_VALUE: ${AUTH_EMAIL_HOOK_SECRET:-clientbridge-dev-courier-secret-do-not-use-in-prod}
+      SELFSERVICE_FLOWS_RECOVERY_AFTER_HOOKS_1_CONFIG_AUTH_CONFIG_VALUE: ${AUTH_EMAIL_HOOK_SECRET:-clientbridge-dev-courier-secret-do-not-use-in-prod}
       # the breach lookup calls an outside API with a one-second budget and fails sign-ups when it is slow
       SELFSERVICE_METHODS_PASSWORD_CONFIG_HAVEIBEENPWNED_ENABLED: "false"
     command: ["serve", "-c", "/etc/config/auth/kratos.yml", "--dev", "--watch-courier"]

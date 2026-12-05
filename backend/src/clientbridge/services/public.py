@@ -487,7 +487,7 @@ class PublicBookingService:
         else:
             await notifier.on_booking_confirmed(self.db, result.booking_id)
         booking = await self.db.get(Booking, result.booking_id)
-        # a request isn't staff's to answer, or shown to them, before its deposit lands
+        # staff hear of an online booking once its deposit lands, as the reaper may release it
         if booking is not None and not awaiting_deposit(booking):
             await notifier.on_booked_online(self.db, booking.id)
         return result

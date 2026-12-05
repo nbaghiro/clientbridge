@@ -1,10 +1,9 @@
 from fastapi import APIRouter
 
-from clientbridge.core.deps import CurrentPrincipal, CurrentUserId, DbSession
+from clientbridge.core.deps import CurrentPrincipal, DbSession
 from clientbridge.schemas.notifications import (
     DeviceOut,
     DeviceRegister,
-    DevicesForget,
     DeviceUnregister,
     NotificationReadIn,
     NotificationReadOut,
@@ -12,7 +11,6 @@ from clientbridge.schemas.notifications import (
 from clientbridge.services.notifications import (
     DeviceService,
     NotificationReadService,
-    forget_devices,
 )
 
 router = APIRouter(prefix="/devices", tags=["devices"])
@@ -31,12 +29,6 @@ async def unregister(
 ) -> DeviceOut:
     await DeviceService(db, principal).unregister(body.token)
     return DeviceOut(registered=False)
-
-
-@router.post("/forget", response_model=DeviceOut)
-async def forget(body: DevicesForget, user_id: CurrentUserId, db: DbSession) -> DeviceOut:
-    await forget_devices(db, user_id, body.keep)
-    return DeviceOut(registered=body.keep is not None)
 
 
 @read_router.post("/read", response_model=NotificationReadOut)

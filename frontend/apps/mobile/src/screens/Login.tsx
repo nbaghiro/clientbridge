@@ -39,7 +39,6 @@ const a = strings.auth;
 
 type Auth = ReturnType<typeof useAuthForm>;
 type Recovery = ReturnType<typeof useRecoveryForm>;
-type SignedIn = (sessionToken?: string, passwordReset?: boolean) => void;
 
 function Messages({ error, notice }: { error: string | null; notice: string | null }) {
     return (
@@ -348,15 +347,9 @@ function Recovering({
 }: {
     email: string;
     onBack: () => void;
-    onSuccess: SignedIn;
+    onSuccess: (sessionToken?: string) => void;
 }) {
-    const recovery = useRecoveryForm(
-        identity,
-        (sessionToken) => {
-            onSuccess(sessionToken, true);
-        },
-        { defaultEmail: email },
-    );
+    const recovery = useRecoveryForm(identity, onSuccess, { defaultEmail: email });
     return <Recover recovery={recovery} onBack={onBack} />;
 }
 
@@ -475,7 +468,7 @@ export function LoginScreen({
     onSuccess,
     onVerificationStarted,
 }: {
-    onSuccess: SignedIn;
+    onSuccess: (sessionToken?: string) => void;
     onVerificationStarted: (flowId: string) => void;
 }) {
     const [recovering, setRecovering] = useState(false);

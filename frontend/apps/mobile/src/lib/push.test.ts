@@ -216,16 +216,39 @@ describe("registering for pushes", () => {
     });
 });
 
+describe("a new password", () => {
+    it("registers this phone again, since the server forgot all of its person's", async () => {
+        const push = await fresh();
+        push.usePushRegistration(true);
+        await settled();
+        push.registerAgain();
+        await settled();
+        expect(sent(REGISTER)).toBe(2);
+        await resumed();
+        expect(sent(REGISTER)).toBe(2);
+    });
+
+    it("tries again when the app comes back if that registration failed", async () => {
+        const push = await fresh();
+        push.usePushRegistration(true);
+        await settled();
+        phone.offline = true;
+        push.registerAgain();
+        await settled();
+        phone.offline = false;
+        await resumed();
+        expect(sent(REGISTER)).toBe(3);
+    });
+});
+
 describe("signing out", () => {
     it("tells the server and takes the phone off the push service", async () => {
         const push = await fresh();
         push.usePushRegistration(true);
         await settled();
-        expect(push.pushToken()).toBe("ExpoToken");
         await push.unregisterFromPush();
         await settled();
         expect(inAnyOrder(phone.order.slice(2))).toEqual([UNREGISTER, "silenced"]);
-        expect(push.pushToken()).toBeNull();
     });
 
     it("stops Expo putting a signed-out phone back on the service at its next launch", async () => {
@@ -260,6 +283,25 @@ describe("signing out", () => {
         push.silencePush();
         await settled();
         expect(sent(REGISTER)).toBe(0);
+    });
+
+    it("turns Expo's upkeep back on at the next sign-in", async () => {
+        const push = await fresh();
+        push.silencePush();
+        await settled();
+        expect(phone.upkeep).toBe(false);
+        push.usePushRegistration(true);
+        await settled();
+        expect(phone.upkeep).toBe(true);
+        expect(sent(REGISTER)).toBe(1);
+    });
+
+    it("registers even when Expo's upkeep can't be turned back on", async () => {
+        phone.noUpkeep = true;
+        const push = await fresh();
+        push.usePushRegistration(true);
+        await settled();
+        expect(sent(REGISTER)).toBe(1);
     });
 
     it("registers the next sign-in after a session ended elsewhere", async () => {

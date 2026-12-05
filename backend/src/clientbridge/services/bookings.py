@@ -235,9 +235,9 @@ async def waitlist_position(db: AsyncSession, booking: Booking) -> int | None:
 
 
 def awaiting_deposit(booking: Booking) -> bool:
-    """An online request still on its deposit; the reaper releases it if the card never lands."""
+    """An online booking still on its deposit; the reaper releases it if the card never lands."""
     return (
-        booking.status == "pending"
+        booking.status in ("pending", "confirmed")
         and booking.source == "online"
         and booking.deposit_amount_cents > 0
         and booking.deposit_status == "pending"

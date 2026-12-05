@@ -41,11 +41,6 @@ export function unregisterDevice(api: ApiLike, token: string): Promise<unknown> 
     return api.post("/v1/devices/unregister", { token });
 }
 
-/** Stops pushes to every phone of this person's after a password change, but the one in use. */
-export function forgetDevices(api: ApiLike, keep: string | null): Promise<unknown> {
-    return api.post("/v1/devices/forget", { keep });
-}
-
 interface PushLink {
     businessId: string | null;
     target: ShellTarget;

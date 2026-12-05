@@ -22,10 +22,6 @@ class DeviceUnregister(Mirror):
     token: str
 
 
-class DevicesForget(BaseModel):
-    keep: str | None = Field(default=None, min_length=1, max_length=255)
-
-
 class DeviceOut(BaseModel):
     registered: bool
 

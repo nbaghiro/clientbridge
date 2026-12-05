@@ -15,9 +15,19 @@ from clientbridge.models.business import Business, Staff, User
 from clientbridge.models.messaging import Delivery
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Device
+from clientbridge.models.scheduling import Booking
 from clientbridge.schemas.deliveries import PushDelivery, PushReceipts
+from clientbridge.services.bookings import run_reap_unpaid_bookings
 from clientbridge.services.deliveries import dispatch, enqueue, run_deliveries
-from tests.conftest import BIZ, Factory, FakeEmailSender, FakePushSender, FakeSmsSender
+from clientbridge.services.notifications import Notifier
+from tests.conftest import (
+    BIZ,
+    Factory,
+    FakeEmailSender,
+    FakePaymentGateway,
+    FakePushSender,
+    FakeSmsSender,
+)
 from tests.helpers import deposit_payment, enable_payments, key, ok, settle
 
 SLUG = "birchbark"
@@ -385,7 +395,7 @@ async def test_an_online_cancel_alerts_the_member_and_the_managers_once(
     [alert] = push.sent
     assert sorted(alert.tokens) == ["Adm", "Die", "Own"]
     assert alert.body == (
-        "Cancelled online by Wren Halvorsen: Full Groom — Small Dog, "
+        "Canceled online by Wren Halvorsen: Full Groom — Small Dog, "
         "Tuesday, December 1 at 9:00 a.m."
     )
     assert alert.data == {
@@ -535,44 +545,6 @@ async def test_what_a_receipt_refuses_is_logged(
     assert await _registered(db) == {"Own"}
 
 
-async def test_a_new_password_forgets_the_persons_other_phones_only(
-    as_owner: httpx.AsyncClient, db: AsyncSession
-) -> None:
-    await _phones(db, Own="us_dev", Old="us_dev", Die="us_diego")
-    assert (await as_owner.post("/v1/devices/forget", json={"keep": ""})).status_code == 422
-    for _ in range(2):
-        ok(await as_owner.post("/v1/devices/forget", json={"keep": "Own"}))
-        assert await _registered(db) == {"Own", "Die"}
-    # keeping someone else's phone keeps none of one's own
-    ok(await as_owner.post("/v1/devices/forget", json={"keep": "Die"}))
-    assert await _registered(db) == {"Die"}
-
-
-async def test_forgetting_phones_needs_a_session(
-    unauth: httpx.AsyncClient, db: AsyncSession
-) -> None:
-    await _phones(db, Own="us_dev")
-    assert (await unauth.post("/v1/devices/forget", json={})).status_code == 401
-    assert await _registered(db) == {"Own"}
-
-
-async def test_a_lapsed_business_still_forgets_phones_in_every_business(
-    as_owner: httpx.AsyncClient, db: AsyncSession, factory: Factory
-) -> None:
-    other = await factory.business()
-    device = Device(
-        id="dvt_there", business_id=other.id, user_id="us_dev", token="There", platform="ios"
-    )
-    db.add(device)
-    business = await db.get(Business, BIZ)
-    assert business is not None
-    business.plan, business.plan_status = None, "lapsed"
-    business.trial_ends_at = clock.now() - timedelta(days=30)
-    await db.flush()
-    ok(await as_owner.post("/v1/devices/forget", json={}))
-    assert await db.scalar(select(Device.id).where(Device.user_id == "us_dev")) is None
-
-
 async def test_a_large_teams_phones_go_in_batches_expo_takes(
     api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender
 ) -> None:
@@ -632,17 +604,42 @@ async def test_a_request_waiting_on_its_deposit_alerts_staff_once_it_lands(
     assert alerts[0].data["booking_id"] == asked["booking_id"]
 
 
-async def test_a_confirmed_visits_deposit_alerts_no_one_to_a_request(
+async def test_an_instant_booking_waiting_on_its_deposit_alerts_staff_once_it_lands(
     api: httpx.AsyncClient, db: AsyncSession, push: FakePushSender
 ) -> None:
     await enable_payments(db)
     await _approvals(db, on=False)
     await _phones(db, **TEAM)
     booked = await _book(api, item="it_groom_lg")
-    assert [p.data["type"] for p in push.sent] == ["booking"]
-    push.sent.clear()
-    await settle(api, db, await deposit_payment(db, booked["booking_id"]))
-    assert [p.data["type"] for p in push.sent] == ["payment"]
+    assert booked["status"] == "confirmed" and push.sent == []
+    payment_id = await deposit_payment(db, booked["booking_id"])
+    await settle(api, db, payment_id, "evt_instant_deposit")
+    await settle(api, db, payment_id, "evt_instant_deposit_again")
+    alerts = [p for p in push.sent if p.data["type"] == "booking"]
+    assert [sorted(p.tokens) for p in alerts] == [["Adm", "Die", "Own"]]
+    assert alerts[0].body.startswith("Booked online by Wren Halvorsen: ")
+    assert alerts[0].data["booking_id"] == booked["booking_id"]
+    assert [p.data["type"] for p in push.sent].count("payment") == 1
+
+
+async def test_an_instant_booking_released_unpaid_was_never_staffs_to_hear_of(
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    email: FakeEmailSender,
+    sms: FakeSmsSender,
+    push: FakePushSender,
+    gateway: FakePaymentGateway,
+) -> None:
+    await enable_payments(db)
+    await _approvals(db, on=False)
+    await _phones(db, **TEAM)
+    booked = await _book(api, item="it_groom_lg")
+    later = clock.now() + timedelta(hours=1)
+    assert await run_reap_unpaid_bookings(db, gateway, Notifier(email, sms, push), later) == 1
+    await run_deliveries(db, email, sms, push)
+    released = await db.get(Booking, booked["booking_id"], populate_existing=True)
+    assert released is not None and released.status == "canceled"
+    assert [p for p in push.sent if p.data["type"].startswith("booking")] == []
 
 
 async def test_a_payments_amount_reaches_only_the_managers(
@@ -652,10 +649,9 @@ async def test_a_payments_amount_reaches_only_the_managers(
     await _approvals(db, on=False)
     await _phones(db, **TEAM)
     booked = await _book(api, item="it_groom_lg")
-    push.sent.clear()
     payment_id = await deposit_payment(db, booked["booking_id"])
     await settle(api, db, payment_id)
-    [alert] = push.sent
+    [alert] = [p for p in push.sent if p.data["type"] == "payment"]
     assert sorted(alert.tokens) == ["Adm", "Own"]
     assert alert.body.startswith("Payment received: $")
     assert alert.data == {"type": "payment", "payment_id": payment_id, "business_id": BIZ}

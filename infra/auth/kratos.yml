@@ -106,6 +106,18 @@ selfservice:
       after:
         hooks:
           - hook: revoke_active_sessions
+          # the person's phones stop getting pushes; the app in use registers again
+          - hook: web_hook
+            config:
+              url: http://host.docker.internal:8701/webhooks/auth-password
+              method: POST
+              body: file:///etc/config/auth/password.jsonnet
+              auth:
+                type: api_key
+                config:
+                  name: X-Webhook-Secret
+                  value: unset
+                  in: header
     settings:
       ui_url: http://localhost:8700/setup/security
       privileged_session_max_age: 15m
@@ -114,6 +126,17 @@ selfservice:
         password:
           hooks:
             - hook: revoke_active_sessions
+            - hook: web_hook
+              config:
+                url: http://host.docker.internal:8701/webhooks/auth-password
+                method: POST
+                body: file:///etc/config/auth/password.jsonnet
+                auth:
+                  type: api_key
+                  config:
+                    name: X-Webhook-Secret
+                    value: unset
+                    in: header
     logout:
       after:
         default_browser_return_url: http://localhost:8700/login

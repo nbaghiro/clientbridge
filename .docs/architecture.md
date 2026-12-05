@@ -96,7 +96,7 @@ clientbridge/
 │       ├── tokens/     Pewter design system → Tailwind theme + RN theme
 │       └── config/     shared eslint/prettier, the copy lint rules and the e2e helpers (axe, focus, hover, en-XA)
 ├── infra/powersync/    powersync.yaml (local) · powersync.deployed.yaml (staging, production) · sync-rules.yaml (read authz)
-├── infra/auth/         the auth service (Kratos): kratos.yml · identity schema · Google mapper · courier body
+├── infra/auth/         the auth service (Kratos): kratos.yml · identity schema · Google mapper · courier and password-hook bodies
 ├── infra/pulumi/       the Pulumi program for staging and production: cloud/ · kubernetes/ · providers
 └── .docs/              architecture · engineering · launch-readiness · demo · operations · payments, plus reviews/ · explorations/ · executions/ · company/
 ```
@@ -216,8 +216,9 @@ theirs, a message or an online order (without its price) to everyone. It goes to
 every phone of those people whichever business the app has open, and names its business, so the tap
 switches to that one first. A phone
 registers when a business opens and, if that failed, whenever the app comes back; signing out, or a
-session ended elsewhere, also takes it off the push service, and a new password drops the person's other
-phones from `devices` (`POST /v1/devices/forget`, which the app that saved it sends).
+session ended elsewhere, also takes it off the push service, and a new password, saved or recovered anywhere,
+drops all of the person's phones from `devices` (the auth service's hook, below); the app that saved it
+registers its own phone again.
 SMS uses the business's unique `sms_number` for outbound identity and inbound routing; a retired number
 cannot be reassigned to another business. Public abuse controls use Redis outside development.
 
@@ -506,7 +507,9 @@ flows and an HttpOnly session cookie; mobile uses native flows and keeps
 the session token in SecureStore. The auth service makes and checks every emailed code, but its courier hands each
 message to `POST /webhooks/auth-email` (shared `AUTH_EMAIL_HOOK_SECRET`, shaped by
 `infra/auth/courier.jsonnet`), which words it in `notifications.py` and sends it through `EmailSender`;
-a non-2xx reply makes it retry.
+a non-2xx reply makes it retry. After a new password is saved or an account is recovered, a web hook with the
+same secret posts the identity to `POST /webhooks/auth-password` (shaped by `infra/auth/password.jsonnet`),
+which forgets that person's push devices.
 
 - **API edge** — `current_identity` sends the session to `/sessions/whoami` (30 s in-process cache;
   `/v1/me`, onboarding and invite accept read it fresh, so a just-verified email or a step-up counts at

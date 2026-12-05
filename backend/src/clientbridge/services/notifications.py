@@ -999,8 +999,12 @@ class Notifier:
             await self._alert_staff(db, business, push_body, data, managers=True)
         if payment.kind == "deposit" and payment.booking_id is not None:
             booking = await db.get(Booking, payment.booking_id)
-            # the deposit makes an online request staff's to answer
-            if booking is not None and (booking.status, booking.source) == ("pending", "online"):
+            # staff hear of an online booking, or a request to answer, once its deposit lands
+            if (
+                booking is not None
+                and booking.source == "online"
+                and booking.status in ("pending", "confirmed")
+            ):
                 await self.on_booked_online(db, booking.id)
 
     async def on_order_ready(self, db: AsyncSession, order_id: str) -> None:
@@ -1816,12 +1820,10 @@ class DeviceService:
             await self.db.commit()
 
 
-async def forget_devices(db: AsyncSession, user_id: str, keep: str | None) -> None:
-    """Drop a person's phones after a password change, which ended their sessions, but `keep`."""
-    gone = delete(Device).where(Device.user_id == user_id)
-    if keep is not None:
-        gone = gone.where(Device.token != keep)
-    await db.execute(gone)
+async def forget_devices(db: AsyncSession, identity_id: str) -> None:
+    """Drop every phone of a person whose password changed; the app in use registers again."""
+    person = select(User.id).where(User.identity_id == identity_id).scalar_subquery()
+    await db.execute(delete(Device).where(Device.user_id == person))
     await db.commit()
 
 

@@ -1100,7 +1100,7 @@ export function useSecuritySettings(
         onSessionToken?: (sessionToken: string) => Promise<void>;
         /** Reads the account back after a saved profile, so the new name reaches every device. */
         api?: ApiLike;
-        /** A new password ended the other sessions, so their phones must stop getting pushes. */
+        /** A new password made the server forget the person's phones, so this one registers again. */
         onPasswordSaved?: () => void;
     },
 ): SecuritySettings {

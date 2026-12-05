@@ -146,6 +146,8 @@ AUTH_SECRETS: Mapping[str, str] = dict(
             "AUTH_COOKIE_SECRET",
             "AUTH_CIPHER_SECRET",
             "AUTH_EMAIL_HOOK_SECRET",
+            "AUTH_EMAIL_HOOK_SECRET",
+            "AUTH_EMAIL_HOOK_SECRET",
             "GOOGLE_OAUTH_CLIENT_ID",
             "GOOGLE_OAUTH_CLIENT_SECRET",
         ),

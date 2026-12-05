@@ -1,6 +1,5 @@
 import {
     type SecondFactorForm,
-    forgetDevices,
     strings,
     useAuthForm,
     useRecoveryForm,
@@ -19,7 +18,7 @@ import {
 import { type ReactNode, type SubmitEvent, useEffect, useRef } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
-import { api, identity } from "../lib/api";
+import { identity } from "../lib/api";
 import {
     expectSession,
     getUserId,
@@ -472,7 +471,6 @@ function Recover({ onSuccess }: { onSuccess: () => void }) {
     const recovery = useRecoveryForm(
         identity,
         () => {
-            forgetDevices(api, null).catch(() => undefined);
             expectSession();
             const navigated = navigate("/", { replace: true });
             if (navigated) navigated.catch(() => undefined);

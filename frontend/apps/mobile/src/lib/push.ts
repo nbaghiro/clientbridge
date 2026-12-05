@@ -53,6 +53,8 @@ async function registerForPush(prompt: boolean): Promise<void> {
             ? await Notifications.requestPermissionsAsync()
             : await Notifications.getPermissionsAsync();
         if (!granted) return;
+        // a sign-out turned Expo's own upkeep off, and it stays off across launches until this
+        await Notifications.setAutoServerRegistrationEnabledAsync(true).catch(() => undefined);
         const { data } = await Notifications.getExpoPushTokenAsync(
             easProjectId ? { projectId: easProjectId } : undefined,
         );
@@ -82,9 +84,10 @@ export function usePushRegistration(ready: boolean): void {
     }, [ready]);
 }
 
-/** The token this phone is registered with, once it is. */
-export function pushToken(): string | null {
-    return token;
+/** Puts this phone back after a new password, which made the server forget all of its person's. */
+export function registerAgain(): void {
+    registered = false;
+    registerForPush(false).catch(() => undefined);
 }
 
 /** Stops this phone receiving pushes, even when the server can't be told that it signed out. */

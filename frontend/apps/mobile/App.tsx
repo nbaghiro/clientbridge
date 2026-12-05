@@ -5,7 +5,6 @@ import {
     type BusinessSwitch,
     BusinessSwitchProvider,
     checkSession,
-    forgetDevices,
     strings,
     BusinessZoneContext,
     useBusinessLoad,
@@ -173,11 +172,6 @@ const lifecycle = {
     clearCredentials: endSession,
 };
 
-/** A reset password ended every session, so the phones they were on stop getting pushes. */
-function forgetPhones(): Promise<unknown> {
-    return forgetDevices(api, null).catch(() => undefined);
-}
-
 function Root() {
     const { db, loading, failed, unverified, restore, discard, retry, reauthenticate } =
         useReplicaSession(lifecycle);
@@ -221,12 +215,9 @@ function Root() {
         return (
             <LoginScreen
                 onVerificationStarted={setVerificationFlow}
-                onSuccess={(sessionToken, passwordReset) => {
+                onSuccess={(sessionToken) => {
                     const stored = sessionToken ? signIn(sessionToken) : Promise.resolve();
-                    stored
-                        .then(() => passwordReset && forgetPhones())
-                        .then(restore)
-                        .catch(() => undefined);
+                    stored.then(restore).catch(() => undefined);
                 }}
             />
         );

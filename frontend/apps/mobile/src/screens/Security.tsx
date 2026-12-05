@@ -1,11 +1,11 @@
-import { forgetDevices, strings, useSecuritySettings } from "@clientbridge/app-core";
+import { strings, useSecuritySettings } from "@clientbridge/app-core";
 import { theme } from "@clientbridge/tokens/native";
 import { Button, GoogleIcon, Loading, Notice, Panel, TextField } from "@clientbridge/ui";
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { api, identity, openAuthSession } from "../lib/api";
 import { getSession, keepSessionToken, useRole, useUserId } from "../lib/auth";
-import { pushToken } from "../lib/push";
+import { registerAgain } from "../lib/push";
 import { PersonPhoto } from "../components/PersonPhoto";
 import { Plans } from "./Plans";
 
@@ -14,9 +14,7 @@ const a = strings.auth;
 
 const settingsOptions = {
     api,
-    onPasswordSaved: () => {
-        forgetDevices(api, pushToken()).catch(() => undefined);
-    },
+    onPasswordSaved: registerAgain,
     sessionToken: async () => (await getSession())?.session_token,
     openUrl: openAuthSession,
     onSessionToken: keepSessionToken,
