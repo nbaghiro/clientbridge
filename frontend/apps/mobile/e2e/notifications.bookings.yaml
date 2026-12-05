@@ -74,7 +74,7 @@ tags:
       file: helpers/tap-push.yaml
       env:
           KEY: ${"booking:" + output.booking.booking_id}
-          TEXT: "${'.*Cancelled online by Rowan Halvorsen: ' + output.serviceName + ', .*'}"
+          TEXT: "${'.*Canceled online by Rowan Halvorsen: ' + output.serviceName + ', .*'}"
 - extendedWaitUntil:
       visible: "Next"
       timeout: 60000

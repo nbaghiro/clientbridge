@@ -2384,7 +2384,7 @@ test("PUSH-E2E-01 a request and a message made on Connect push to the visit's me
         .toEqual({
             tokens: [team.diego.phone, team.owner.phone],
             body: expect.stringContaining(
-                `Cancelled online by ${contact.name}: ${fixture.itemName}, `,
+                `Canceled online by ${contact.name}: ${fixture.itemName}, `,
             ) as unknown,
             state: "accepted",
         });

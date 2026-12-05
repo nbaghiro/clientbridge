@@ -12,8 +12,8 @@ msgstr "[Ýöûŕ åþþöîñţɱéñţ ŵîţĥ {business} öñ {when} ŵåš 
 
 msgid "booking_canceled.push"
 msgid_plural "booking_canceled.push"
-msgstr[0] "[Çåñçéļļéð öñļîñé ƀý {client}: {service}, {when}~~~~~~~~~]"
-msgstr[1] "[Çåñçéļļéð öñļîñé ƀý {client}: {service}, {count} ðåýš ƒŕöɱ {when}~~~~~~~~~~~~~]"
+msgstr[0] "[Çåñçéļéð öñļîñé ƀý {client}: {service}, {when}~~~~~~~~~]"
+msgstr[1] "[Çåñçéļéð öñļîñé ƀý {client}: {service}, {count} ðåýš ƒŕöɱ {when}~~~~~~~~~~~~]"
 
 msgid "booking_confirmed.body"
 msgstr "[Ýöû'ŕé ƀööķéð ƒöŕ {when} ŵîţĥ {business}.~~~~~~~~~]"

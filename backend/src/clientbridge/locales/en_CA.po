@@ -9,8 +9,8 @@ msgstr "Your appointment with {business} on {when} was canceled."
 
 msgid "booking_canceled.push"
 msgid_plural "booking_canceled.push"
-msgstr[0] "Cancelled online by {client}: {service}, {when}"
-msgstr[1] "Cancelled online by {client}: {service}, {count} days from {when}"
+msgstr[0] "Canceled online by {client}: {service}, {when}"
+msgstr[1] "Canceled online by {client}: {service}, {count} days from {when}"
 
 msgid "booking_confirmed.body"
 msgstr "You're booked for {when} with {business}."

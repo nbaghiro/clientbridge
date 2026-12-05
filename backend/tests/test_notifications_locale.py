@@ -289,6 +289,11 @@ def test_plural_follows_the_count() -> None:
     assert "expires in 1 minute." in one and "expires in 10 minutes." in many
 
 
+def test_a_plurals_count_is_formatted_as_a_number() -> None:
+    days = plural(SOURCE_LOCALE, "booking_canceled.push", 1200, client="A", service="B", when="C")
+    assert days == "Canceled online by A: B, 1,200 days from C"
+
+
 @pytest.mark.parametrize(
     ("cents", "currency", "expected"),
     [

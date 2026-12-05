@@ -47,7 +47,11 @@ def message(locale: str, key: str, **values: Value) -> str:
 
 
 def plural(locale: str, key: str, count: int, **values: Value) -> str:
-    return _catalog(locale).ngettext(key, key, count).format(count=count, **values)
+    return (
+        _catalog(locale)
+        .ngettext(key, key, count)
+        .format(count=format_number(locale, count), **values)
+    )
 
 
 def format_money(locale: str, cents: int, currency: str) -> str:

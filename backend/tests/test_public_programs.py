@@ -243,7 +243,7 @@ async def test_the_manage_link_cancels_the_whole_enrolment(
     assert len(sms.sent) == 2 and sms.sent[-1].to == "+16045550323"
     await run_deliveries(db, FakeEmailSender(), FakeSmsSender(), push)
     [alert] = push.sent
-    assert alert.body.startswith("Cancelled online by Rosa Diaz: ")
+    assert alert.body.startswith("Canceled online by Rosa Diaz: ")
     assert ", 3 days from Tuesday, March 2 at " in alert.body
     assert alert.data["booking_id"] == booked[0]
 
