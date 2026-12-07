@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const phone = vi.hoisted(() => ({
     os: "ios",
@@ -117,6 +117,11 @@ const resumed = async (): Promise<void> => {
 };
 const inAnyOrder = (steps: string[]): string[] => [...steps].sort();
 const sent = (path: string): number => phone.order.filter((p) => p === path).length;
+
+// the first import transforms all of app-core, which can outlast one test's time on a busy runner
+beforeAll(async () => {
+    await import("./push");
+}, 60_000);
 
 beforeEach(() => {
     Object.assign(phone, {
