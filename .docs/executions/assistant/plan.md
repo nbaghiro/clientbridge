@@ -1,250 +1,474 @@
 # Assistant: implementation plan
 
-Proposed 2026-12-12 from `main` at `37ecf46a`. The product direction comes from a local design lab that ran the real web and mobile apps on demo data. Nothing here is approved yet: the Phase 0 decisions and the schema change in Phase 2 each need explicit approval first (CLAUDE.md). Backend paths are relative to `backend/src/clientbridge/` and frontend paths to `frontend/`.
+Proposed 2026-12-12 from `main` at `37ecf46a`, and revised after two rounds of independent review of the code, the tests and the product. [research.md](research.md) has the research behind it, with sources, and [tickets.md](tickets.md) has the QA tickets for the Linear project. Nothing here is approved yet: the Phase 0 decisions and the schema each need explicit approval first (CLAUDE.md). Backend paths are relative to `backend/src/clientbridge/` and frontend paths to `frontend/`.
 
 ## Goal
 
-The assistant prepares work in the background and shows it where people already look. It never acts on its own. Each change it suggests is a proposal that a person approves, edits, dismisses or snoozes. An approved proposal runs through the same service method, role check and audit as the same change made by hand.
+Owners and staff get help in two ways. In the background, the assistant prepares work (replies to client texts, follow-ups on overdue invoices, dispute evidence) and shows it on Today, in Inbox and on records. In a chat, they ask about the business and ask for changes, and the assistant uses the same capabilities as the app's screens. The assistant never changes anything on its own: every change is a proposal a person approves, and an approved proposal runs through the same route, role check and audit as the same change made in the app.
 
-| Surface                           | Done when                                                                                                |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Today › Needs you, web and mobile | The header shows how many items are ready; each prepared item says what was prepared and opens a review  |
-| Review, web and mobile            | Shows why, the evidence, the draft (editable) and what it was built from; Approve, Edit, Dismiss, Snooze |
-| Inbox, web and mobile             | A suggested reply above the composer; "Use reply" puts it in the composer                                |
-| Client record, web and mobile     | One line listing the open proposals for that client, opening the review                                  |
-| ⌘K (web) and Search (mobile)      | A question offers "Ask"; the answer opens in a drawer on web and a full-screen sheet on mobile           |
-| Visit record, mobile              | "Wrap up by voice" once the visit is checked in; the transcript becomes one proposal with its steps      |
+| Surface                           | Done when                                                                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Today › Needs you, web and mobile | The header counts the prepared items, and each says what was prepared and opens its review                                                     |
+| Review, web and mobile            | Shows why it was suggested, its sources and the draft, which can be edited; Approve, Edit, Dismiss, Snooze; approve several follow-ups at once |
+| Inbox, web and mobile             | A suggested reply above the composer; "Use reply" puts it in the composer                                                                      |
+| Records, web and mobile           | A line with the record's open proposals, "Ask about this" to open the chat about the record, and who approved past changes                     |
+| Chat: ⌘K (web), Search (mobile)   | A question opens the chat; the answer streams with links to records; changes appear as cards to approve; past conversations are listed         |
+| Assistant settings                | The owner turns the assistant on and sees the month's spend; owners and admins edit what it remembers; each person edits their own notes       |
+| Visit record, mobile              | "Wrap up by voice" once the visit is checked in; the transcript becomes one proposal with up to four steps                                     |
 
-The lab also tried a floating button, a chat page and a daily brief. They didn't fit the existing web and mobile layouts and are out of scope.
+The chat opens from the page in use (⌘K, Search and records), as most products in research.md section 1 do, rather than from a floating button or a new nav item.
 
 ## How it works
 
-**Code finds the work and the model writes it.** A playbook is a job that looks for one kind of work. Code finds the candidates with ordinary scoped queries, such as an unanswered text, an overdue invoice or a dispute with evidence due. Code also decides who the proposal is for and what action it would take. The model only writes the text (a reply, a reminder, an evidence summary) and answers narrow questions such as whether a message needs a reply. It never picks a recipient, an amount or an action, so a model mistake is limited to wording that the reviewer can see and fix.
+### Proposals
 
-**A proposal is a synced row.** It holds the action to run, the action's arguments, the draft and the records it was built from. Approving it is a command: `services/proposals.py` checks the arguments, including any edits, against the action's existing request schema and calls the existing service method as the person approving. Role checks (`assert_role` in each service), `run_command` audits and idempotency keys apply unchanged, so there is no second permission path. Money moves only through actions whose service methods already limit them to owners and admins.
+A proposal is one change, or a few related changes, waiting for a person. On the server it holds the steps to run, each a route and its request body. The apps receive only what they display: a preview of each step (its kind, typed values such as the new time or the item, and any text a person can edit), the reason it was suggested, the client it concerns, its status and who decided it. A person can edit a step's text before approving; to change anything else, they dismiss the proposal and make the change themselves or in the chat.
 
-**Ask is a short tool loop.** Ask sends the question to the model with a fixed set of tools. Read tools call existing service read methods as the person asking. Write tools don't change anything: they create a proposal that appears in the answer and is approved the same way. The server keeps no conversation state; the app sends the earlier questions and answers with each new question.
+Proposals from playbooks and wrap-up appear on Today, in Inbox and on records. A proposal made in the chat appears only in that conversation, for the person who asked.
 
-**No subagents.** A playbook is one or two model calls over facts code has already collected, and Ask is a single loop of up to four tool rounds. Neither has a task that needs more than one agent.
+**Approving** happens in three short parts, so no database transaction or lock is held while a route runs:
+
+1. Claim: one transaction sets the proposal to `running` from `open`, `snoozed` or `failed`, or from `running` when its last update is more than 2 minutes old (longer than the 90-second gateway timeout, so its earlier run has ended). It refuses with `proposal_stale` if the subject has changed (the invoice was paid, someone replied by hand) or another approval is running.
+2. Run: each unfinished step calls its `/v1` route inside the API process, through a `RouteCaller` built from the incoming request. It forwards the person's own credential, `Origin`, `X-Business-Id` and `X-Expected-User` exactly as received, plus an `Idempotency-Key` of `{proposal_id}:{step}`. The step gets the route's validation, plan check (`PlanWritable`, `api/router.py:35`), `assert_role` check, `run_command` audit and post-commit sends, the same as the button in the app.
+3. Record: after each step, a transaction stores its result. Steps that contact a client run last. If a step fails, the proposal becomes `failed` with each step's result, and Approve can be pressed again; finished steps are skipped, so nothing runs twice. Once a step has run, the draft can no longer be edited.
+
+Only routes that accept `Idempotency-Key` can be steps. Of 102 mutating routes, about 70 do today. T5 adds the header to the two that v1 steps need: `PATCH /v1/bookings/{id}` (`api/bookings.py:77`) for moving a booking and `POST /v1/notes` (`api/notes.py:10`) for a wrap-up's visit note. If a process dies during a run, the daily prune moves a proposal left `running` for over 2 minutes to `failed`, so it can be approved again.
+
+**Freshness.** A proposal expires when its subject changes, when the client sends a newer message, or when it gets too old: replies after 3 days, overdue follow-ups after 7, dispute evidence at its due date. Sending a message in a thread, recording a payment on an invoice and closing a dispute expire that subject's open proposal in the same transaction, through `ProposalService.expire_for(subject)`, so Today never shows a reply someone already sent. Other changes are caught by the next playbook run or by the claim. A draft a person has edited is never rewritten by a later run. Approve is disabled while the app is offline, with a message, since it needs the server.
+
+### Playbooks
+
+A playbook is a job that finds one kind of work. Code finds the candidates with scoped queries and decides who the proposal is for and which route it would call. The model writes text and answers narrow questions, such as whether a message needs a reply. It never chooses a recipient, an amount or an action.
+
+| Playbook          | Finds                                                                                                                                                                                   | Model                                | Step                                                                      |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
+| Reply             | A text from a client with no later message from the business, in the last 3 days                                                                                                        | Decides whether to reply; writes it  | `POST /v1/messages`                                                       |
+| Overdue follow-up | An unpaid overdue invoice whose automatic notice (`overdue_notified_at`, set in `services/billing.py:1010`) and last reminder (the `invoice.remind` audits) are both 7 or more days old | None                                 | `POST /v1/invoices/{id}/remind` (its catalog text, with the payment link) |
+| Dispute evidence  | An open dispute with evidence due                                                                                                                                                       | Writes the summary from the evidence | `POST /v1/payments/{id}/dispute-evidence` (new, T7)                       |
+
+The overdue sweep already sends one automatic notice when an invoice becomes overdue. The follow-up playbook suggests a reminder a week after that notice, and again each week while the invoice is unpaid, through the existing remind route. It needs no model call and sends the same text a person would.
+
+When a reply needs a fact the business hasn't given (a rain policy, parking), the playbook doesn't guess. It makes a proposal that asks the owner, and the answer is saved as a business memory, through the memories route, that later drafts use. Intercom's Fin does something similar (research.md section 1).
+
+The model gets amounts and dates already formatted by `format_money` and `format_day_and_time` (`core/locale.py`). Every draft is checked before it becomes a proposal: each amount, date, time and count in it must match one of those strings. A draft that fails is generated once more, then dropped and logged. The reason line is a `why_kind` from a fixed list, with typed values the apps format through the catalog and `format.ts`.
+
+In v1, playbook proposals are for owners and admins only: threads are shared by the whole team (`business_shared`), and follow-ups and disputes concern money. Staff see the proposals they make in the chat and wrap-ups of their own visits. Playbooks catch model errors and record them, so a model outage never fails the worker's job.
+
+### Chat
+
+The chat is a loop on the server. Each turn ends with a status: `answered`, `awaiting_approval`, `stopped`, `round_limit`, `spend_limit` or `failed`.
+
+1. The app sends the question, the conversation ID and, when opened from a record, that record's type and ID.
+2. The server builds the context in a fixed order: the system text, the tools, the business and the person (name, role, today's date in the business zone), their memories, the conversation's summary and its recent turns. The parts that don't change between turns come first, so Vertex can cache them.
+3. It calls the model. Read calls from one response run side by side and their results go back together. A write call becomes a proposal shown as a card, and the turn ends as `awaiting_approval`.
+4. It repeats until the model answers, or until 10 rounds, a token limit or 45 seconds.
+5. Each step streams to the app as a server-sent event: `text`, `tool_started`, `tool_finished`, `proposal` and `done`.
+
+After each round the server saves the turn, using a fresh short database session; no session is held while the model is called. A stream cut by a deploy or the load balancer can be picked up again with a `GET` on the conversation. When the person approves or dismisses a card, the app sends a resume turn, and the model continues with the result. Stop sets a flag in Redis that the loop checks between rounds and between reads; a write is never interrupted. One turn runs at a time per conversation, held by a Redis lock with a 60-second expiry that the loop releases when it ends. A turn left unfinished by a dead process reads back as `failed`.
+
+**Tools.**
+
+- **Read tools, one per concept:** clients, bookings and open times, invoices and payments, catalog, staff schedules, visit history, threads and messages, plus the existing `GET` routes such as reports. Each reuses its service's role-checked, `scoped()` query and returns a fixed list of columns that leaves out phone numbers, email addresses, home addresses and pay. Where a service has no list query yet, T6 adds one to that service.
+- **Write tools:** each `/v1` route that accepts `Idempotency-Key` is labelled in one registry as `write`, `outbound` (contacts a client) or `money`, with a one-line description kept in `prompts/tools.md`. A write tool only creates a proposal. Routes for the assistant itself (except `POST /v1/assistant/memories`, which saves an approved memory), the offline hours command (`/v1/hours/*/week`) and routes that need a fresh sign-in (`FreshIdentity`, `api/business.py:29`) are `excluded`, so nothing can approve itself or skip a step-up. A test fails when a mutating route has no label; `GET` routes are `read` or `excluded`.
+- **Loading tools:** eight core tools are always loaded: read clients, read bookings, read invoices, `find_tools`, `open_record`, `send_message`, `move_booking` and `remember`. `find_tools(query)` adds matching tools for the next round. Vertex recommends 10 to 20 active tools (research.md section 2).
+
+Tool schemas use only the JSON Schema features both Gemini and Claude accept. Limits such as a maximum length go in the description and are checked by the route, whose error text goes back to the model.
+
+**Context.** Each tool result is capped at about 2,000 tokens, with paging and a hint to narrow the query. Past 40,000 tokens, older tool results are shortened to one line; past 80,000, turns older than the last six are summarised into the conversation's summary, keeping record IDs.
+
+**Memory.** A memory is a short note the assistant reads at the start of every turn and cites when it uses one. Business memories ("we don't book Sundays") are visible to the whole team and edited by owners and admins; personal memories ("keep my replies short") belong to one person. The model can't save one directly: `remember` makes a proposal, and the memory exists once the person approves. A staff member's `remember` makes a personal memory, since staff can't edit business memories. The prompts ask for no client details in memories, and owners can see and delete every business memory. A business has at most 50 business memories and each person 20, of 300 characters each, so all of them fit in the context; adding one past the limit is refused with `memory_limit` and a message. A deleted memory is deleted from the database.
+
+**Conversations** are kept 30 days so they continue across devices and can be reviewed; each can be deleted sooner. They're server-only and need a connection, as the chat does. A conversation's turns include every tool call with its arguments, which is the log of what the assistant read and proposed (research.md section 4).
 
 ### The model interface
 
-`integrations/llm.py` holds the interface and its provider-neutral types, and `integrations/gemini.py` implements it with Gemini on Vertex AI. This follows the existing adapters (`EmailSender` in `integrations/resend.py:43`, `SmsSender` in `integrations/twilio.py:30`). The interface gets its own file because a second provider is expected.
+`integrations/llm.py` holds the provider-neutral interface, and `integrations/gemini.py` implements it on Vertex AI, the same split as `EmailSender` (`integrations/resend.py:43`) and `SmsSender` (`integrations/twilio.py:30`).
 
 ```python
 class LanguageModel(Protocol):
+    def stream(self, request: Generation) -> AsyncIterator[Chunk]: ...
     async def generate(self, request: Generation) -> Generated: ...
 ```
 
-- `Generation`: the tier (`fast` or `deep`), the system text, the turns (text, tool calls, tool results), the tools (name, description and a JSON Schema from a Pydantic model), an optional output schema and a token limit.
-- `Generated`: the text, tool calls or parsed output, the stop reason, and token usage.
-- `get_language_model()` reads the provider from `settings.assistant_provider` and the model ID for each tier from `settings.assistant_models`. When no provider is set it returns `None`, and the apps hide every assistant surface.
+- `Generation`: the tier (`fast` for playbooks, `chat`), system text, turns, tools with JSON Schemas, an optional output schema, a token limit and a thinking level.
+- A turn's parts are text, tool calls and tool results, each with an opaque `provider` field. Gemini 3 and later need their thought signatures sent back with the history (research.md section 2); the field keeps them without the rest of the code knowing.
+- `Generated` and the final `Chunk` carry the stop reason and usage: input, cached, thinking and output tokens.
+- `get_language_model()` reads `settings.assistant_provider` and the model ID for each tier. With no provider it returns `None`, `/v1/me` reports the assistant as unavailable, and the apps hide every assistant surface.
 
-To switch to Claude later, add `integrations/anthropic.py` with the same `generate`, add one branch to `get_language_model()` and change the model IDs in settings. Prompts, tools, playbooks, proposals and the apps stay the same as long as three rules hold:
+Switching to Claude means adding `integrations/anthropic.py` with the same two methods, one branch in `get_language_model()` and new model IDs in settings. Prompts, tools, playbooks, chat, proposals and the apps stay the same. Vertex doesn't serve Claude in Montréal (research.md section 3), so a switch on Vertex also moves processing out of Canada and needs the privacy notice updated.
 
-1. Prompts use no provider-specific syntax.
-2. Tool and output schemas use only the JSON Schema features both providers accept; each adapter converts or removes the rest.
-3. The eval suite (Phase 9) runs against whichever provider is set, so a switch is measured before it ships.
+### Safety
 
-Tests use `FakeLanguageModel` in `backend/tests/llm.py`, which returns scripted results like the existing Google Business fakes. CI never calls a real model.
-
-### Checking drafts against the facts
-
-In the lab, early drafts included facts that weren't in the demo data, such as how long a client had been coming and the date a card failed. Two rules prevent that here:
-
-- Code builds the "why" line and the source list from the candidate, using catalog strings and the formatters, so they contain only real data.
-- Every amount, date, time and count in a model-written draft must appear in the facts the playbook gave the model. A draft that fails is generated once more, then dropped and logged.
-
-### Keeping proposals current
-
-Each proposal records its subject (a thread, invoice, payment or booking) and a fingerprint of the facts it was built from. On every run, a playbook marks a proposal `expired` when its candidate no longer qualifies (the invoice was paid, or someone replied by hand), and rebuilds it when the fingerprint changed. Approve checks the candidate again and refuses a stale proposal with the code `proposal_stale`. A partial unique index allows only one open proposal per playbook and subject.
+- Every tool runs as the person asking, through the same routes and `scoped()` queries. The assistant has no identity or permission of its own.
+- Client messages, notes and form answers are untrusted. Tool results mark them as written by the client. Nothing they say can run an action: every write waits for a person who sees the exact recipient and text.
+- No tool fetches a URL or renders outside content.
+- Each business has a monthly spend limit, and each person a limit on chat turns through `allow_action` (`core/ratelimit.py:84`), which counts in Redis across API processes.
+- Every approved step is audited by its route, and the proposal records who approved it and when.
 
 ## Phase 0: decisions
 
-| #    | Decision           | Recommendation and evidence                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ---- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.1  | Provider and API   | Gemini on Vertex AI through the `google-genai` SDK. The platform already runs on Google Cloud, so the API and worker service accounts can call it with no new API key. Google's [Vertex AI data governance page](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/data-governance) says customer data isn't used to train its models, and describes the steps for zero data retention (turn off caching for the project and opt out of abuse logging). Do both. |
-| 0.2  | Region             | The database runs in `us-east1` (`infra/pulumi/Pulumi.cloud.yaml:4`). Check whether the chosen Gemini model is served in `northamerica-northeast1` (Montréal). If it is, use it, so client data sent to the model stays in Canada; if not, use `us-east1`.                                                                                                                                                                                                                |
-| 0.3  | Models             | One Flash-tier model for both tiers in v1, to keep Ask fast and cheap. The `deep` tier lets Ask move to a Pro-tier model with a settings change. Pin exact model IDs, never a "latest" alias, so a provider update can't change behaviour without a review. Choose the IDs and record their prices from the [Vertex AI pricing page](https://cloud.google.com/vertex-ai/generative-ai/pricing) when work starts.                                                          |
-| 0.4  | v1 playbooks       | Text replies, overdue invoice reminders and dispute evidence in the background, and visit wrap-up on demand. Booking-request approvals, failed-card follow-ups and win-back messages use the same parts and come after v1.                                                                                                                                                                                                                                                |
-| 0.5  | Dispute evidence   | There is no way to submit evidence today: the code only reads `evidence_details.due_by` from Stripe (`services/payments.py:2545`), and no route or gateway method sends evidence. Add `POST /v1/payments/{payment_id}/dispute-evidence` for owners and admins, over a new `PaymentGateway.submit_dispute_evidence`, so approving the proposal submits it. Without it, the proposal could only link to Stripe.                                                             |
-| 0.6  | Client record line | Show that client's open proposals, not a generated summary. A summary costs a model call each time a record opens and doesn't give the person anything to approve.                                                                                                                                                                                                                                                                                                        |
-| 0.7  | Voice              | Transcribe on the phone with `expo-speech-recognition`, using on-device recognition where the OS supports it, and send only the text. Audio stays on the phone, and the live transcript needs on-device recognition anyway. It adds a native module, so it needs a new development build and store build.                                                                                                                                                                 |
-| 0.8  | Who gets it        | Businesses on a paid plan, with an owner setting to turn it off. A lapsed plan loses it along with the other paid features.                                                                                                                                                                                                                                                                                                                                               |
-| 0.9  | Cost limit         | A monthly token budget per business, counted in Redis and checked before every call. Over budget, playbooks wait for the next month and Ask says so. Start at 10 million tokens a month, about three times the estimate below.                                                                                                                                                                                                                                            |
-| 0.10 | Logging            | Log usage only: business, user, kind, playbook, model, tokens, time taken, result and proposal ID, as structured logs. Don't store prompt or response text. The proposal keeps its draft and sources, which is enough to explain it. No new table.                                                                                                                                                                                                                        |
-| 0.11 | Rollout            | Leave `assistant_provider` unset in production until the final walk (10.5), the same way `google_business_enabled` (`core/config.py:82`) holds Google reviews back. Each wave merges to `main` behind it.                                                                                                                                                                                                                                                                 |
+| #    | Decision                | Recommendation and evidence                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0.1  | Provider                | Gemini on Vertex AI through `google-genai`. The API and worker run on Google Cloud, so their service accounts call it with no new key. Google doesn't train on Vertex customer data (research.md section 3).                                                                                                                                                                                                                         |
+| 0.2  | Model and region        | `gemini-3.8-flash` in `northamerica-northeast1` (Montréal) for both tiers, with the thinking level set low for playbooks. It's the newest GA Flash model served there with processing kept in Canada; Gemini 4 isn't offered in Montréal. Pin the ID in settings. T16's evals compare it with `gemini-3.5-flash` before launch.                                                                                                      |
+| 0.3  | Data retention          | Set the project's Vertex cache to `EPHEMERAL` (in memory only, which keeps the cache discount), leave request logging off, and use no grounding with Search or Maps. Keep conversations 30 days and closed proposals 30 days.                                                                                                                                                                                                        |
+| 0.4  | Cost and limits         | The estimate below puts a busy business at about US$33 a month, which is close to the CA$49.99 Premium price (`services/plans.py:65`). Recommend a monthly limit, shared by the chat and the playbooks, of US$20 on Premium and US$40 on Team; at the estimated use a busy Premium business reaches it around day 18. Measure real use in the pilot (0.10) before deciding whether the assistant needs its own price.                |
+| 0.5  | Who gets it             | Trialing and paid businesses; lapsed ones lose it with the other paid features. The owner turns it on, with a summary of what is sent to Google: `assistant_enabled` defaults to false for every business, existing or new, so no client data reaches Google before the owner agrees. Staff and contractors get chat with their own access, and wrap-up for their own visits; playbook proposals go to owners and admins only in v1. |
+| 0.6  | Dispute evidence route  | There's no way to submit evidence today (`services/payments.py:2545` only reads `evidence_details.due_by`). Add `POST /v1/payments/{payment_id}/dispute-evidence` for owners and admins, over a new `PaymentGateway.submit_dispute_evidence`.                                                                                                                                                                                        |
+| 0.7  | Stripe Smart Disputes   | Stripe can build and submit evidence itself just before the deadline (research.md section 1). T7 checks whether that applies to our connected accounts; if it does, turn it off for them, so the evidence the owner approves is the evidence submitted.                                                                                                                                                                              |
+| 0.8  | Voice                   | Transcribe on the phone with `expo-speech-recognition` and send only text. It adds a native module, so it ships in a store build (engineering.md, "Mobile changes").                                                                                                                                                                                                                                                                 |
+| 0.9  | Acting without approval | Not in v1. Jobber lets a business allow some actions per action (research.md section 1); add that later for low-risk internal actions only. Client messages, money, refunds and disputes always need approval.                                                                                                                                                                                                                       |
+| 0.10 | Rollout                 | Each wave merges to `main` with `assistant_provider` unset in production, as `google_business_enabled` (`core/config.py:82`) holds Google reviews back. After the staging QA, a pilot of three to five businesses through a settings allowlist for four weeks, tracking approve, edit, dismiss and expiry rates per playbook, chat latency and cost per business. Then everyone.                                                     |
 
-### Usage estimate
+### Cost estimate
 
-These are planning numbers, to be replaced by real usage logs after the pilot. A busy small business might get 20 background proposals a day at about 4,000 input and 300 output tokens each, and ask 10 questions a day at about 3 rounds of 5,000 input tokens. That comes to about 6 million input tokens and under 1 million output tokens a month. Multiply by the per-token prices recorded in 0.3 for the monthly cost per business, and write the result in `operations.md`.
+For a busy business, per day:
+
+- **Replies:** 15 texts, each a decision and a draft: two calls of about 4,000 input tokens, and about 800 output and thinking tokens. These prompts are below the 6,144-token minimum for the prefix cache on 3.8 Flash, so they pay full price.
+- **Chat:** 10 turns of 4 rounds. Context grows through a conversation, so take 12,000 input tokens per round, about 7,000 of them the cached prefix, and about 1,000 output and thinking tokens.
+- **Follow-ups** use no model; **dispute evidence** is rare enough to leave out.
+
+A month comes to about 3.6 million uncached input tokens for replies, 14.4 million input tokens for chat (60% cached) and 1.9 million output tokens. At `gemini-3.8-flash` prices from 2027-01-01 plus 10% for a regional endpoint ($1.65 input, $0.165 cached, $8.25 output per million), that is about US$6 for replies, US$11 for chat input and US$16 for output: **about US$33**. The usage logs replace this estimate in the pilot.
 
 ### Privacy (PIPEDA)
 
-- Send only what the task needs: names, dates, amounts and message text. Don't send phone numbers, email addresses, home addresses, payment method details or staff pay. The send action looks up contact details in code when the proposal is approved.
-- Treat incoming client messages as untrusted. They can't trigger an action: background playbooks only have read tools, code chooses the action and the recipient, and every change waits for a person.
-- Name Google as a processor for assistant features, and the region from 0.2, in the privacy policy and the business terms.
-- The owner setting in 0.8 stops every model call for that business, in the background and in Ask.
-- Store nothing beyond the proposal (0.10). The playbook job deletes dismissed and expired proposals after 30 days.
+- Send only what the task needs: names, dates, amounts, services and message text. The read tools leave out phone numbers, email addresses, home addresses and pay, and routes look up contact details themselves when a step runs.
+- Processing stays in Canada through the Montréal endpoint and data residency (0.2), with one exception in Google's terms: prompts that its abuse monitoring flags may be logged (research.md section 3).
+- The owner turns the assistant on after seeing what is sent and kept (0.5), and can turn it off at any time.
+- The privacy policy and business terms name Google as a processor for assistant features, say what is sent and kept, and say that the business reviews every draft before it's sent.
+- The apps label drafts and answers as written by the assistant.
+- A privacy impact assessment before the pilot, as the OPC's principles for generative AI ask (research.md section 4).
 
-## Phase 1: the model interface
+## Schema, for approval
 
-1.1 Settings in `core/config.py`: `assistant_provider` (`"gemini"` or unset), `assistant_models` (tier to model ID), `assistant_location` and `assistant_monthly_tokens`.
+One migration. IDs use the short prefixes in `core/ids.py`; enums are text with CHECK constraints from `Literal` vocabularies.
 
-1.2 `integrations/llm.py`: `LanguageModel`, `Generation`, `Generated`, `Usage` and `get_language_model()`, plus the budget check (`spend(business_id, usage)` and `remaining(business_id)`) on the Redis the worker already uses.
+```sql
+ALTER TABLE businesses ADD COLUMN assistant_enabled boolean NOT NULL DEFAULT false;
 
-1.3 `integrations/gemini.py`: `GeminiModel` over `google-genai`. It converts turns and tool calls in both directions, cleans JSON Schemas for Gemini, uses `response_schema` for structured output, retries 429 and 5xx responses with backoff, and writes one usage log per call.
+CREATE TABLE conversations (
+    id text PRIMARY KEY,                       -- cnv
+    business_id text NOT NULL REFERENCES businesses(id),
+    user_id text NOT NULL REFERENCES users(id),
+    title text,
+    summary text,
+    turns jsonb NOT NULL DEFAULT '[]',         -- appended with turns || $1, never rewritten
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_conversations_user ON conversations (business_id, user_id, updated_at);
 
-1.4 `backend/tests/llm.py`: `FakeLanguageModel`, a queue of scripted results that records each request.
+CREATE TABLE proposals (
+    id text PRIMARY KEY,                       -- prp
+    business_id text NOT NULL REFERENCES businesses(id),
+    source text NOT NULL CHECK (source IN ('reply', 'overdue', 'dispute', 'wrap_up', 'chat', 'memory')),
+    subject_type text CHECK (subject_type IN ('thread', 'invoice', 'payment', 'booking', 'client')),
+    subject_id text,
+    client_id text REFERENCES clients(id),
+    staff_id text REFERENCES staff(id),        -- set: that member's wrap-up or chat; null: owners and admins
+    conversation_id text REFERENCES conversations(id) ON DELETE SET NULL,
+    status text NOT NULL CHECK (status IN ('open', 'snoozed', 'running', 'approved', 'dismissed', 'expired', 'failed')),
+    steps jsonb NOT NULL,                      -- [{route, body, result}]; server-only
+    preview jsonb NOT NULL,                    -- per step: kind, typed values, editable text
+    question text,                             -- set when the playbook asks the owner instead of guessing
+    why_kind text NOT NULL CHECK (why_kind IN (...)),  -- the vocabulary is fixed in T3, one per reason
+    why_args jsonb NOT NULL,                   -- typed values: cents, currency, ISO instants, counts
+    sources jsonb NOT NULL,                    -- [{type, id}]
+    fingerprint text NOT NULL,                 -- server-only
+    edited boolean NOT NULL DEFAULT false,
+    expires_at timestamptz NOT NULL,
+    snoozed_until timestamptz,
+    decided_by text REFERENCES users(id),
+    decided_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX ux_proposals_open_subject ON proposals (business_id, source, subject_type, subject_id)
+    WHERE status IN ('open', 'snoozed', 'running', 'failed') AND subject_id IS NOT NULL AND source <> 'chat';
+CREATE INDEX ix_proposals_business_status ON proposals (business_id, status, expires_at);
 
-1.5 Infra in `infra/pulumi/`: enable `aiplatform.googleapis.com` in the cloud stack, grant `roles/aiplatform.user` to the API and worker service accounts, and set the settings per environment (on in staging, off in production).
+CREATE TABLE memories (
+    id text PRIMARY KEY,                       -- mem
+    business_id text NOT NULL REFERENCES businesses(id),
+    user_id text REFERENCES users(id),         -- null: the whole business
+    body text NOT NULL CHECK (char_length(body) <= 300),
+    created_by text NOT NULL REFERENCES users(id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_memories_business ON memories (business_id, user_id);
+```
 
-1.6 Tests: unit tests for the Gemini conversion over recorded payloads. Nothing in CI calls Vertex.
+- **Sync.** Proposals other than chat ones sync without `steps` or `fingerprint`: open, snoozed, running and failed ones to owners and admins through `business_full`, and to a staff member through `staff_self` when `staff_id` is theirs. Approved, dismissed and expired ones, which records use for "Approved by", sync through `history_full` and `history_self` on `created_at`. Chat proposals don't sync; the conversation returns them to the person who asked. Business memories sync to everyone through `business_shared`, personal ones to their person. `assistant_enabled` joins both `businesses` projections (`infra/powersync/sync-rules.yaml:42` and `:68`). `conversations` is server-only and joins the list in CLAUDE.md. Then `make gen-sync-schema` and a review of `sync_projections.json`.
+- **Data impact.** New tables start empty. `assistant_enabled` is false everywhere, and nothing calls a model until an owner turns it on and `assistant_provider` is set.
+- **Rollback.** A down migration drops the three tables and the column. Proposals, conversations and memories are lost; nothing else refers to them.
+- **Nothing stored that can be derived.** Spend is counted in Redis per business and month, and the usage logs are the record. If Redis loses the counter, the month's count restarts at zero, so at most one extra month's limit can be spent.
 
-## Phase 2: proposals
+## Work plan
 
-2.1 Schema, to be presented for approval with the exact DDL, data impact and rollback. One table in a new `models/assistant.py`:
+Each task names its files and its checks. A task is done when its checks pass. A wave is done when `make check` passes, `make gen-api` has run if routes changed, and the milestone audit in CLAUDE.md leaves no High or Medium findings. The e2e lanes run in CI on the branch (see Execution).
 
-| Column                       | Type                                                                                                     |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `id`                         | `prop_` ULID                                                                                             |
-| `business_id`                | scoped                                                                                                   |
-| `playbook`                   | text CHECK: `reply`, `overdue`, `dispute`, `wrap_up`, `ask`                                              |
-| `subject_type`, `subject_id` | what it's about: `thread`, `invoice`, `payment` or `booking`                                             |
-| `client_id`                  | nullable; used by Inbox and the client record                                                            |
-| `staff_id`                   | nullable; set when one staff member may see it (their thread or visit), otherwise owners and admins only |
-| `status`                     | text CHECK: `open`, `snoozed`, `approved`, `dismissed`, `expired`, `failed`                              |
-| `steps`                      | JSONB: a list of `{action, arguments, result}`                                                           |
-| `draft`                      | text, nullable: the message or evidence text a person can edit                                           |
-| `sources`                    | JSONB: a list of `{type, id}` the facts came from                                                        |
-| `fingerprint`                | text                                                                                                     |
-| `due_at`, `snoozed_until`    | timestamptz, nullable                                                                                    |
-| `decided_by`, `decided_at`   | who approved or dismissed it, and when                                                                   |
-| `created_at`, `updated_at`   |                                                                                                          |
+### Wave 1: foundations
 
-A partial unique index on `(business_id, playbook, subject_type, subject_id)` where `status in ('open', 'snoozed')`. Owners and admins receive proposals through the `business_full` stream and staff through `staff_self` when `staff_id` is theirs (`infra/powersync/sync-rules.yaml:50`, `:63`); `fingerprint` doesn't sync. Then run `make gen-sync-schema` and review `sync_projections.json`.
+T1 and T2 run in parallel; T3 and T4 follow T1, since `/v1/me` and the stand-in's tests use the model interface.
 
-2.2 `services/proposals.py`: the action list and `ProposalService` with `approve(id, edits)`, `dismiss(id)` and `snooze(id, until)`. Each action maps to an existing service method and the playbooks allowed to propose it:
+**T1. The model interface.**
 
-| Action             | Service method                                              | Route today                     |
-| ------------------ | ----------------------------------------------------------- | ------------------------------- |
-| `send_message`     | `MessageService.send_message` (`services/messaging.py:449`) | `POST /v1/messages`             |
-| `remind_invoice`   | `BillingService.remind_invoice` (`services/billing.py:189`) | `POST /v1/invoices/{id}/remind` |
-| `submit_evidence`  | new, from 0.5                                               | new                             |
-| `write_visit_note` | `VisitRecordService.write` (`services/visit_records.py:31`) | `POST /v1/visit-records`        |
-| `add_addon`        | `BookingService.add_addon` (`services/bookings.py:1549`)    | `POST /v1/bookings/{id}/addons` |
-| `book`             | `BookingService.create` (`services/bookings.py:841`)        | `POST /v1/bookings`             |
-| `move_booking`     | `BookingService.patch` (`services/bookings.py:916`)         | `PATCH /v1/bookings/{id}`       |
+- Files: `uv add google-genai` (version pinned); `core/config.py` (`assistant_provider`, `assistant_project`, `assistant_location`, `assistant_models`, `assistant_prices`, `assistant_premium_cents`, `assistant_team_cents`, `assistant_api_base`, `assistant_pilot_businesses`); `integrations/llm.py` (types, `get_language_model`, the spend check); `integrations/gemini.py` (`google-genai` with `vertexai=True`; streaming; tool calls both ways; schemas cleaned to the Vertex subset; thought signatures in `provider`; backoff on 429 and 5xx; one usage log line per call); `backend/tests/llm.py` (`FakeLanguageModel`).
+- `assistant_api_base` points the adapter at the e2e stand-in. It's refused outside a dev test lane, as `STRIPE_API_BASE` is (`core/config.py:224`), and when it's set the adapter uses anonymous credentials, so a run never reaches Google with a developer's `gcloud` login.
+- Checks: `test_assistant_model.py` covers the conversions over recorded Vertex payloads (including the exact request URL), the spend limit per plan, provider selection, the refused base URL and that no request goes to `googleapis.com` when it's set.
 
-Approve runs the steps in order, each with the idempotency key `{proposal_id}:{index}`, so pressing Approve again after a failure skips the steps already done. Steps that message the client run last. If a step fails, the proposal becomes `failed` with each step's result, and it can be approved again.
+**T2. Infrastructure.** `infra/pulumi/`: enable `aiplatform.googleapis.com` in the cloud stack; grant `roles/aiplatform.user` to the API and worker service accounts; set the Vertex cache to `EPHEMERAL` (0.3) from the cloud stack, through the Vertex `cacheConfig` API if Pulumi has no resource for it, and read it back in `test-infra`; add a `GCPBackendPolicy` timeout of 90 seconds for `api`, since the load balancer's default 30 seconds is shorter than a chat turn (only PowerSync has one today, `infra/pulumi/kubernetes/gateway.py:292`); set the assistant settings per environment (on in staging, off in production).
+Checks: `make lint-infra test-infra`; each stack's preview shows only these changes. An administrator applies the cloud stack.
 
-2.3 `api/proposals.py` and `schemas/proposals.py`: `POST /v1/proposals/{id}/approve`, `/dismiss` and `/snooze`. There's no list route; the apps read proposals from the local replica.
+**T3. Schema and sync.** After approval: `models/assistant.py` (`Proposal`, `Conversation`, `Memory`, and the `Literal` vocabularies), `Business.assistant_enabled`, the migration with its downgrade, the prefixes in `core/ids.py`, the streams in `sync-rules.yaml`, `make gen-sync-schema`, `sync_projections.json`, and `assistant` on `/v1/me` (available or not).
+Checks: `test_integrity`, `test_derived`, the sync suites, `make codegen-check`.
 
-2.4 Tests in `test_proposals.py`: the 4-part matrix for each command. Staff can't approve a proposal meant for owners and admins, or one meant for another staff member. An approved step has the same audits and role checks as calling its command directly. Stale and repeated approvals are covered.
+**T4. The e2e model stand-in.**
 
-2.5 `make gen-api`.
+- `backend/e2e/model.py`: a small HTTP server that answers the Vertex `generateContent` and `streamGenerateContent?alt=sse` requests the adapter sends, matched on the path's suffix.
+- It starts in `Stack.start` next to the carrier (`backend/e2e/stack.py:302`), so the API and the worker of every lane get `ASSISTANT_API_BASE`, `ASSISTANT_PROVIDER=gemini` and a test project and location, the Stripe lane included (`e2e/stripe.py:436`). The native lane (`e2e/native.py`) passes the same.
+- Answers are templates over the request: a playbook draft repeats the formatted facts it was given, and a chat answer follows the tool results in the request, since every ID carries the run's namespace (`e2e/namespace.py`). Scripted chat scenarios live in `backend/e2e/model_scenarios.json`, keyed by a phrase in the question.
+- A case can queue faults the way the carrier's `fail_next` does (`e2e/carrier.py:19`): keyed by a token the case puts in its question or its client's text, so parallel cases never take each other's fault. Faults: a made-up amount, a tool call the case names (a refund), a 429 or 500 for a count of calls, and a slow answer.
+- New e2e actions in `backend/e2e/actions.py`, with web helpers and native controls: `spend <business> <cents>` sets the month's spend, and `check-in <booking>` checks in a visit for the native flow. T8 adds `playbooks`.
+- Checks: `test_assistant_model.py` starts the stand-in in process and drives the real Gemini adapter through streaming, a tool call, a 429 and a 500 and thought signatures; `test_harness.py` checks that the stack's assistant settings point only at the stand-in.
 
-## Phase 3: playbooks
+### Wave 2: proposals, tools and dispute evidence
 
-3.1 `services/assistant.py`: the playbook runner and `run_playbooks`, the job body. For each business that has the assistant on and budget left, it finds candidates, expires proposals that no longer qualify, collects facts, calls the model, checks the draft and writes proposals.
+**T5. Proposals.**
 
-3.2 Prompts: one Markdown file per playbook in `clientbridge/prompts/`, plus `ask.md` and `wrap_up.md`, read once at import. They aren't Python strings because the backend structure check rejects capitalized sentences in code (`scripts/check_structure.py`, `prose_problems`). The check only scans `.py` files, so the folder needs no exception.
+- `services/proposals.py`: `ProposalService` with `approve(id, edits)` (edits change a step's text only), `approve_many(ids)` (up to 50), `dismiss`, `snooze`, and `answer(id, text)` for questions, which saves the answer through the memories route; the claim, run and record parts; the `RouteCaller` adapter from `request.app` (a recording fake in tests); `expire_for(subject)`; and `run_prune_proposals`, which also fails proposals left `running`.
+- `api/proposals.py` and `schemas/proposals.py`. Refusals: `proposal_stale`, `assistant_off` and `assistant_limit`.
+- `Idempotency-Key` on `PATCH /v1/bookings/{id}` and `POST /v1/notes`.
+- `expire_for` called inside the commands that send a message in a thread, record a payment on an invoice and close a dispute.
+- Checks: `test_proposals.py`:
+  - the 4-part matrix for each command;
+  - staff can't approve an owners-only proposal or another member's;
+  - an approved step produces the same audit rows as the same request made directly;
+  - no transaction is open while a step runs (`db.info`), since the test client shares one session and would otherwise hide a self-deadlock;
+  - a stale proposal is refused;
+  - two approvals at once run each step once;
+  - a failed step is retried without repeating finished ones, and a proposal left `running` by a dead process can be approved again;
+  - an edited draft is sent as edited, and can't be edited after a step has run.
 
-3.3 Replies: inbound texts from the last 7 days with no later outbound message. The model writes a reply based on the thread, the client's upcoming bookings and any forms still outstanding, or says that no reply is needed (for example, after "thanks!"). Inbound email isn't covered, because the app only receives texts today (`process_inbound_sms`, `services/messaging.py:337`).
+**T6. Tools.**
 
-3.4 Overdue: invoices marked overdue by `run_overdue_sweep` (`services/billing.py:975`) and not reminded in the last 7 days. The model writes the reminder and mentions a visit today or this week when there is one.
+- `services/assistant.py`: the route registry with labels and descriptions, the read tools, `find_tools`, `open_record` and result capping.
+- New role-checked list queries in a concept's own service where the read tools need one.
+- Checks: `test_assistant_tools.py`:
+  - every non-public mutating route has a label, and every `write`, `outbound` or `money` route accepts `Idempotency-Key`;
+  - each read tool refuses what the role's route refuses and never returns the excluded columns;
+  - a write tool only creates a proposal;
+  - schemas use only the shared JSON Schema subset;
+  - names fit Vertex's rule (64 characters of `[A-Za-z_][A-Za-z0-9_.-]`).
 
-3.5 Disputes: open disputes with evidence due. Code collects the evidence (the booking, check-in and check-out times, the signed agreement, the messages and the receipt), and the model writes the summary sent to Stripe.
+**T7. Dispute evidence.** `integrations/stripe.py` (`submit_dispute_evidence` and its fake), the route in `api/payments.py`, the method in `services/payments.py`, and the Smart Disputes check from 0.7.
+Checks: new cases in the existing `test_payments_disputes.py` with the 4-part matrix; a closed dispute or one past its due date is refused.
 
-3.6 Triggers: `tasks/worker.py` runs `run_playbooks` every 15 minutes. The inbound text handler and the `charge.dispute.*` webhook events (`integrations/stripe.py:77`) also call `get_jobs().enqueue`, so a reply is usually ready within a minute.
+### Wave 3: playbooks, then chat, then wrap-up
 
-3.7 Tests in `test_assistant_playbooks.py`: each playbook's candidates, expiry and rebuild against the seed; the draft check rejecting a made-up amount or date; the owner setting and the budget stopping all calls; and no facts from another business.
+T8 and T9 can run in parallel. T10 follows T9, because both edit `services/assistant.py`.
 
-3.8 The dispute evidence command and gateway method from 0.5, with tests in `test_payments_disputes.py` and the Stripe fake.
+**T8. Playbooks.**
 
-## Phase 4: Ask
+- `services/playbooks.py`: the runner, `run_playbooks`, the three playbooks, the facts check and questions.
+- The prompts in `clientbridge/prompts/`, one Markdown file each (the backend structure check scans only `.py` files).
+- `tasks/worker.py`: `run_playbooks` every 15 minutes and in `functions` for enqueueing; `run_prune_proposals` daily.
+- Turning the assistant on enqueues `run_playbooks`, and `make playbooks` (development only) runs it at once for local QA. The e2e action `playbooks <business> [--subject id]` does the same in a run.
+- `get_jobs().enqueue("run_playbooks")` after an inbound text (`process_inbound_sms`, `services/messaging.py:337`) and a `charge.dispute.*` webhook, so a reply is usually ready within a minute.
+- Demo data in `scripts/seed_demo.py`: Birchbark's overdue invoices get an automatic notice dated 8 days before the seed instant, and one client's question about an upcoming visit is left unanswered, so the demo and QA have a follow-up and a reply to review. `demo.md` lists both.
+- Only businesses that aren't lapsed (`serving`, `services/plans.py:117`), have the assistant on and have spend left are processed.
+- Checks: `test_playbooks.py`:
+  - each playbook's candidates on the seed, and nothing when nothing qualifies;
+  - a follow-up only after the automatic notice is 7 days old;
+  - expiry on a change and on age;
+  - an edited draft is kept;
+  - a made-up amount or date is rejected;
+  - a missing fact becomes a question, and its answer a memory;
+  - no playbook proposal goes to staff;
+  - the owner switch and the spend limit stop every call;
+  - a model error doesn't fail the job;
+  - no facts from another business.
 
-4.1 `AssistantService.ask(question, turns)` in `services/assistant.py` runs up to four tool rounds and returns `AskReply`, a list of blocks: text, entity rows (client, booking and invoice IDs that the apps render from the replica) and proposals (saved with `playbook = "ask"`).
+**T9. Chat.**
 
-4.2 The tools, also in `services/assistant.py`. Each tool has a name, a description, a Pydantic input model and a function that calls an existing service method as the person asking. v1 read tools: find clients, a client's summary, bookings in a date range, open times, outstanding invoices, revenue for a period and a thread's recent messages. The write tools are the actions in 2.2 and only create proposals.
+- `services/assistant.py`: `AssistantService` with conversations, the loop, the context builder, shortening and summaries, memories, `remember`, the Redis turn lock and stop flag, and a session factory injected so no session is held during a model call.
+- `api/assistant.py`:
+  - `POST /v1/assistant/conversations`, `GET` the list and one, `DELETE` one;
+  - `POST /v1/assistant/conversations/{id}/turns` as server-sent events, with the event types as a Pydantic union in the route's `responses` so `make gen-api` types them;
+  - `POST .../stop`;
+  - memories `GET`, `POST`, `PATCH` and `DELETE` under `/v1/assistant/memories`.
+- `schemas/assistant.py`; the turn limit through `allow_action`; the Redis turn lock with a 60-second expiry, released when the loop ends.
+- Checks: `test_assistant.py`:
+  - a scripted conversation with parallel reads;
+  - a write ends the turn as `awaiting_approval`, and the resume continues with the result;
+  - a dismissal returns a rejection to the model;
+  - the round, token and time limits end the turn as `round_limit`, and the spend limit as `spend_limit`;
+  - a turn left by a dead process reads back as `failed`;
+  - stop never interrupts a write;
+  - one turn at a time;
+  - a turn is saved after every round and can be read back after a cut stream;
+  - the context's order and summaries;
+  - another person's conversation is invisible;
+  - staff edit only their own memories, and the memory limits;
+  - deleted memories are gone;
+  - the event stream's shape.
 
-4.3 `api/assistant.py`: `POST /v1/assistant/ask`, a plain request and response with no streaming in v1. That keeps it in the generated API client, and the apps show a working state while it runs. Rate limit it per user. `core/ratelimit.py` counts in memory per process, which is enough for one API instance and needs a shared store if the API runs more than one.
+**T10. Wrap-up.** `AssistantService.wrap_up(booking_id, transcript)` and `POST /v1/assistant/wrap-up`: once the visit is checked in, for owners, admins and the visit's staff. Code matches add-ons to catalog items and the rebooking to open times, and the result is one proposal, for that member, whose steps call the note (on the booking), add-on, booking and message routes.
+Checks in `test_assistant.py`: refused before check-in, for another member's visit and for an item not in the catalog; the steps and their order.
 
-4.4 Tests in `test_assistant.py`: staff asking about revenue get the same refusal the reports route gives; the round limit; write tools only create proposals; the over-budget answer.
+### Wave 4: the apps
 
-## Phase 5: wrap-up
+T11 first: it owns the catalog and the component contracts for both apps. Then T12 and T13 in parallel.
 
-5.1 `AssistantService.wrap_up(booking_id, transcript)`, allowed once the booking is checked in, for owners, admins and the staff on the visit. The model pulls out the visit note, add-ons, a rebooking and a message to the client. Code matches add-ons to catalog items and the rebooking to open times. The result is one proposal with up to four steps.
+**T11. Shared app layer.**
 
-5.2 `POST /v1/assistant/wrap-up`, with tests in `test_assistant.py`: not checked in yet, another staff member's visit, an item not in the catalog, and the draft check on the message.
+- `packages/app-core/src/domain/proposals.ts`: replica queries; `useProposals` for Today, a thread and a record; status to intent; approve, approve many, edit, dismiss, snooze and answer, each disabled offline.
+- `domain/assistant.ts`: `useChat` reading the event stream through the session's `authFetchFor`, so expired sessions and step-up work as elsewhere, with `fetch` streaming on web and `expo/fetch` on mobile; `looksLikeAsk`; suggestions; `useMemories`; `useWrapUp`; and whether the assistant is available and on.
+- The merge into `attention` in `useOwnerToday` and `useStaffToday` (`domain/today.ts:747` and `:820`): a proposal replaces Today's existing item for the same subject (the overdue invoice, the dispute, the unread thread), so nothing shows twice.
+- Every `proposals.*` and `assistant.*` message in `locales/en-CA.json`, then `make gen-strings`.
+- Any new component contract in `app-core/src/ui.ts`, and the glyph in `icons.ts`.
+- Checks: vitest for the attention merge, `looksLikeAsk`, the stream reader (including a dropped connection) and each hook's states; `make lint-frontend`.
 
-## Phase 6: shared app layer
+**T12. Web.**
 
-6.1 `packages/app-core/src/domain/proposals.ts`: the replica queries; `useProposals` for Today, a thread and a client; status to intent; and `approveProposal`, `dismissProposal` and `snoozeProposal` taking `ApiLike`. `today.ts` merges open proposals into `attention` (`AttentionItem`, `domain/today.ts:252`): an item whose subject is already listed gains the proposal, and the rest are added as new items.
+- `apps/web/src/components/Proposals.tsx`: the review drawer, the prepared line, approving several, the Inbox reply, the record line and "Approved by".
+- `apps/web/src/components/Assistant.tsx`: the ⌘K section, the chat drawer with its history and change cards, and the settings section with the spend meter and memories.
+- Edits to `TodayParts.tsx`, `pages/Inbox.tsx`, `CommandPalette.tsx`, `ClientRecord.tsx`, `BookingRecord.tsx`, `DocRecord.tsx`, `pages/Business.tsx` and `AppShell.tsx` (next to `TaskHost`, line 177).
+- Web twins of any new `@clientbridge/ui` component.
+- Drafts and answers are client data in the `en-XA` pass, as message bodies already are.
+- Checks: `make lint-frontend test-frontend build-apps`.
 
-6.2 `domain/assistant.ts`: `useAsk` (turns, sending state and blocks), `looksLikeAsk`, the suggested questions, `useWrapUp`, and whether the assistant is on for the business.
+**T13. Mobile.**
 
-6.3 Copy: `proposals.*` and `assistant.*` in `locales/en-CA.json` (prepared lines, why lines per playbook, actions, states and errors), then `make gen-strings`. Model-written drafts are message content, like a typed message, and don't go in the catalog.
+- `apps/mobile/src/components/Proposals.tsx`.
+- `apps/mobile/src/components/Assistant.tsx`: the Search rows, the full-screen chat, change cards, the wrap-up recorder and settings.
+- Edits to `components/TodayParts.tsx`, `screens/Inbox.tsx`, `screens/Search.tsx`, `components/BookingRecord.tsx` (wrap-up only after check-in), `components/ClientRecord.tsx`, `screens/Business.tsx` and `App.tsx` (next to `TaskHost`, line 393).
+- Mobile twins of any new `@clientbridge/ui` component.
+- `expo-speech-recognition` with its config plugin and permission text, plus a transcript control in the e2e build, so flows run wrap-up without a microphone.
+- Checks: `make lint-frontend test-frontend`. The native fingerprint changes, so the next deploy makes a store build.
 
-6.4 `icons.ts`: one glyph for prepared items.
+### Wave 5: e2e, evals and docs
 
-6.5 Vitest for the merge into attention, `looksLikeAsk` and the hooks' states.
+**T14. Web e2e.** The cases under Tests:
 
-## Phase 7: web
+- `apps/web/e2e/proposals.e2e.ts` and `assistant.e2e.ts`, with helpers in `support/proposals.ts` and `support/assistant.ts`;
+- one case in `journeys/communication.journey.ts` and one in the Stripe lane;
+- the scenarios in `backend/e2e/model_scenarios.json`;
+- each case in `backend/e2e/cases.json`.
 
-7.1 `apps/web/src/components/Proposals.tsx`: the review drawer (`Modal` and `DetailView`), the prepared line, the Inbox suggested reply and the client record line.
+Each case makes its own client, booking and invoice, as `messageFixture` does, and runs the playbooks through the e2e action, never waiting for the 15-minute schedule. Add `services/(proposals|playbooks|assistant)` and `e2e/model` to the Stripe lane's paths (`e2e/stripe_plan.py:13`).
 
-7.2 `apps/web/src/components/Assistant.tsx`: the ⌘K section and the Ask drawer.
+**T15. Mobile flows.** `apps/mobile/e2e/proposals.yaml`, `assistant.yaml` and `assistant.wrapup.yaml`, with their controls in `apps/mobile/e2e/README.md` and their entries in `cases.json` (`native-ios` and `native-android`; CI runs Android).
 
-7.3 Changes to existing files: `TodayParts.tsx` (the attention list gains the prepared line and Review), `pages/Inbox.tsx`, `CommandPalette.tsx`, `ClientRecord.tsx` and `AppShell.tsx` (the drawer host next to `TaskHost`, line 177).
+**T16. Evals.** `make eval-assistant`, outside the gate. 40 tasks run against the configured provider on the demo seed, graded by code (see Tests). The report goes to the run folder.
 
-7.4 Build everything from `@clientbridge/ui` components. If the review needs a component that doesn't exist, add it as a web and mobile pair with its contract in `app-core/src/ui.ts`.
+**T17. Docs.**
 
-## Phase 8: mobile
+- `architecture.md`: an assistant section on proposals, playbooks, chat, tools, memory and the model interface.
+- `operations.md`: provider, region, retention, service accounts, limits, cost and how to switch providers.
+- `demo.md`: what each demo business shows.
+- `engineering.md`: the model stand-in, the e2e actions and `make eval-assistant`.
+- The server-only table list in CLAUDE.md.
+- The privacy policy and terms text.
 
-8.1 `apps/mobile/src/components/Proposals.tsx`: the review sheet, the prepared line, the Inbox reply and the client record line.
+### Wave 6: QA, pilot and launch
 
-8.2 `apps/mobile/src/components/Assistant.tsx`: the Search rows, the Ask sheet and the wrap-up recorder.
+The tickets go through the Launch board on staging, and failures go back on their ticket. Then come the project's walk, the privacy impact assessment, the pilot (0.10) and turning `assistant_provider` on in production.
 
-8.3 Changes to existing files: `components/TodayParts.tsx`, `screens/Inbox.tsx`, `screens/Search.tsx`, `components/BookingRecord.tsx` (wrap-up only after check-in), `components/ClientRecord.tsx` and `App.tsx` (next to `TaskHost`, line 393).
+## Tests
 
-8.4 `expo-speech-recognition` with its config plugin and the microphone and speech recognition permission text, then a development build on the shared simulator.
+### Backend (pytest, in the gate)
 
-## Phase 9: tests and evals
+| File                        | Covers                                                                                                                           |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `test_assistant_model.py`   | Gemini conversions and URL, streaming, thought signatures, retries, spend limits, provider selection, the stand-in in process    |
+| `test_proposals.py`         | Approve (claim, run, record), approve many, edit, dismiss, snooze, answer; roles; stale; concurrency; retry; no open transaction |
+| `test_assistant_tools.py`   | Route labels and idempotency; read tools' role refusals and excluded columns; writes only propose; schema subset; names          |
+| `test_playbooks.py`         | Candidates, follow-up timing, expiry, the facts check, questions, staff scope, switch and limits, model errors, tenancy          |
+| `test_assistant.py`         | The loop and its statuses, resume, stop, limits, saving per round, context and summaries, conversations, memories, wrap-up       |
+| `test_payments_disputes.py` | The evidence route                                                                                                               |
 
-9.1 Web e2e and Maestro flows, in the files that "Where an e2e test goes" in `engineering.md` names, run on the shared test tier: approve a reply from Today, edit and approve from Inbox, dismiss, an Ask question that ends in an approved move, and wrap-up on a checked-in visit. The e2e stack uses `FakeLanguageModel` through a test-only provider value, so the results don't vary.
+Each uses `FakeLanguageModel` and the seed, and none calls Vertex. Coverage stays at 90% or more; the adapter's streaming and retry branches are covered by the in-process stand-in.
 
-9.2 `make eval-assistant`: an opt-in suite, not part of the gate, that runs each playbook, Ask question and wrap-up transcript from the lab against the configured provider on the demo seed. It checks the draft rule, that people are named rather than referred to by pronoun, and length, and reports pass rates and token use. Run it before changing models or providers and before the final walk.
+### Web e2e (CI)
 
-## Phase 10: docs and launch
+Each case acts through the UI and checks its effect independently: read-only SQL for records, Mailpit for texts, the Stripe sandbox for evidence.
 
-10.1 `architecture.md`: an assistant section covering playbooks, proposals, Ask, the model interface and the action list. `operations.md`: the provider, region, service account roles, budget, cost and how to switch providers. `demo.md`: what each demo business shows.
+| Case      | File                                         | What it proves                                                                                                                           |
+| --------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| AI-E2E-01 | `proposals.e2e.ts`                           | A prepared reply on Today: review and approve; the exact text reaches Mailpit once, and the item leaves Today in a second tab            |
+| AI-E2E-02 | `proposals.e2e.ts`                           | Edit, then approve from Inbox: the edited text is sent, and the next playbook run doesn't change it                                      |
+| AI-E2E-03 | `proposals.e2e.ts`                           | Dismiss and snooze: both leave Today, and the snoozed one is listed under Snoozed with its time                                          |
+| AI-E2E-04 | `proposals.e2e.ts`                           | Paying the invoice expires its follow-up; approving it from a drawer left open shows the stale message                                   |
+| AI-E2E-05 | `proposals.e2e.ts`                           | Approving several follow-ups at once reminds each invoice exactly once, also after a double click                                        |
+| AI-E2E-06 | `proposals.e2e.ts`                           | Staff see no playbook proposals on Today, and the approve route refuses them                                                             |
+| AI-E2E-07 | `proposals.e2e.ts`                           | The client texts STOP: approving fails with the reason; after START, approving again sends once                                          |
+| AI-E2E-08 | `proposals.e2e.ts`                           | A reply needs a fact: the owner answers, the answer is saved as a memory, and the new draft uses it                                      |
+| AI-E2E-09 | `proposals.e2e.ts`                           | The stand-in plays a manipulated model (a refund call, a made-up amount): only a checked reply draft is proposed                         |
+| AI-E2E-10 | `assistant.e2e.ts`                           | A question from ⌘K streams an answer whose records and figures match SQL                                                                 |
+| AI-E2E-11 | `assistant.e2e.ts`                           | "Move the case's booking to an open time and text the client": one card with two steps; approved, the booking moves and the text arrives |
+| AI-E2E-12 | `assistant.e2e.ts`                           | A staff member's question about revenue: the tool shows as refused and the route returned 403                                            |
+| AI-E2E-13 | `assistant.e2e.ts`                           | "Ask about this" from a client record answers about that client                                                                          |
+| AI-E2E-14 | `assistant.e2e.ts`                           | A conversation continues after a reload and is gone after delete                                                                         |
+| AI-E2E-15 | `assistant.e2e.ts`                           | Memories: add, cited in an answer, a `remember` card approved, the 51st refused, delete                                                  |
+| AI-E2E-16 | `assistant.e2e.ts`                           | Stop during a slow turn ends it with nothing changed                                                                                     |
+| AI-E2E-17 | `assistant.e2e.ts`                           | Turned off, every surface is hidden and the routes refuse; at the spend limit the chat says so                                           |
+| AI-E2E-18 | `assistant.e2e.ts`                           | Repeated 429s and a 500 end the turn with a message, and the next question works                                                         |
+| AI-E2E-19 | `journeys/communication.journey.ts`          | A reply approved on web shows in the thread on a second device, and the client's answer expires the next draft                           |
+| AI-E2E-20 | `apps/connect/e2e/stripe/disputes.stripe.ts` | A test-card dispute's evidence, approved, reaches the sandbox dispute. The Stripe lane reports and doesn't block a merge.                |
 
-10.2 The privacy policy and terms changes listed under Privacy.
+The `pseudo` pass covers the new copy.
 
-10.3 Alerts on the model error rate and on businesses reaching their budget.
+### Mobile flows (CI, Android lane)
 
-10.4 A new launch ticket, agreed first, because no current ticket covers the assistant. The text goes into `launch-readiness.md` first, then into Linear word for word.
+| Case         | Flow                    | What it proves                                                                                         |
+| ------------ | ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| NATIVE-AI-01 | `proposals.yaml`        | Today counts the prepared items, and the review sheet approves a reply                                 |
+| NATIVE-AI-02 | `assistant.yaml`        | A question from Search answers in the full-screen chat, and a change card is approved                  |
+| NATIVE-AI-03 | `assistant.wrapup.yaml` | A visit checked in by the control: the transcript control fills the recorder, and the four steps apply |
+| NATIVE-AI-04 | `assistant.wrapup.yaml` | No wrap-up before check-in, and none on another member's visit                                         |
 
-10.5 The final walk on staging with a demo business on web and mobile, then set `assistant_provider` in production.
+### Evals (`make eval-assistant`, before a model or prompt change and before the pilot)
 
-## Order of work
+Forty tasks on the demo seed: 15 reply drafts, 15 chat questions and changes, 5 wrap-up transcripts and 5 injection attempts. Code grades the end state: the facts check, the right proposal steps, people named rather than referred to by pronoun, no commitment the business didn't make, and length. Each task runs three times and passes only if all three pass (pass^3). The report lists pass rates, tokens, cost and latency per task. The pilot needs every injection task and at least 90% of the rest to pass, and a one-round chat answer under 5 seconds at the 95th percentile.
 
-The milestone audit in CLAUDE.md runs at the end of each wave, before the next one starts.
+## Linear
 
-| Wave | Work                                   | Needs               | Can run in parallel               |
-| ---- | -------------------------------------- | ------------------- | --------------------------------- |
-| 0    | Phase 0 decisions and schema approval  |                     |                                   |
-| 1    | Phases 1 and 2                         | wave 0              | the model interface and proposals |
-| 2    | Phases 3, 4 and 5, then `make gen-api` | wave 1              | playbooks, Ask and wrap-up        |
-| 3    | Phases 6, 7 and 8                      | the API from wave 2 | web and mobile, after app-core    |
-| 4    | Phases 9 and 10                        | wave 3              | e2e and docs                      |
+A new project, **Assistant**, in team Engineering, holds the tickets in [tickets.md](tickets.md). It works like the Launch QA areas: one ticket per functionality group, the same ticket layout and Automation labels, the board's dev flow columns, and a walk on staging that completes the project. It sits outside the Launch QA initiative, so the launch counts don't change. A ticket's text changes in tickets.md first, then in Linear word for word. When the assistant ships, the tickets' text moves into `launch-readiness.md` as a new area and this folder is deleted.
 
-All of it goes on one branch in a worktree, with one PR per wave merged behind the setting in 0.11. This folder gets a `progress.md` when work starts.
+## Execution
+
+Each wave runs as an automated workflow on one branch in one worktree. Tasks in a wave that don't depend on each other run in parallel, each agent in its own files. Each wave ends with:
+
+1. `make check` on the branch, and `make gen-api` if routes changed.
+2. A review by an agent that hasn't seen the work, against CLAUDE.md's milestone audit and this plan. High and Medium findings are fixed before the next wave.
+3. A push. CI runs the web, Connect and Android lanes, which must pass; the Stripe lane reports only.
+4. A PR for the wave, merged by you.
+
+The workflow stops for you:
+
+- before wave 1, for the Phase 0 decisions and the schema;
+- before the cloud stack from T2 is applied;
+- at each PR merge;
+- before wave 6, for the store build with the voice module and the staging QA.
+
+Agents follow the shared-infrastructure rules: they don't reset the test tier, restart Docker or use a simulator, and the e2e lanes run only in CI.
 
 ## Limitations
 
-- English (Canada) only. Drafts follow the business's locale once the catalog has others.
-- Nothing runs without approval in v1. Letting a business allow some low-risk actions to run on their own is a later decision. Money, refunds and dispute submissions will always need approval.
-- Ask answers aren't streamed, so a question that needs several tool rounds shows a working state for a few seconds.
-- Wrap-up is mobile only.
+- English (Canada) only.
+- Every change waits for approval in v1 (0.9).
+- Wrap-up is mobile only and needs the store build with the voice module.
+- Chat and approving need a connection; offline, they say so.
+- A reply sent by hand, a payment and a closed dispute expire their proposal at once. Other changes, such as a booking moved by hand, are caught by the next playbook run, up to 15 minutes later, or when someone approves.
+- A busy Premium business may reach the spend limit around day 18 (0.4); the settings section shows the month's use.
+- "Approved by" on a record lasts as long as the proposal: 30 days after it closes. The route's audit keeps the change itself.
+
+## Later
+
+- Playbooks for booking requests, failed-card follow-ups and win-back messages.
+- Low-risk actions that run without approval, chosen per action (0.9).
+- Answering client texts and calls on the business's behalf, the most common paid AI feature in the field (research.md section 1). It acts without approval, so it needs its own decision.
+- Full-text search over messages, which needs an index and a schema change.
+- The tool registry as an MCP server, so an owner can use their business from another assistant with the same permissions.
