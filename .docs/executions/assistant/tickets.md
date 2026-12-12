@@ -1,22 +1,20 @@
 # Assistant: QA tickets
 
-The tickets for the **Assistant** project in Linear (team Engineering), in the layout `launch-readiness.md` uses (see "How tickets work" there). Each ticket is one functionality group that can be tested in one QA session, and its fixes stay on it. Change a ticket here first, then copy it to Linear word for word. Status lives only in Linear.
+The tickets for the [Assistant project](https://linear.app/clientbridgeca/project/assistant-6877e27044f8) in Linear (team Engineering), in the layout `launch-readiness.md` uses (see "How tickets work" there). Each ticket is one functionality group that can be tested in one QA session, and its fixes stay on it. Change a ticket here first, then copy it to Linear word for word. Status lives only in Linear.
 
 These tickets were agreed on 2026-12-12, when the assistant plan and its Linear project were requested. Every ticket starts Manual. Its To automate cases are listed in the plan's Tests section, and each moves to Automated by once it runs in CI.
 
-| Ticket                                | Linear | Automation |
-| ------------------------------------- | ------ | ---------- |
-| Assistant settings, access and limits | AI-1   | Manual     |
-| Reviewing prepared work               | AI-2   | Manual     |
-| Prepared replies to client texts      | AI-3   | Manual     |
-| Overdue invoice follow-ups            | AI-4   | Manual     |
-| Dispute evidence                      | AI-5   | Manual     |
-| Chat: questions about the business    | AI-6   | Manual     |
-| Chat: changes approved in the chat    | AI-7   | Manual     |
-| What the assistant remembers          | AI-8   | Manual     |
-| Voice wrap-up after a visit           | AI-9   | Manual     |
-
-AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
+| Ticket                                | Linear                                                 | Automation |
+| ------------------------------------- | ------------------------------------------------------ | ---------- |
+| Assistant settings, access and limits | [CB-71](https://linear.app/clientbridgeca/issue/CB-71) | Manual     |
+| Reviewing prepared work               | [CB-72](https://linear.app/clientbridgeca/issue/CB-72) | Manual     |
+| Prepared replies to client texts      | [CB-73](https://linear.app/clientbridgeca/issue/CB-73) | Manual     |
+| Overdue invoice follow-ups            | [CB-74](https://linear.app/clientbridgeca/issue/CB-74) | Manual     |
+| Dispute evidence                      | [CB-75](https://linear.app/clientbridgeca/issue/CB-75) | Manual     |
+| Chat: questions about the business    | [CB-76](https://linear.app/clientbridgeca/issue/CB-76) | Manual     |
+| Chat: changes approved in the chat    | [CB-77](https://linear.app/clientbridgeca/issue/CB-77) | Manual     |
+| What the assistant remembers          | [CB-78](https://linear.app/clientbridgeca/issue/CB-78) | Manual     |
+| Voice wrap-up after a visit           | [CB-79](https://linear.app/clientbridgeca/issue/CB-79) | Manual     |
 
 ## Project
 
@@ -28,7 +26,7 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 ---
 
-### Assistant settings, access and limits (AI-1)
+### Assistant settings, access and limits (CB-71)
 
 **Covers:** the assistant section in Business settings on web and mobile, turning it on and off, staff access, the spend limit, AI labels
 **Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example and diego@birchbark.example, password demo1234
@@ -70,10 +68,10 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 **Depends on:** Nothing
 
-### Reviewing prepared work (AI-2)
+### Reviewing prepared work (CB-72)
 
 **Covers:** Today › Needs you, the review drawer (web) and sheet (mobile), approve, edit, dismiss, snooze, approving several, the record line and "Approved by"
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example and diego@birchbark.example, password demo1234; the assistant turned on (AI-1)
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example and diego@birchbark.example, password demo1234; the assistant turned on (CB-71)
 
 **Where to test**
 
@@ -118,10 +116,10 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 **Depends on:** Nothing
 
-### Prepared replies to client texts (AI-3)
+### Prepared replies to client texts (CB-73)
 
 **Covers:** the reply playbook, the suggested reply in Inbox on web and mobile, questions to the owner
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (AI-1); on staging, a real phone and the business's staging Twilio number (see the Inbox ticket, CB-49)
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (CB-71); on staging, a real phone and the business's staging Twilio number (see the Inbox ticket, CB-49)
 
 **Where to test**
 
@@ -164,10 +162,10 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 **Depends on:** Nothing
 
-### Overdue invoice follow-ups (AI-4)
+### Overdue invoice follow-ups (CB-74)
 
 **Covers:** the follow-up playbook on Today, web and mobile
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (AI-1). The seed dates the automatic overdue notice of Marcus's and Liam's overdue invoices 8 days back.
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (CB-71). The seed dates the automatic overdue notice of Marcus's and Liam's overdue invoices 8 days back.
 
 **Where to test**
 
@@ -198,10 +196,10 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 **Depends on:** Nothing
 
-### Dispute evidence (AI-5)
+### Dispute evidence (CB-75)
 
 **Covers:** the dispute playbook, the evidence review, `POST /v1/payments/{payment_id}/dispute-evidence`
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (AI-1); on staging, a card payment disputed with Stripe's dispute test card. The seeded chargeback (`pay_1006`) has no Stripe payment behind it, so it can be reviewed but not submitted.
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (CB-71); on staging, a card payment disputed with Stripe's dispute test card. The seeded chargeback (`pay_1006`) has no Stripe payment behind it, so it can be reviewed but not submitted.
 
 **Where to test**
 
@@ -231,10 +229,10 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 **Depends on:** Nothing
 
-### Chat: questions about the business (AI-6)
+### Chat: questions about the business (CB-76)
 
 **Covers:** Ask in ⌘K (web) and Search (mobile), the chat drawer and full-screen chat, "Ask about this" on records, conversation history
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (AI-1)
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (CB-71)
 
 **Where to test**
 
@@ -277,10 +275,10 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 **Depends on:** Nothing
 
-### Chat: changes approved in the chat (AI-7)
+### Chat: changes approved in the chat (CB-77)
 
 **Covers:** change cards in the chat on web and mobile, changes with several steps, refusals
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (AI-1)
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (CB-71)
 
 **Where to test**
 
@@ -313,10 +311,10 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 **Depends on:** Nothing
 
-### What the assistant remembers (AI-8)
+### What the assistant remembers (CB-78)
 
 **Covers:** business and personal memories in Business settings on web and mobile, `remember` cards in the chat
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (AI-1)
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (CB-71)
 
 **Where to test**
 
@@ -346,10 +344,10 @@ AI-1 to AI-9 are placeholders until Linear assigns the CB numbers.
 
 **Depends on:** Nothing
 
-### Voice wrap-up after a visit (AI-9)
+### Voice wrap-up after a visit (CB-79)
 
 **Covers:** "Wrap up by voice" on the mobile visit record
-**Before you start:** Birchbark Pet Studio (BC, pets): staff priya@birchbark.example and diego@birchbark.example, password demo1234; the assistant turned on (AI-1). Run `make seed` (or reseed staging) between 9:00 and 16:30 Vancouver time, Tuesday to Saturday; only then does the seed check in Cooper's bath with Priya (`bk_today_cooper`). Sign in as Priya.
+**Before you start:** Birchbark Pet Studio (BC, pets): staff priya@birchbark.example and diego@birchbark.example, password demo1234; the assistant turned on (CB-71). Run `make seed` (or reseed staging) between 9:00 and 16:30 Vancouver time, Tuesday to Saturday; only then does the seed check in Cooper's bath with Priya (`bk_today_cooper`). Sign in as Priya.
 
 **Where to test**
 

@@ -435,7 +435,7 @@ Forty tasks on the demo seed: 15 reply drafts, 15 chat questions and changes, 5 
 
 ## Linear
 
-A new project, **Assistant**, in team Engineering, holds the tickets in [tickets.md](tickets.md). It works like the Launch QA areas: one ticket per functionality group, the same ticket layout and Automation labels, the board's dev flow columns, and a walk on staging that completes the project. It sits outside the Launch QA initiative, so the launch counts don't change. A ticket's text changes in tickets.md first, then in Linear word for word. When the assistant ships, the tickets' text moves into `launch-readiness.md` as a new area and this folder is deleted.
+The [Assistant project](https://linear.app/clientbridgeca/project/assistant-6877e27044f8) in team Engineering holds the tickets in [tickets.md](tickets.md), CB-71 to CB-79. It works like the Launch QA areas: one ticket per functionality group, the same ticket layout and Automation labels, the board's dev flow columns, and a walk on staging that completes the project. It sits outside the Launch QA initiative, so the launch counts don't change. A ticket's text changes in tickets.md first, then in Linear word for word. When the assistant ships, the tickets' text moves into `launch-readiness.md` as a new area and this folder is deleted.
 
 ## Execution
 
