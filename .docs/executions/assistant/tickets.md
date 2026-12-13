@@ -177,11 +177,11 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 1. Open Today as the owner.
    **Expect:** a follow-up for each overdue invoice whose automatic notice is a week old, with the amount left and how late it is, matching the invoice; none for invoices that are paid or not yet a week past their notice.
 2. Open Marcus's follow-up.
-   **Expect:** it mentions his next visit when one is booked within a week, and says the reminder text and payment link are the ones the app always sends.
+   **Expect:** it mentions Marcus's next visit when one is booked within a week, and says the reminder text and payment link are the ones the app always sends.
 3. Approve it.
    **Expect:** the reminder is sent once and the invoice's history shows it, and no new follow-up is prepared for it for 7 days.
 4. Record a payment on Liam's invoice.
-   **Expect:** his follow-up expires.
+   **Expect:** Liam's follow-up expires.
 
 **Done when:** each unpaid overdue invoice gets a follow-up a week after its automatic notice and each week after, and paid invoices never do.
 

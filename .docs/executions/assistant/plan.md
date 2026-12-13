@@ -1,6 +1,6 @@
 # Assistant: implementation plan
 
-Proposed 2026-12-12 from `main` at `37ecf46a`, and revised after two rounds of independent review of the code, the tests and the product. [research.md](research.md) has the research behind it, with sources, and [tickets.md](tickets.md) has the QA tickets for the Linear project. Nothing here is approved yet: the Phase 0 decisions and the schema each need explicit approval first (CLAUDE.md). Backend paths are relative to `backend/src/clientbridge/` and frontend paths to `frontend/`.
+Proposed 2026-12-12 from `main` at `37ecf46a`, and revised after two rounds of independent review of the code, the tests and the product. [research.md](research.md) has the research behind it, with sources, and [tickets.md](tickets.md) has the QA tickets for the Linear project. The Phase 0 decisions and the schema below were approved on 2026-12-13. Backend paths are relative to `backend/src/clientbridge/` and frontend paths to `frontend/`.
 
 ## Goal
 
@@ -22,19 +22,28 @@ The chat opens from the page in use (⌘K, Search and records), as most products
 
 ### Proposals
 
-A proposal is one change, or a few related changes, waiting for a person. On the server it holds the steps to run, each a route and its request body. The apps receive only what they display: a preview of each step (its kind, typed values such as the new time or the item, and any text a person can edit), the reason it was suggested, the client it concerns, its status and who decided it. A person can edit a step's text before approving; to change anything else, they dismiss the proposal and make the change themselves or in the chat.
+A proposal is one change, or a few related changes, waiting for a person. It holds its subject (a thread, invoice, payment, booking or client), the steps to run, each a route, its request body and, once run, its result, and its status: `open`, `approved` or `dismissed`. Everything else is worked out when it's read, in app-core for the apps and in the service for the server:
 
-Proposals from playbooks and wrap-up appear on Today, in Inbox and on records. A proposal made in the chat appears only in that conversation, for the person who asked.
+- **Where it came from:** a proposal with a conversation came from the chat or a wrap-up; otherwise the subject's type names the playbook (a thread is a reply, an invoice a follow-up, a payment dispute evidence).
+- **Why it was suggested and what it shows:** from the subject's row in the replica (the invoice's amount and due date, the client's last message) and from each step's route and body. The reason is a catalog message per playbook, formatted through `format.ts`.
+- **Expiry:** from `created_at` and the playbook: replies after 3 days, follow-ups after 7, dispute evidence at its due date.
+- **Stale:** the subject changed after `created_at` (a newer message in the thread, the invoice's or payment's `updated_at`).
+- **Failed:** an open proposal with a step whose result is an error.
+- **Snoozed:** `snoozed_until` is in the future.
+
+A person can edit a step's text before approving; to change anything else, they dismiss the proposal and make the change themselves or in the chat.
+
+Proposals from playbooks appear on Today, in Inbox and on records. A proposal made in the chat or by a wrap-up belongs to a conversation and appears only there and on the visit, for the person who made it.
 
 **Approving** happens in three short parts, so no database transaction or lock is held while a route runs:
 
-1. Claim: one transaction sets the proposal to `running` from `open`, `snoozed` or `failed`, or from `running` when its last update is more than 2 minutes old (longer than the 90-second gateway timeout, so its earlier run has ended). It refuses with `proposal_stale` if the subject has changed (the invoice was paid, someone replied by hand) or another approval is running.
+1. Claim: take a Redis lock on the proposal that expires after 2 minutes (longer than the 90-second gateway timeout, so an earlier run has ended), then check in one short transaction that it's still open and not stale. It refuses with `proposal_stale` if the subject has changed (the invoice was paid, someone replied by hand) or `proposal_busy` if another approval holds the lock.
 2. Run: each unfinished step calls its `/v1` route inside the API process, through a `RouteCaller` built from the incoming request. It forwards the person's own credential, `Origin`, `X-Business-Id` and `X-Expected-User` exactly as received, plus an `Idempotency-Key` of `{proposal_id}:{step}`. The step gets the route's validation, plan check (`PlanWritable`, `api/router.py:35`), `assert_role` check, `run_command` audit and post-commit sends, the same as the button in the app.
-3. Record: after each step, a transaction stores its result. Steps that contact a client run last. If a step fails, the proposal becomes `failed` with each step's result, and Approve can be pressed again; finished steps are skipped, so nothing runs twice. Once a step has run, the draft can no longer be edited.
+3. Record: after each step, a transaction stores its result in the step. Steps that contact a client run last. When every step has succeeded, the proposal becomes `approved` with `decided_by`. If a step fails, the proposal stays open with each step's result, shows as failed, and Approve can be pressed again; finished steps are skipped, so nothing runs twice. Once a step has run, the draft can no longer be edited.
 
-Only routes that accept `Idempotency-Key` can be steps. Of 102 mutating routes, about 70 do today. T5 adds the header to the two that v1 steps need: `PATCH /v1/bookings/{id}` (`api/bookings.py:77`) for moving a booking and `POST /v1/notes` (`api/notes.py:10`) for a wrap-up's visit note. If a process dies during a run, the daily prune moves a proposal left `running` for over 2 minutes to `failed`, so it can be approved again.
+Only routes that accept `Idempotency-Key` can be steps. Of 102 mutating routes, about 70 do today. T5 adds the header to the two that v1 steps need: `PATCH /v1/bookings/{id}` (`api/bookings.py:77`) for moving a booking and `POST /v1/notes` (`api/notes.py:10`) for a wrap-up's visit note. If a process dies during a run, its lock expires after 2 minutes and the proposal can be approved again.
 
-**Freshness.** A proposal expires when its subject changes, when the client sends a newer message, or when it gets too old: replies after 3 days, overdue follow-ups after 7, dispute evidence at its due date. Sending a message in a thread, recording a payment on an invoice and closing a dispute expire that subject's open proposal in the same transaction, through `ProposalService.expire_for(subject)`, so Today never shows a reply someone already sent. Other changes are caught by the next playbook run or by the claim. A draft a person has edited is never rewritten by a later run. Approve is disabled while the app is offline, with a message, since it needs the server.
+**Freshness.** A proposal expires when its subject changes, when the client sends a newer message, or when it gets too old. Sending a message in a thread, recording a payment on an invoice and closing a dispute delete that subject's open playbook proposal in the same transaction, through `ProposalService.expire_for(subject)`, so Today never shows a reply someone already sent. The apps hide a stale or expired proposal as soon as the replica shows it, and the daily prune deletes expired ones. A playbook never rewrites an open proposal, so a draft a person has edited is kept; a dismissed proposal stops the playbook from proposing the same subject again until the subject changes. Approve is disabled while the app is offline, with a message, since it needs the server.
 
 ### Playbooks
 
@@ -48,9 +57,9 @@ A playbook is a job that finds one kind of work. Code finds the candidates with 
 
 The overdue sweep already sends one automatic notice when an invoice becomes overdue. The follow-up playbook suggests a reminder a week after that notice, and again each week while the invoice is unpaid, through the existing remind route. It needs no model call and sends the same text a person would.
 
-When a reply needs a fact the business hasn't given (a rain policy, parking), the playbook doesn't guess. It makes a proposal that asks the owner, and the answer is saved as a business memory, through the memories route, that later drafts use. Intercom's Fin does something similar (research.md section 1).
+When a reply needs a fact the business hasn't given (a rain policy, parking), the playbook doesn't guess. It makes a proposal that asks the owner: its one step saves a business memory through `POST /v1/notes` and carries the question, and the owner's answer becomes the memory's text, which later drafts use. Intercom's Fin does something similar (research.md section 1).
 
-The model gets amounts and dates already formatted by `format_money` and `format_day_and_time` (`core/locale.py`). Every draft is checked before it becomes a proposal: each amount, date, time and count in it must match one of those strings. A draft that fails is generated once more, then dropped and logged. The reason line is a `why_kind` from a fixed list, with typed values the apps format through the catalog and `format.ts`.
+The model gets amounts and dates already formatted by `format_money` and `format_day_and_time` (`core/locale.py`). Every draft is checked before it becomes a proposal: each amount, date, time and count in it must match one of those strings. A draft that fails is generated once more, then dropped and logged. The reason line is worked out in the apps from the playbook and the subject (see Proposals).
 
 In v1, playbook proposals are for owners and admins only: threads are shared by the whole team (`business_shared`), and follow-ups and disputes concern money. Staff see the proposals they make in the chat and wrap-ups of their own visits. Playbooks catch model errors and record them, so a model outage never fails the worker's job.
 
@@ -69,16 +78,16 @@ After each round the server saves the turn, using a fresh short database session
 **Tools.**
 
 - **Read tools, one per concept:** clients, bookings and open times, invoices and payments, catalog, staff schedules, visit history, threads and messages, plus the existing `GET` routes such as reports. Each reuses its service's role-checked, `scoped()` query and returns a fixed list of columns that leaves out phone numbers, email addresses, home addresses and pay. Where a service has no list query yet, T6 adds one to that service.
-- **Write tools:** each `/v1` route that accepts `Idempotency-Key` is labelled in one registry as `write`, `outbound` (contacts a client) or `money`, with a one-line description kept in `prompts/tools.md`. A write tool only creates a proposal. Routes for the assistant itself (except `POST /v1/assistant/memories`, which saves an approved memory), the offline hours command (`/v1/hours/*/week`) and routes that need a fresh sign-in (`FreshIdentity`, `api/business.py:29`) are `excluded`, so nothing can approve itself or skip a step-up. A test fails when a mutating route has no label; `GET` routes are `read` or `excluded`.
+- **Write tools:** each `/v1` route that accepts `Idempotency-Key` is labelled in one registry as `write`, `outbound` (contacts a client) or `money`, with a one-line description kept in `prompts/tools.md`. A write tool only creates a proposal. Routes for the assistant itself, the offline hours command (`/v1/hours/*/week`) and routes that need a fresh sign-in (`FreshIdentity`, `api/business.py:29`) are `excluded`, so nothing can approve itself or skip a step-up. A test fails when a mutating route has no label; `GET` routes are `read` or `excluded`.
 - **Loading tools:** eight core tools are always loaded: read clients, read bookings, read invoices, `find_tools`, `open_record`, `send_message`, `move_booking` and `remember`. `find_tools(query)` adds matching tools for the next round. Vertex recommends 10 to 20 active tools (research.md section 2).
 
 Tool schemas use only the JSON Schema features both Gemini and Claude accept. Limits such as a maximum length go in the description and are checked by the route, whose error text goes back to the model.
 
-**Context.** Each tool result is capped at about 2,000 tokens, with paging and a hint to narrow the query. Past 40,000 tokens, older tool results are shortened to one line; past 80,000, turns older than the last six are summarised into the conversation's summary, keeping record IDs.
+**Context.** Each tool result is capped at about 2,000 tokens, with paging and a hint to narrow the query. Past 40,000 tokens, older tool results are shortened to one line; past 80,000, turns older than the last six are summarised into a summary turn, keeping record IDs.
 
-**Memory.** A memory is a short note the assistant reads at the start of every turn and cites when it uses one. Business memories ("we don't book Sundays") are visible to the whole team and edited by owners and admins; personal memories ("keep my replies short") belong to one person. The model can't save one directly: `remember` makes a proposal, and the memory exists once the person approves. A staff member's `remember` makes a personal memory, since staff can't edit business memories. The prompts ask for no client details in memories, and owners can see and delete every business memory. A business has at most 50 business memories and each person 20, of 300 characters each, so all of them fit in the context; adding one past the limit is refused with `memory_limit` and a message. A deleted memory is deleted from the database.
+**Memory.** A memory is a note the assistant reads at the start of every turn and cites when it uses one, stored in the existing `notes` table: a business memory ("we don't book Sundays") has `parent_type` `business` and the business's ID, and a personal one ("keep my replies short") has `parent_type` `user` and the person's ID. Business memories sync to the whole team and are edited by owners and admins; personal ones sync only to their person. They're written through the notes routes, which gain the two parent types and their role checks. The model can't save one directly: `remember` makes a proposal, and the memory exists once the person approves. A staff member's `remember` makes a personal memory, since staff can't edit business memories. The prompts ask for no client details in memories, and owners can see and delete every business memory. A business has at most 50 business memories and each person 20, of 300 characters each, so all of them fit in the context; adding one past a limit is refused with `memory_limit`, and a longer one with `memory_too_long`. A deleted memory is deleted from the database.
 
-**Conversations** are kept 30 days so they continue across devices and can be reviewed; each can be deleted sooner. They're server-only and need a connection, as the chat does. A conversation's turns include every tool call with its arguments, which is the log of what the assistant read and proposed (research.md section 4).
+**Conversations** are kept 30 days so they continue across devices and can be reviewed; each can be deleted sooner. A conversation's title is its first question, and its summary is stored as a turn. They're server-only and need a connection, as the chat does. A conversation's turns include every tool call with its arguments, which is the log of what the assistant read and proposed (research.md section 4).
 
 ### The model interface
 
@@ -139,9 +148,9 @@ A month comes to about 3.6 million uncached input tokens for replies, 14.4 milli
 - The apps label drafts and answers as written by the assistant.
 - A privacy impact assessment before the pilot, as the OPC's principles for generative AI ask (research.md section 4).
 
-## Schema, for approval
+## Schema, approved 2026-12-13
 
-One migration. IDs use the short prefixes in `core/ids.py`; enums are text with CHECK constraints from `Literal` vocabularies.
+One migration: a column on `businesses`, two new tables and two new values for `notes.parent_type`. IDs use the short prefixes in `core/ids.py`; enums are text with CHECK constraints from `Literal` vocabularies.
 
 ```sql
 ALTER TABLE businesses ADD COLUMN assistant_enabled boolean NOT NULL DEFAULT false;
@@ -150,8 +159,6 @@ CREATE TABLE conversations (
     id text PRIMARY KEY,                       -- cnv
     business_id text NOT NULL REFERENCES businesses(id),
     user_id text NOT NULL REFERENCES users(id),
-    title text,
-    summary text,
     turns jsonb NOT NULL DEFAULT '[]',         -- appended with turns || $1, never rewritten
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
@@ -161,48 +168,29 @@ CREATE INDEX ix_conversations_user ON conversations (business_id, user_id, updat
 CREATE TABLE proposals (
     id text PRIMARY KEY,                       -- prp
     business_id text NOT NULL REFERENCES businesses(id),
-    source text NOT NULL CHECK (source IN ('reply', 'overdue', 'dispute', 'wrap_up', 'chat', 'memory')),
     subject_type text CHECK (subject_type IN ('thread', 'invoice', 'payment', 'booking', 'client')),
     subject_id text,
-    client_id text REFERENCES clients(id),
-    staff_id text REFERENCES staff(id),        -- set: that member's wrap-up or chat; null: owners and admins
-    conversation_id text REFERENCES conversations(id) ON DELETE SET NULL,
-    status text NOT NULL CHECK (status IN ('open', 'snoozed', 'running', 'approved', 'dismissed', 'expired', 'failed')),
-    steps jsonb NOT NULL,                      -- [{route, body, result}]; server-only
-    preview jsonb NOT NULL,                    -- per step: kind, typed values, editable text
-    question text,                             -- set when the playbook asks the owner instead of guessing
-    why_kind text NOT NULL CHECK (why_kind IN (...)),  -- the vocabulary is fixed in T3, one per reason
-    why_args jsonb NOT NULL,                   -- typed values: cents, currency, ISO instants, counts
-    sources jsonb NOT NULL,                    -- [{type, id}]
-    fingerprint text NOT NULL,                 -- server-only
-    edited boolean NOT NULL DEFAULT false,
-    expires_at timestamptz NOT NULL,
+    conversation_id text REFERENCES conversations(id) ON DELETE CASCADE,
+    status text NOT NULL CHECK (status IN ('open', 'approved', 'dismissed')),
+    steps jsonb NOT NULL,                      -- [{route, body, result, question}]
     snoozed_until timestamptz,
     decided_by text REFERENCES users(id),
-    decided_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX ux_proposals_open_subject ON proposals (business_id, source, subject_type, subject_id)
-    WHERE status IN ('open', 'snoozed', 'running', 'failed') AND subject_id IS NOT NULL AND source <> 'chat';
-CREATE INDEX ix_proposals_business_status ON proposals (business_id, status, expires_at);
+CREATE UNIQUE INDEX ux_proposals_open_subject ON proposals (business_id, subject_type, subject_id)
+    WHERE status = 'open' AND conversation_id IS NULL AND subject_id IS NOT NULL;
+CREATE INDEX ix_proposals_business ON proposals (business_id, status, created_at);
 
-CREATE TABLE memories (
-    id text PRIMARY KEY,                       -- mem
-    business_id text NOT NULL REFERENCES businesses(id),
-    user_id text REFERENCES users(id),         -- null: the whole business
-    body text NOT NULL CHECK (char_length(body) <= 300),
-    created_by text NOT NULL REFERENCES users(id),
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX ix_memories_business ON memories (business_id, user_id);
+ALTER TABLE notes DROP CONSTRAINT ck_notes_parent_type;
+ALTER TABLE notes ADD CONSTRAINT ck_notes_parent_type
+    CHECK (parent_type IN ('client', 'subject', 'booking', 'business', 'user'));
 ```
 
-- **Sync.** Proposals other than chat ones sync without `steps` or `fingerprint`: open, snoozed, running and failed ones to owners and admins through `business_full`, and to a staff member through `staff_self` when `staff_id` is theirs. Approved, dismissed and expired ones, which records use for "Approved by", sync through `history_full` and `history_self` on `created_at`. Chat proposals don't sync; the conversation returns them to the person who asked. Business memories sync to everyone through `business_shared`, personal ones to their person. `assistant_enabled` joins both `businesses` projections (`infra/powersync/sync-rules.yaml:42` and `:68`). `conversations` is server-only and joins the list in CLAUDE.md. Then `make gen-sync-schema` and a review of `sync_projections.json`.
-- **Data impact.** New tables start empty. `assistant_enabled` is false everywhere, and nothing calls a model until an owner turns it on and `assistant_provider` is set.
-- **Rollback.** A down migration drops the three tables and the column. Proposals, conversations and memories are lost; nothing else refers to them.
-- **Nothing stored that can be derived.** Spend is counted in Redis per business and month, and the usage logs are the record. If Redis loses the counter, the month's count restarts at zero, so at most one extra month's limit can be spent.
+- **What isn't stored.** The source, reason, preview, expiry, staleness, failure and snooze state are worked out when read (see Proposals). A running approval is a Redis lock. A conversation's title is its first question and its summary is a turn. Memories are notes. Spend is counted in Redis per business and month, and the usage logs are the record; if Redis loses the counter, the month's count restarts at zero, so at most one extra month's limit can be spent.
+- **Sync.** Playbook proposals (no conversation) sync to owners and admins through `business_full` while open, and through `history_full` on `created_at` once decided, which records use for "Approved by". Proposals with a conversation (chat and wrap-up) don't sync; the conversation returns them to the person who asked. Notes with `parent_type` `user` leave the shared notes stream and sync only to their person through a new stream on `parent_id`. `assistant_enabled` joins both `businesses` projections (`infra/powersync/sync-rules.yaml:42` and `:68`). `conversations` is server-only and joins the list in CLAUDE.md. Then `make gen-sync-schema` and a review of `sync_projections.json`.
+- **Data impact.** New tables start empty and no existing note changes. `assistant_enabled` is false everywhere, and nothing calls a model until an owner turns it on and `assistant_provider` is set.
+- **Rollback.** A down migration drops the two tables and the column, deletes notes with the two new parent types and restores the old constraint. Proposals, conversations and memories are lost; nothing else refers to them.
 
 ## Work plan
 
@@ -221,7 +209,7 @@ T1 and T2 run in parallel; T3 and T4 follow T1, since `/v1/me` and the stand-in'
 **T2. Infrastructure.** `infra/pulumi/`: enable `aiplatform.googleapis.com` in the cloud stack; grant `roles/aiplatform.user` to the API and worker service accounts; set the Vertex cache to `EPHEMERAL` (0.3) from the cloud stack, through the Vertex `cacheConfig` API if Pulumi has no resource for it, and read it back in `test-infra`; add a `GCPBackendPolicy` timeout of 90 seconds for `api`, since the load balancer's default 30 seconds is shorter than a chat turn (only PowerSync has one today, `infra/pulumi/kubernetes/gateway.py:292`); set the assistant settings per environment (on in staging, off in production).
 Checks: `make lint-infra test-infra`; each stack's preview shows only these changes. An administrator applies the cloud stack.
 
-**T3. Schema and sync.** After approval: `models/assistant.py` (`Proposal`, `Conversation`, `Memory`, and the `Literal` vocabularies), `Business.assistant_enabled`, the migration with its downgrade, the prefixes in `core/ids.py`, the streams in `sync-rules.yaml`, `make gen-sync-schema`, `sync_projections.json`, and `assistant` on `/v1/me` (available or not).
+**T3. Schema and sync.** `models/assistant.py` (`Proposal`, `Conversation` and their `Literal` vocabularies), `Business.assistant_enabled`, the two new `NoteParent` values, the migration with its downgrade, the prefixes in `core/ids.py`, the streams in `sync-rules.yaml`, `make gen-sync-schema`, `sync_projections.json`, and `assistant` on `/v1/me` (available or not).
 Checks: `test_integrity`, `test_derived`, the sync suites, `make codegen-check`.
 
 **T4. The e2e model stand-in.**
@@ -237,8 +225,8 @@ Checks: `test_integrity`, `test_derived`, the sync suites, `make codegen-check`.
 
 **T5. Proposals.**
 
-- `services/proposals.py`: `ProposalService` with `approve(id, edits)` (edits change a step's text only), `approve_many(ids)` (up to 50), `dismiss`, `snooze`, and `answer(id, text)` for questions, which saves the answer through the memories route; the claim, run and record parts; the `RouteCaller` adapter from `request.app` (a recording fake in tests); `expire_for(subject)`; and `run_prune_proposals`, which also fails proposals left `running`.
-- `api/proposals.py` and `schemas/proposals.py`. Refusals: `proposal_stale`, `assistant_off` and `assistant_limit`.
+- `services/proposals.py`: `ProposalService` with `approve(id, edits)` (edits change a step's text only), `approve_many(ids)` (up to 50), `dismiss`, `snooze`, and `answer(id, text)` for questions, which saves the answer as the memory step's text and approves it; the derived source, expiry, staleness and failure; the Redis claim lock, run and record parts; the `RouteCaller` adapter from `request.app` (a recording fake in tests); `expire_for(subject)`; and `run_prune_proposals`, which deletes expired proposals and decided ones older than 30 days.
+- `api/proposals.py` and `schemas/proposals.py`. Refusals: `proposal_stale`, `proposal_busy`, `assistant_off` and `assistant_limit`.
 - `Idempotency-Key` on `PATCH /v1/bookings/{id}` and `POST /v1/notes`.
 - `expire_for` called inside the commands that send a message in a thread, record a payment on an invoice and close a dispute.
 - Checks: `test_proposals.py`:
@@ -248,7 +236,7 @@ Checks: `test_integrity`, `test_derived`, the sync suites, `make codegen-check`.
   - no transaction is open while a step runs (`db.info`), since the test client shares one session and would otherwise hide a self-deadlock;
   - a stale proposal is refused;
   - two approvals at once run each step once;
-  - a failed step is retried without repeating finished ones, and a proposal left `running` by a dead process can be approved again;
+  - a failed step is retried without repeating finished ones, and a proposal whose run died can be approved again once its lock expires;
   - an edited draft is sent as edited, and can't be edited after a step has run.
 
 **T6. Tools.**
@@ -297,7 +285,7 @@ T8 and T9 can run in parallel. T10 follows T9, because both edit `services/assis
   - `POST /v1/assistant/conversations`, `GET` the list and one, `DELETE` one;
   - `POST /v1/assistant/conversations/{id}/turns` as server-sent events, with the event types as a Pydantic union in the route's `responses` so `make gen-api` types them;
   - `POST .../stop`;
-  - memories `GET`, `POST`, `PATCH` and `DELETE` under `/v1/assistant/memories`.
+  - memories through the existing notes routes, which gain the `business` and `user` parent types, their role checks and the limits, in `services/notes.py`.
 - `schemas/assistant.py`; the turn limit through `allow_action`; the Redis turn lock with a 60-second expiry, released when the loop ends.
 - Checks: `test_assistant.py`:
   - a scripted conversation with parallel reads;
@@ -314,7 +302,7 @@ T8 and T9 can run in parallel. T10 follows T9, because both edit `services/assis
   - deleted memories are gone;
   - the event stream's shape.
 
-**T10. Wrap-up.** `AssistantService.wrap_up(booking_id, transcript)` and `POST /v1/assistant/wrap-up`: once the visit is checked in, for owners, admins and the visit's staff. Code matches add-ons to catalog items and the rebooking to open times, and the result is one proposal, for that member, whose steps call the note (on the booking), add-on, booking and message routes.
+**T10. Wrap-up.** `AssistantService.wrap_up(booking_id, transcript)` and `POST /v1/assistant/wrap-up`: once the visit is checked in, for owners, admins and the visit's staff. Code matches add-ons to catalog items and the rebooking to open times, and the result is one proposal in a new conversation for that member, whose steps call the note (on the booking), add-on, booking and message routes.
 Checks in `test_assistant.py`: refused before check-in, for another member's visit and for an item not in the catalog; the steps and their order.
 
 ### Wave 4: the apps
@@ -386,7 +374,8 @@ The tickets go through the Launch board on staging, and failures go back on thei
 | `test_proposals.py`         | Approve (claim, run, record), approve many, edit, dismiss, snooze, answer; roles; stale; concurrency; retry; no open transaction |
 | `test_assistant_tools.py`   | Route labels and idempotency; read tools' role refusals and excluded columns; writes only propose; schema subset; names          |
 | `test_playbooks.py`         | Candidates, follow-up timing, expiry, the facts check, questions, staff scope, switch and limits, model errors, tenancy          |
-| `test_assistant.py`         | The loop and its statuses, resume, stop, limits, saving per round, context and summaries, conversations, memories, wrap-up       |
+| `test_assistant.py`         | The loop and its statuses, resume, stop, limits, saving per round, context and summaries, conversations, wrap-up                 |
+| `test_notes.py`             | Memories as notes: the new parent types, role checks, the limits and the personal stream                                         |
 | `test_payments_disputes.py` | The evidence route                                                                                                               |
 
 Each uses `FakeLanguageModel` and the seed, and none calls Vertex. Coverage stays at 90% or more; the adapter's streaming and retry branches are covered by the in-process stand-in.
@@ -439,19 +428,19 @@ The [Assistant project](https://linear.app/clientbridgeca/project/assistant-6877
 
 ## Execution
 
-Each wave runs as an automated workflow on one branch in one worktree. Tasks in a wave that don't depend on each other run in parallel, each agent in its own files. Each wave ends with:
+Everything is built on one branch, `assistant`, in the worktree `clientbridge-assistant`, and goes out as one PR at the end with this folder in it. [workflow.js](workflow.js) runs one wave at a time (`args: {wave: 1}` and so on):
 
-1. `make check` on the branch, and `make gen-api` if routes changed.
-2. A review by an agent that hasn't seen the work, against CLAUDE.md's milestone audit and this plan. High and Medium findings are fixed before the next wave.
-3. A push. CI runs the web, Connect and Android lanes, which must pass; the Stripe lane reports only.
-4. A PR for the wave, merged by you.
+1. **Build.** Each task runs as an agent in the shared worktree, in the order and parallel groups the wave lists. Agents that run side by side own separate files. Each runs its own checks and the lint for the files it touched, and commits its task with a one-line imperative subject.
+2. **Gate.** One agent runs `make check`, plus `make gen-api` if routes changed, fixes the causes of any failure and commits.
+3. **Review.** An agent that hasn't seen the work reviews the wave's diff against CLAUDE.md's milestone audit and this plan.
+4. **Fix.** High and Medium findings are fixed, the gate runs again and the fixes are committed.
+5. **CI.** The branch is pushed and `ci.yml` is started on it with `gh workflow run ci.yml --ref assistant`, so the web, Connect and Android lanes run; the Stripe lane reports only.
 
-The workflow stops for you:
+The next wave starts once the previous one's CI is green. The work stops for you:
 
-- before wave 1, for the Phase 0 decisions and the schema;
 - before the cloud stack from T2 is applied;
-- at each PR merge;
-- before wave 6, for the store build with the voice module and the staging QA.
+- before wave 6, for the store build with the voice module and the staging QA;
+- when the PR is opened at the end, for your review and merge.
 
 Agents follow the shared-infrastructure rules: they don't reset the test tier, restart Docker or use a simulator, and the e2e lanes run only in CI.
 
