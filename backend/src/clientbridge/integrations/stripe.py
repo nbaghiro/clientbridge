@@ -19,6 +19,7 @@ from stripe.params import (
     AccountSessionCreateParamsComponentsAccountManagementFeatures,
     BalanceTransactionListParams,
     CustomerCreateParams,
+    DisputeModifyParamsEvidence,
     PaymentIntentCreateParams,
     PayoutListParams,
     SubscriptionModifyParamsItem,
@@ -344,6 +345,12 @@ class RefundResult:
 
 
 @dataclass(frozen=True)
+class DisputeEvidence:
+    summary: str
+    customer_name: str | None
+
+
+@dataclass(frozen=True)
 class PriceTerms:
     amount_cents: int
     currency: str
@@ -499,6 +506,7 @@ def plan_customer(business_name: str, address: PostalAddress) -> dict[str, objec
 
 # a subscription in these states bills or is about to, so a second one would bill twice
 _PAYING = ("active", "trialing", "past_due", "incomplete")
+_ANSWERABLE = ("needs_response", "warning_needs_response", "under_review", "warning_under_review")
 # a client's manage page waits on this read, so a slow Stripe reads as unknown rather than hang it
 _STATUS_WAIT_S = 3.0
 # a key moves to a new price only through stripe_setup, and the API restarts after it
@@ -763,6 +771,17 @@ class PaymentGateway(Protocol):
         idempotency_key: str,
         refund_application_fee: bool = False,
     ) -> RefundResult: ...
+    async def submit_dispute_evidence(
+        self,
+        account_id: str,
+        *,
+        payment_intent_id: str,
+        evidence: DisputeEvidence,
+        idempotency_key: str,
+    ) -> None:
+        """Submit the evidence on the charge's open dispute or inquiry to the bank."""
+        ...
+
     async def get_payment_fees(
         self, account_id: str, *, payment_intent_id: str
     ) -> ChargeFees | None:
@@ -1657,6 +1676,36 @@ class StripeGateway:
                 raise Conflict("this payment is not on the business's Stripe account") from exc
             raise
         return RefundResult(id=str(refund.id), status=str(refund.status))
+
+    @_keyed
+    async def submit_dispute_evidence(
+        self,
+        account_id: str,
+        *,
+        payment_intent_id: str,
+        evidence: DisputeEvidence,
+        idempotency_key: str,
+    ) -> None:
+        found = await stripe.Dispute.list_async(
+            payment_intent=payment_intent_id, limit=10, stripe_account=account_id
+        )
+        # an answered case stays a candidate so a retry with the same key replays Stripe's success
+        dispute = next((d for d in found.data if str(d.status) in _ANSWERABLE), None)
+        if dispute is None:
+            raise Conflict("the dispute no longer takes evidence", code="dispute_closed")
+        fields: DisputeModifyParamsEvidence = {"uncategorized_text": evidence.summary}
+        if evidence.customer_name is not None:
+            fields["customer_name"] = evidence.customer_name
+        try:
+            await stripe.Dispute.modify_async(
+                str(dispute.id),
+                evidence=fields,
+                submit=True,
+                stripe_account=account_id,
+                idempotency_key=idempotency_key,
+            )
+        except stripe.InvalidRequestError as exc:
+            raise Conflict("the dispute no longer takes evidence", code="dispute_closed") from exc
 
     @_keyed
     async def detach_payment_method(self, account_id: str, *, payment_method_id: str) -> None:

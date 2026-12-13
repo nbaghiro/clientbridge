@@ -46,6 +46,7 @@ from clientbridge.integrations.stripe import (
     STRIPE_API_VERSION,
     ChargeFees,
     ConnectComponent,
+    DisputeEvidence,
     GatewayEvent,
     MissedEvent,
     PaymentGateway,
@@ -81,6 +82,7 @@ from clientbridge.schemas.payments import (
     ConnectSessionOut,
     ConnectStatus,
     DetachResult,
+    DisputeEvidenceOut,
     InvoicePaymentIn,
     InvoicePaymentOut,
     PaymentCancelOut,
@@ -124,7 +126,7 @@ from clientbridge.services.inventory import assert_parent_stock, sync_parent_sto
 from clientbridge.services.ledger import BUSINESS_CURRENCY
 from clientbridge.services.lines import allocate, apply_totals, worker_shares
 from clientbridge.services.notifications import Notifier, Outcome, queued_notifier
-from clientbridge.services.proposals import expire_for
+from clientbridge.services.proposals import approving, expire_for
 from clientbridge.services.tax import tax_for_amount, tax_within
 
 _log = logging.getLogger(__name__)
@@ -853,6 +855,65 @@ class PaymentService:
             response_model=PaymentCancelOut,
             idempotency_key=idempotency_key,
             request={"payment_id": payment_id},
+        )
+
+    async def submit_dispute_evidence(
+        self, payment_id: str, body: str, idempotency_key: str
+    ) -> DisputeEvidenceOut:
+        """Send the business's account of a disputed payment to the bank, once, before it's due."""
+        self._assert_admin()
+        business = await self._business()
+        payment = await self._payment(payment_id)
+        account_id = business.stripe_account_id
+
+        async def run(cmd: Command) -> DisputeEvidenceOut:
+            await self.db.execute(
+                scoped(Payment, self.biz)
+                .where(Payment.id == payment.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if not _awaits_evidence(payment) or account_id is None or payment.provider_ref is None:
+                raise Conflict(
+                    "this payment has no dispute waiting on evidence", code="dispute_closed"
+                )
+            if payment.dispute_respond_by is None or payment.dispute_respond_by <= clock.now():
+                raise Conflict("the dispute's evidence was due already", code="dispute_past_due")
+            name = await self.db.scalar(
+                scoped(Client, self.biz)
+                .with_only_columns(Client.name)
+                .where(Client.id == payment.client_id)
+            )
+            await self.gateway.submit_dispute_evidence(
+                account_id,
+                payment_intent_id=payment.provider_ref,
+                evidence=DisputeEvidence(body, name),
+                idempotency_key=f"dispute_evidence_{payment.id}_{hash_token(idempotency_key)}",
+            )
+            # the dispute's webhook confirms this; until then the case no longer asks for a reply
+            if payment.dispute_status is None:
+                payment.dispute_respond_by = None
+            else:
+                payment.dispute_status = "under_review"
+            await expire_for(
+                self.db, self.biz, "payment", payment.id, keep=approving(idempotency_key)
+            )
+            await self.db.flush()
+            cmd.record("payment.dispute_evidence", entity_type="payment", entity_id=payment.id)
+            return DisputeEvidenceOut(
+                id=payment.id,
+                dispute_status=payment.dispute_status,
+                dispute_respond_by=payment.dispute_respond_by,
+            )
+
+        return await run_command(
+            self.db,
+            self.principal,
+            action="payment.dispute_evidence",
+            run=run,
+            response_model=DisputeEvidenceOut,
+            idempotency_key=idempotency_key,
+            request={"payment_id": payment_id, "body": body},
         )
 
     async def refund_preview(self, payment_id: str, amount_cents: int | None) -> RefundPreview:
@@ -2633,6 +2694,13 @@ async def purchase_disputed(db: AsyncSession, business_id: str, payment_id: str 
         .with_for_update(read=True)
     )
     return status in ("needs_response", "under_review")
+
+
+def _awaits_evidence(payment: Payment) -> bool:
+    """An open dispute, or an inquiry the bank asked about, that the business hasn't answered."""
+    if payment.dispute_status is None:
+        return payment.dispute_respond_by is not None
+    return payment.dispute_status == "needs_response"
 
 
 def _dispute_block(payment: Payment) -> RefundBlock | None:

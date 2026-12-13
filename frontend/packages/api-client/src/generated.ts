@@ -2327,6 +2327,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{payment_id}/dispute-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Dispute Evidence */
+        post: operations["submit_dispute_evidence_v1_payments__payment_id__dispute_evidence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{payment_id}/refund-preview": {
         parameters: {
             query?: never;
@@ -5934,6 +5951,23 @@ export interface components {
             value: number;
             /** Reason */
             reason?: string | null;
+        };
+        /** DisputeEvidenceIn */
+        DisputeEvidenceIn: {
+            /**
+             * Body
+             * @description The business's account of the payment, sent to the bank as written
+             */
+            body: string;
+        };
+        /** DisputeEvidenceOut */
+        DisputeEvidenceOut: {
+            /** Id */
+            id: string;
+            /** Dispute Status */
+            dispute_status: ("needs_response" | "under_review" | "won" | "lost") | null;
+            /** Dispute Respond By */
+            dispute_respond_by: string | null;
         };
         /** EarningIdsIn */
         EarningIdsIn: {
@@ -16076,6 +16110,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaymentCancelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_dispute_evidence_v1_payments__payment_id__dispute_evidence_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeEvidenceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisputeEvidenceOut"];
                 };
             };
             /** @description Validation Error */

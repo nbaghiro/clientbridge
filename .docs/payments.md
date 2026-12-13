@@ -394,6 +394,22 @@ always withdraw the funds of an inquiry escalated while a refund was pending, an
 took nothing for as won, so the Stripe case (STR-E02) stops at the escalation and a backend test covers
 losing the dispute after it canceled a refund.
 
+Owners and admins answer a dispute or an inquiry with `POST /v1/payments/{id}/dispute-evidence`. Its text
+goes to Stripe as the dispute's `uncategorized_text`, with the client's name, and is submitted to the bank
+at once (`submit=true`). The route needs an idempotency key, which it passes to Stripe, and it answers 409
+`dispute_closed` when nothing waits on evidence (won, lost, already answered, or closed at Stripe) and
+`dispute_past_due` once the due date has passed. After it's sent, a dispute reads as `under_review` and an
+inquiry stops asking for a reply until Stripe's webhook confirms either one. Sending evidence also expires
+the dispute's open assistant draft.
+
+Stripe's Smart Disputes can build evidence and, with auto-respond on, submit it at the deadline. It
+applies to our direct charges through the platform's Connect dispute settings. It never replaces evidence
+already submitted, since the default `intended_submission_method` is `prefer_manual` and our route submits
+straight away. A dispute nobody answered could still get Stripe's own response at the deadline, so an
+administrator turns auto-respond off for connected accounts in each environment's Dashboard (Connect,
+Disputes). The per-account override in the Accounts API is a preview feature, so we don't set it from
+code.
+
 Ordinary refunds leave the original Stripe and application fees in place. Refunds we start for our own
 reasons ask Stripe to return the application fee (`refund_application_fee`): an online order paid after it
 expired or after its stock ran out is refunded in full this way, and `ledger.post_fee_return` books the

@@ -56,6 +56,7 @@ from clientbridge.integrations.stripe import (
     ChargeFees,
     ConnectAccount,
     ConnectComponent,
+    DisputeEvidence,
     GatewayEvent,
     InvoicePaid,
     MandateState,
@@ -538,6 +539,8 @@ class FakePaymentGateway:
         self.invoice_payments: dict[str, InvoicePaid] = {}  # Stripe invoice id -> what paid it
         self.canceled_intents: list[str] = []
         self.confirmed: set[str] = set()  # intents the payer already confirmed, so uncancelable
+        self.evidence: dict[str, tuple[str, DisputeEvidence]] = {}  # Stripe key -> intent, evidence
+        self.closed_disputes: set[str] = set()  # intents whose dispute Stripe no longer answers
 
     async def create_connected_account(
         self,
@@ -930,6 +933,18 @@ class FakePaymentGateway:
         self._seq += 1
         self.refunds.append((payment_intent_id, amount_cents, refund_application_fee))
         return RefundResult(id=f"re_fake{self._seq}", status=self.refund_status)
+
+    async def submit_dispute_evidence(
+        self,
+        account_id: str,
+        *,
+        payment_intent_id: str,
+        evidence: DisputeEvidence,
+        idempotency_key: str,
+    ) -> None:
+        if payment_intent_id in self.closed_disputes:
+            raise Conflict("the dispute no longer takes evidence", code="dispute_closed")
+        self.evidence.setdefault(idempotency_key, (payment_intent_id, evidence))
 
     async def detach_payment_method(self, account_id: str, *, payment_method_id: str) -> None:
         self.detached.append(payment_method_id)
