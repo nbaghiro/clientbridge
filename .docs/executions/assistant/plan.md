@@ -218,7 +218,7 @@ Checks: `test_integrity`, `test_derived`, the sync suites, `make codegen-check`.
 - It starts in `Stack.start` next to the carrier (`backend/e2e/stack.py:302`), so the API and the worker of every lane get `ASSISTANT_API_BASE`, `ASSISTANT_PROVIDER=gemini` and a test project and location, the Stripe lane included (`e2e/stripe.py:436`). The native lane (`e2e/native.py`) passes the same.
 - Answers are templates over the request: a playbook draft repeats the formatted facts it was given, and a chat answer follows the tool results in the request, since every ID carries the run's namespace (`e2e/namespace.py`). Scripted chat scenarios live in `backend/e2e/model_scenarios.json`, keyed by a phrase in the question.
 - A case can queue faults the way the carrier's `fail_next` does (`e2e/carrier.py:19`): keyed by a token the case puts in its question or its client's text, so parallel cases never take each other's fault. Faults: a made-up amount, a tool call the case names (a refund), a 429 or 500 for a count of calls, and a slow answer.
-- New e2e actions in `backend/e2e/actions.py`, with web helpers and native controls: `spend <business> <cents>` sets the month's spend, and `check-in <booking>` checks in a visit for the native flow. T8 adds `playbooks`.
+- New e2e actions in `backend/e2e/actions.py`, with native controls: `spend <business> <cents>` sets the month's spend, `check-in <booking>` checks in a visit for the native flow, and `model-fault <token> <fault>` queues a stand-in fault. T8 adds `playbooks`. Their web helpers come in T14 with the first cases that call them, since knip fails on an export nothing uses.
 - Checks: `test_assistant_model.py` starts the stand-in in process and drives the real Gemini adapter through streaming, a tool call, a 429 and a 500 and thought signatures; `test_harness.py` checks that the stack's assistant settings point only at the stand-in.
 
 ### Wave 2: proposals, tools and dispute evidence
@@ -340,7 +340,7 @@ T11 first: it owns the catalog and the component contracts for both apps. Then T
 
 **T14. Web e2e.** The cases under Tests:
 
-- `apps/web/e2e/proposals.e2e.ts` and `assistant.e2e.ts`, with helpers in `support/proposals.ts` and `support/assistant.ts`;
+- `apps/web/e2e/proposals.e2e.ts` and `assistant.e2e.ts`, with helpers in `support/proposals.ts` and `support/assistant.ts`. `support/assistant.ts` runs the T4 actions as `messaging.ts` runs `e2e.actions`: `setSpend(business, cents)` for AI-E2E-17, and `queueModelFault(token, fault, options)` for AI-E2E-09, 16 and 18;
 - one case in `journeys/communication.journey.ts` and one in the Stripe lane;
 - the scenarios in `backend/e2e/model_scenarios.json`;
 - each case in `backend/e2e/cases.json`.
@@ -357,7 +357,6 @@ Each case makes its own client, booking and invoice, as `messageFixture` does, a
 - `operations.md`: provider, region, retention, service accounts, limits, cost and how to switch providers.
 - `demo.md`: what each demo business shows.
 - `engineering.md`: the model stand-in, the e2e actions and `make eval-assistant`.
-- The server-only table list in CLAUDE.md.
 - The privacy policy and terms text.
 
 ### Wave 6: QA, pilot and launch

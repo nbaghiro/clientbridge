@@ -43,4 +43,4 @@ def test_server_only_tables_are_not_synced() -> None:
         Path(__file__).resolve().parents[2] / "infra" / "powersync" / "sync-rules.yaml"
     ).read_text()
     synced = set(re.findall(r"FROM\s+(\w+)", rules))
-    assert synced.isdisjoint({"commands", "webhooks", "audits", "sync_receipts"})
+    assert synced.isdisjoint({"commands", "webhooks", "audits", "sync_receipts", "conversations"})
