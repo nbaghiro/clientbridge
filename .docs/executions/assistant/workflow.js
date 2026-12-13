@@ -86,7 +86,7 @@ const FINDINGS = {
 
 const wave = args && args.wave
 const base = args && args.base
-if (!WAVES[wave] || !base) throw new Error('pass args {wave: 1..5, base: "<commit>"}')
+if (!WAVES[wave] || !base) throw new Error('pass args {wave: 1..5, base: "<commit>", notes?: "<carried over>"}')
 
 const done = []
 const context = () =>
@@ -99,7 +99,7 @@ for (const group of WAVES[wave]) {
   const results = await parallel(group.map(task => () =>
     agent(
       `Implement ${task} of the assistant plan, wave ${wave}. Read ${PLAN} in full first, then the code it names for ${task}. Build everything the task lists, with its checks, and only that: other tasks in the wave own their own files.${group.length > 1 ? ` ${group.filter(t => t !== task).join(' and ')} run${group.length > 2 ? '' : 's'} beside you in the same worktree right now, so don't edit the files they own.` : ''}
-Earlier waves are on the branch since the plan commit; \`git log --oneline\` shows them.${context()}
+Earlier waves are on the branch since the plan commit; \`git log --oneline\` shows them.${args.notes ? `\nCarried over from earlier waves: ${args.notes}` : ''}${context()}
 ${RULES}
 Return the task id, what you built, the files you changed, each check you ran and whether it passed, your commit hashes, and anything left open.`,
       { label: `build:${task}`, phase: 'Build', schema: TASK_RESULT },
@@ -150,7 +150,7 @@ phase('CI')
 let ci = null
 if (finalGate && finalGate.passed) {
   ci = await agent(
-    `Push the assistant branch and start CI on it. Run exactly: \`cd ${WORKTREE} && git status --short\` (it must be clean; if not, stop and report), then \`git push -u origin assistant:assistant\`, then \`gh workflow run ci.yml --ref assistant\`, then wait about 15 seconds and \`gh run list --workflow ci.yml --branch assistant --limit 1 --json databaseId,url,status\`. Don't push anywhere else, don't force-push, and don't open a PR. Return the run's URL, or the error.`,
+    `Push the assistant branch and start CI on it. The user approved on 2026-12-13 pushing this branch and starting ci.yml on it after every wave, so this is authorised; it is not a PR. Run exactly: \`cd ${WORKTREE} && git status --short\` (it must be clean; if not, stop and report), then \`git push -u origin assistant:assistant\`, then \`gh workflow run ci.yml --ref assistant\`, then wait about 15 seconds and \`gh run list --workflow ci.yml --branch assistant --limit 1 --json databaseId,url,status\`. Don't push anywhere else, don't force-push, and don't open a PR. Return the run's URL, or the error.`,
     { label: 'ci', phase: 'CI' },
   )
 } else {
