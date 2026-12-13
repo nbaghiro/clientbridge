@@ -427,19 +427,18 @@ The [Assistant project](https://linear.app/clientbridgeca/project/assistant-6877
 
 ## Execution
 
-Everything is built on one branch, `assistant`, in the worktree `clientbridge-assistant`, and goes out as one PR at the end with this folder in it. [workflow.js](workflow.js) runs one wave at a time (`args: {wave: 1}` and so on):
+Everything is built on one branch, `assistant`, in the worktree `clientbridge-assistant`, and goes out as one PR at the end with this folder in it. [workflow.js](workflow.js) runs the whole build from a given wave (`args: {fromWave: 2}`) to the PR. For each wave:
 
 1. **Build.** Each task runs as an agent in the shared worktree, in the order and parallel groups the wave lists. Agents that run side by side own separate files. Each runs its own checks and the lint for the files it touched, and commits its task with a one-line imperative subject.
-2. **Gate.** One agent runs `make check`, plus `make gen-api` if routes changed, fixes the causes of any failure and commits.
-3. **Review.** An agent that hasn't seen the work reviews the wave's diff against CLAUDE.md's milestone audit and this plan.
-4. **Fix.** High and Medium findings are fixed, the gate runs again and the fixes are committed.
-5. **CI.** The branch is pushed and `ci.yml` is started on it with `gh workflow run ci.yml --ref assistant`, so the web, Connect and Android lanes run; the Stripe lane reports only.
+2. **Gate.** One agent runs `make check`, plus the generators whose inputs changed, fixes the causes of any failure and commits.
+3. **Review.** An agent that hasn't seen the work reviews the wave's diff against CLAUDE.md's milestone audit and this plan. High and Medium findings are fixed and the gate runs again.
+4. **CI.** The branch is pushed and `ci.yml` is started on it with `gh workflow run ci.yml --ref assistant`, so the web, Connect and Android lanes run. Failures are fixed at their cause until the run is green, and the wave is tagged locally as `assistant-wave-N`.
 
-The next wave starts once the previous one's CI is green. The work stops for you:
+Before wave 5, a coverage pass maps every surface in the Goal table, every playbook, every refusal and every ticket's steps to an e2e case, and adds a case to the Tests tables wherever one is missing, so T14 and T15 build them all. After wave 5, an agent reviews the whole branch, its fixes go through the gate and CI, and the PR is opened. The work stops for you:
 
 - before the cloud stack from T2 is applied;
 - before wave 6, for the store build with the voice module and the staging QA;
-- when the PR is opened at the end, for your review and merge.
+- at the PR, for your review and merge.
 
 Agents follow the shared-infrastructure rules: they don't reset the test tier, restart Docker or use a simulator, and the e2e lanes run only in CI.
 
