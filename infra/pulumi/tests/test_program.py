@@ -1683,3 +1683,50 @@ def test_the_stripe_sandbox_keys_are_only_ever_committed_encrypted() -> None:
     for name in environments.STRIPE_SANDBOX_SECRETS:
         value = stack.get(f"clientbridge:{name}")
         assert value is None or set(value) == {"secure"}, name
+
+
+def test_vertex_is_enabled_and_keeps_its_prompt_cache_in_memory_only(cloud: Built) -> None:
+    (api,) = [
+        each
+        for each in of_type(cloud, "gcp:projects/service:Service")
+        if dig(each.inputs, "service") == "aiplatform.googleapis.com"
+    ]
+    (cache,) = of_type(cloud, "command:local:Command")
+    assert api.urn in cache.dependencies
+    script = str(dig(cache.inputs, "create"))
+    assert dig(cache.inputs, "update") == script
+    assert dig(cache.inputs, "environment") == {"PROJECT": "clientbridge-platform"}
+    assert '"retentionType": "EPHEMERAL"' in script
+    assert "northamerica-northeast1-aiplatform.googleapis.com" in script
+
+
+def test_only_the_api_and_worker_may_call_vertex(cloud: Built) -> None:
+    members = {
+        str(dig(each.inputs, "member"))
+        for each in of_type(cloud, "gcp:projects/iAMMember:IAMMember")
+        if dig(each.inputs, "role") == "roles/aiplatform.user"
+    }
+    assert members == {
+        f"serviceAccount:cb-{env}-{workload}@project.iam.gserviceaccount.com"
+        for env in DOMAINS
+        for workload in ("api", "worker")
+    }
+
+
+def test_the_api_answers_for_as_long_as_a_chat_turn_streams(stacks: dict[str, Built]) -> None:
+    for built in stacks.values():
+        policy = named(built, "kubernetes:networking.gke.io/v1:GCPBackendPolicy", "api")
+        assert dig(policy.inputs, "spec", "default", "timeoutSec") == 90
+        assert dig(policy.inputs, "spec", "targetRef", "name") == "api"
+
+
+def test_only_staging_turns_the_assistant_on(stacks: dict[str, Built]) -> None:
+    for env, built in stacks.items():
+        for name in ("api", "worker"):
+            (container,) = containers(named(built, "kubernetes:apps/v1:Deployment", name))
+            variables = env_vars(container)
+            assert variables["ASSISTANT_LOCATION"] == "northamerica-northeast1"
+            assert variables["ASSISTANT_PROJECT"] == "project"
+            assert variables.get("ASSISTANT_PROVIDER") == ("gemini" if env == "staging" else None)
+            # the e2e stand-in's base URL is refused outside a test lane, so no stack sets it
+            assert "ASSISTANT_API_BASE" not in variables

@@ -9,6 +9,7 @@ import pulumi
 
 import environments
 from cloud import (
+    assistant,
     certificates,
     cluster,
     database,
@@ -46,7 +47,9 @@ def cloud_stack() -> None:
 
     stack = environments.load_cloud()
     approved = pulumi.Config().get_bool("googleBusinessEnabled") or False
-    services.require(services.create(stack.project, approved))
+    apis = services.create(stack.project, approved)
+    services.require(apis)
+    assistant.cache(stack.project, apis)
     project_number = gcp.organizations.get_project_output(project_id=stack.project).number
     quotas.create(stack.project, stack.region, stack.alert_email)
     net = network.create(stack.region)
@@ -101,6 +104,7 @@ def cloud_stack() -> None:
         accounts = identity.workload_accounts(
             stack.project, project_number, env, list(settings.ACCOUNTS), gke
         )
+        assistant.grant(stack.project, env, accounts)
         if pulumi.Config().get_bool("googleBusinessEnabled"):
             google_key = google_business.create(
                 stack.project,

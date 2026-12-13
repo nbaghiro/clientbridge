@@ -58,6 +58,8 @@ class Environment:
     migrate_retries: int
     # the nightly demo seed's size where the environment seeds the demo businesses
     demo: Workload | None
+    # whether the API and worker call Vertex AI for the assistant; production waits for the pilot
+    assistant: bool
     mobile: Mobile
 
     def host(self, host: Host) -> str:
@@ -107,6 +109,7 @@ def build(prod_domain: str, staging_domain: str) -> tuple[Environment, Environme
         redis=Workload(Size("50m", "128Mi"), spot=False),
         migrate_retries=0,
         demo=None,
+        assistant=False,
         mobile=Mobile(
             bundle_id="ca.clientbridge.app",
             name="Clientbridge",
@@ -133,6 +136,7 @@ def build(prod_domain: str, staging_domain: str) -> tuple[Environment, Environme
         migrate_retries=2,
         # the seed holds every business's graph (about 300 MB) and two writers of one each (200 MB)
         demo=Workload(Size("1", "2Gi"), spot=True),
+        assistant=True,
         # a separate app, so testers keep it beside the store one
         mobile=Mobile(
             bundle_id="ca.clientbridge.app.staging",
