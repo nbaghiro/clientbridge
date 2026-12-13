@@ -331,6 +331,18 @@ def test_only_dev_points_stripe_elsewhere(
     assert dev.stripe_api_base == "http://lane"
 
 
+@pytest.mark.parametrize("env", ["staging", "prod"])
+def test_only_dev_points_the_assistant_elsewhere(
+    monkeypatch: pytest.MonkeyPatch, env: Environment
+) -> None:
+    _deploy(monkeypatch, env, "clientbridge.ca" if env == "prod" else "staging.clientbridge.ca")
+    monkeypatch.setenv("ASSISTANT_API_BASE", "http://127.0.0.1:9999")
+    with pytest.raises(ValidationError, match="ASSISTANT_API_BASE"):
+        EnvSettings()
+    monkeypatch.delenv("ASSISTANT_API_BASE")
+    assert EnvSettings().assistant_api_base == ""
+
+
 def test_an_explicit_url_must_agree_with_the_base_domain(monkeypatch: pytest.MonkeyPatch) -> None:
     _deploy(monkeypatch, "staging", "staging.clientbridge.ca")
     monkeypatch.setenv("WEB_BASE_URL", "https://app.staging.clientbridge.ca/")
