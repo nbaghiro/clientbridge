@@ -6,9 +6,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clientbridge.core.ids import new_id
 from clientbridge.core.mirrors import Mirror, mirror_errors, mirrored
+from clientbridge.models.assistant import Conversation, Proposal, ProposalStatus
 from clientbridge.models.clients import Client
-from tests.conftest import BIZ
+from tests.conftest import BIZ, OWNER_USER
 
 REFUSED = [
     "UPDATE staff SET role = 'manager' WHERE id = 'st_diego'",
@@ -31,6 +33,10 @@ REFUSED = [
     "UPDATE lines SET order_id = (SELECT min(id) FROM orders) WHERE invoice_id IS NOT NULL",
     "UPDATE lines SET invoice_id = NULL WHERE invoice_id IS NOT NULL",
     "UPDATE lines SET estimate_id = 'est_missing' WHERE invoice_id IS NOT NULL",
+    "INSERT INTO proposals (id, business_id, status, steps)"
+    f" VALUES ('prp_x', '{BIZ}', 'sent', '[]')",
+    "INSERT INTO proposals (id, business_id, subject_type, subject_id, status, steps)"
+    f" VALUES ('prp_x', '{BIZ}', 'order', 'ord_x', 'open', '[]')",
 ]
 
 
@@ -72,3 +78,43 @@ def test_a_widened_or_misnamed_mirror_field_is_reported() -> None:
         "Drifted.nickname: derived but not a field named after a column",
         "Drifted.status: <class 'str'> is wider than Client.status",
     )
+
+
+def _proposal(conversation_id: str | None = None, status: ProposalStatus = "open") -> Proposal:
+    return Proposal(
+        id=new_id("proposal"),
+        business_id=BIZ,
+        subject_type="invoice",
+        subject_id="inv_x",
+        conversation_id=conversation_id,
+        status=status,
+        steps=[],
+    )
+
+
+async def test_a_subject_has_one_open_playbook_proposal(db: AsyncSession) -> None:
+    conversation = Conversation(id=new_id("conversation"), business_id=BIZ, user_id=OWNER_USER)
+    db.add(conversation)
+    await db.flush()
+    db.add_all(
+        [_proposal(), _proposal(status="dismissed"), _proposal(conversation_id=conversation.id)]
+    )
+    await db.flush()
+    db.add(_proposal())
+    with pytest.raises(IntegrityError):
+        await db.flush()
+    await db.rollback()
+
+
+async def test_deleting_a_conversation_deletes_its_proposals(db: AsyncSession) -> None:
+    conversation = Conversation(id=new_id("conversation"), business_id=BIZ, user_id=OWNER_USER)
+    db.add(conversation)
+    await db.flush()
+    proposal = _proposal(conversation_id=conversation.id)
+    db.add(proposal)
+    await db.flush()
+    await db.execute(text("DELETE FROM conversations WHERE id = :id"), {"id": conversation.id})
+    left = await db.scalar(
+        text("SELECT count(*) FROM proposals WHERE id = :id"), {"id": proposal.id}
+    )
+    assert left == 0

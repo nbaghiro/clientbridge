@@ -9,7 +9,8 @@ from clientbridge.core.db import Base
 from clientbridge.models.base import BusinessScoped, PKMixin, SoftDelete, TimestampMixin, enum_check
 
 ClientStatus = Literal["active", "inactive"]
-NoteParent = Literal["client", "subject", "booking"]
+# business and user notes are the assistant's memories
+NoteParent = Literal["client", "subject", "booking", "business", "user"]
 ConsentStatus = Literal["granted", "implied", "withdrawn"]
 ConsentSource = Literal[
     "in_person",

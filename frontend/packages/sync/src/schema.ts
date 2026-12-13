@@ -347,6 +347,7 @@ const businesses = new Table(
         pst_number: column.text,
         setup_dismissed_at: column.text,
         review_requests_enabled: column.integer,
+        assistant_enabled: column.integer,
         brand: column.text,
         billing_email: column.text,
         stripe_account_id: column.text,
@@ -866,6 +867,27 @@ const signatures = new Table(
     },
 );
 
+const proposals = new Table(
+    {
+        business_id: column.text,
+        subject_type: column.text,
+        subject_id: column.text,
+        conversation_id: column.text,
+        status: column.text,
+        steps: column.text,
+        snoozed_until: column.text,
+        decided_by: column.text,
+        created_at: column.text,
+        updated_at: column.text,
+    },
+    {
+        indexes: {
+            proposals_business: ["status", "created_at"],
+            ux_proposals_open_subject: ["subject_type", "subject_id"],
+        },
+    },
+);
+
 const messages = new Table(
     {
         thread_id: column.text,
@@ -1034,6 +1056,7 @@ export const AppSchema = new Schema({
     broadcasts,
     responses,
     signatures,
+    proposals,
     messages,
     slots,
     bookings,

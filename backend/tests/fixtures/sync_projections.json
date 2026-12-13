@@ -219,7 +219,8 @@
         "setup_dismissed_at",
         "plan_status",
         "trial_ends_at",
-        "subject"
+        "subject",
+        "assistant_enabled"
       ],
       "staff": [
         "id",
@@ -386,7 +387,8 @@
         "plan",
         "plan_status",
         "trial_ends_at",
-        "subject"
+        "subject",
+        "assistant_enabled"
       ],
       "staff": [
         "id",
@@ -717,6 +719,19 @@
         "business_id",
         "created_at",
         "updated_at"
+      ],
+      "proposals": [
+        "subject_type",
+        "subject_id",
+        "conversation_id",
+        "status",
+        "steps",
+        "snoozed_until",
+        "decided_by",
+        "id",
+        "business_id",
+        "created_at",
+        "updated_at"
       ]
     },
     "history_shared": {
@@ -827,6 +842,32 @@
         "created_at",
         "updated_at",
         "deleted_at"
+      ],
+      "proposals": [
+        "subject_type",
+        "subject_id",
+        "conversation_id",
+        "status",
+        "steps",
+        "snoozed_until",
+        "decided_by",
+        "id",
+        "business_id",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "user_self": {
+      "notes": [
+        "created_by",
+        "parent_type",
+        "parent_id",
+        "body",
+        "pinned",
+        "id",
+        "business_id",
+        "created_at",
+        "updated_at"
       ]
     }
   },
@@ -844,7 +885,7 @@
           "business_id IN member AND deleted_at IS NOT NULL"
         ],
         "notes": [
-          "business_id IN member"
+          "business_id IN member AND parent_type != 'user'"
         ],
         "consents": [
           "business_id IN member"
@@ -992,6 +1033,9 @@
         ],
         "signatures": [
           "business_id IN managed"
+        ],
+        "proposals": [
+          "business_id IN managed AND conversation_id IS NULL AND status = 'open'"
         ]
       }
     },
@@ -1028,6 +1072,19 @@
         ],
         "bookings": [
           "business_id IN managed AND deleted_at IS NULL AND substring(starts_at, 1, 7) IN subscription.parameter('months')"
+        ],
+        "proposals": [
+          "business_id IN managed AND conversation_id IS NULL AND status != 'open' AND substring(created_at, 1, 7) IN subscription.parameter('months')"
+        ]
+      }
+    },
+    "user_self": {
+      "with": {
+        "member": "SELECT business_id FROM staff WHERE user_id = auth.user_id() AND status = 'active'"
+      },
+      "where": {
+        "notes": [
+          "business_id IN member AND parent_type = 'user' AND parent_id = auth.user_id()"
         ]
       }
     }

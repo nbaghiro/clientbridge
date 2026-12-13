@@ -325,6 +325,7 @@ const FULL = [
     "business_shared",
     "business_full",
     "staff_self",
+    "user_self",
     "history_shared",
     "history_self",
     "history_full",
@@ -333,6 +334,7 @@ const LIMITED = [
     "business_shared",
     "staff_limited",
     "staff_self",
+    "user_self",
     "history_shared",
     "history_self",
 ];

@@ -7390,6 +7390,11 @@ export interface components {
             email_verified: boolean;
             /** Second Factor */
             second_factor: boolean;
+            /**
+             * Assistant Businesses
+             * @description the person's businesses where the assistant is offered
+             */
+            assistant_businesses: string[];
         };
         /** MessageSend */
         MessageSend: {
@@ -7429,7 +7434,7 @@ export interface components {
              * Parent Type
              * @enum {string}
              */
-            parent_type: "client" | "subject" | "booking";
+            parent_type: "client" | "subject" | "booking" | "business" | "user";
             /** Parent Id */
             parent_id: string;
             /** Body */
@@ -7450,7 +7455,7 @@ export interface components {
              * Parent Type
              * @enum {string}
              */
-            parent_type: "client" | "subject" | "booking";
+            parent_type: "client" | "subject" | "booking" | "business" | "user";
             /** Parent Id */
             parent_id: string;
             /** Body */

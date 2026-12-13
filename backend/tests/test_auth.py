@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
@@ -14,9 +14,16 @@ from clientbridge.core.config import get_settings
 from clientbridge.core.security import issue_powersync_token
 from clientbridge.integrations.identity import Identity
 from clientbridge.integrations.kratos import KratosIdentityProvider, get_identity_provider
-from clientbridge.models.business import User
+from clientbridge.models.business import Staff, User
 from clientbridge.services.auth import AuthService
-from tests.conftest import OWNER_USER, Factory, FakeIdentityProvider, identity_for, session_token
+from tests.conftest import (
+    BIZ,
+    OWNER_USER,
+    Factory,
+    FakeIdentityProvider,
+    identity_for,
+    session_token,
+)
 
 COOKIE = get_settings().auth_session_cookie
 
@@ -45,8 +52,32 @@ async def test_me_describes_the_signed_in_user(
         "name": "Hannah Wong",
         "email_verified": True,
         "second_factor": False,
+        "assistant_businesses": [],
     }
     assert res.headers["cache-control"] == "no-store"
+
+
+async def test_me_names_the_businesses_offered_the_assistant(
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    factory: Factory,
+    identities: FakeIdentityProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = await factory.business()
+    await factory.staff(business=other, user=await db.get(User, OWNER_USER), role="staff")
+    headers = {"X-Session-Token": await session_token(identities, db, OWNER_USER)}
+
+    async def offered() -> list[str]:
+        return (await api.get("/v1/me", headers=headers)).json()["assistant_businesses"]
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "assistant_provider", "gemini")
+    assert {BIZ, other.id} <= set(await offered())
+    monkeypatch.setattr(settings, "assistant_pilot_businesses", other.id)
+    assert await offered() == [other.id]
+    await db.execute(update(Staff).where(Staff.business_id == other.id).values(status="removed"))
+    assert await offered() == []
 
 
 async def test_refusals_and_chosen_caching_keep_their_cache_headers(
