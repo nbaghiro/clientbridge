@@ -1,12 +1,25 @@
 import json
 import logging
 import secrets
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Literal
 
 import httpx
 import pytest
+from e2e.model import (
+    INVENTED_AMOUNT,
+    PROJECT,
+    ModelStandIn,
+    ScenarioError,
+    Scenarios,
+    fail_next,
+    load_scenarios,
+    model_stand_in,
+    signature,
+)
 from google.oauth2.credentials import Credentials
 from pydantic import BaseModel, Field, ValidationError
 
@@ -539,3 +552,230 @@ async def test_the_fake_model_streams_its_queued_answers() -> None:
     assert (await model.generate(_ask())).text == "ok"
     assert len(model.requests) == 4
     assert isinstance(get_spend_store(), RedisSpendStore)
+
+
+SCRIPTED: Scenarios = {
+    "who is booked today": [
+        {"calls": [{"name": "read_bookings", "args": {"day": "today"}}]},
+        {"say": "Today you have {{read_bookings.rows.0.client}}."},
+    ],
+    "look both up": [
+        {
+            "calls": [
+                {"name": "read_clients", "args": {"query": "{{question}}"}},
+                {"name": "read_invoices", "args": {}},
+            ]
+        }
+    ],
+    "broken script": [{"say": "{{read_clients.rows.0.name}}"}],
+}
+TOKEN = "case-7f3a9c"
+
+
+class Draft(BaseModel):
+    needs_reply: bool
+    text: str
+    kind: Literal["reply", "question"]
+
+
+@pytest.fixture
+def stand_in(tmp_path: Path) -> Iterator[ModelStandIn]:
+    with model_stand_in(tmp_path / "model", SCRIPTED) as running:
+        yield running
+
+
+def _stand_in_model(stand_in: ModelStandIn, slept: Slept | None = None) -> GeminiModel:
+    return GeminiModel(
+        project=PROJECT,
+        location=REGION,
+        models={"fast": MODEL, "chat": MODEL},
+        api_base=stand_in.url,
+        sleep=slept or Slept(),
+    )
+
+
+def _chat(*turns: Turn, output_schema: JsonObject | None = None) -> Generation:
+    return Generation(
+        tier="chat", system="You help a business.", turns=turns, output_schema=output_schema
+    )
+
+
+def _user(text: str) -> Turn:
+    return Turn(role="user", parts=(Text(text),))
+
+
+def _logged(stand_in: ModelStandIn) -> list[JsonObject]:
+    lines = (stand_in.faults.parent / "requests.log").read_text().splitlines()
+    return [json.loads(line) for line in lines]
+
+
+async def test_the_stand_in_plays_a_scripted_chat_through_the_adapter(
+    stand_in: ModelStandIn,
+) -> None:
+    model = _stand_in_model(stand_in)
+    question = _user("Who is booked today?")
+
+    first = [chunk async for chunk in model.stream(_chat(question))]
+
+    [call] = [part for chunk in first for part in chunk.parts]
+    assert isinstance(call, ToolCall)
+    assert (call.name, call.arguments) == ("read_bookings", {"day": "today"})
+    assert call.provider == signature("read_bookings")
+    assert first[-1].stop == "tool_calls"
+    result = ToolResult(call.id, "read_bookings", {"rows": [{"id": "bk_1", "client": "Mia"}]})
+    history = (question, Turn(role="model", parts=(call,)), Turn(role="user", parts=(result,)))
+
+    second = [chunk async for chunk in model.stream(_chat(*history))]
+
+    texts = [part.text for chunk in second for part in chunk.parts if isinstance(part, Text)]
+    assert "".join(texts) == "Today you have Mia."
+    assert texts == ["Today you ", "have Mia."]
+    assert second[-1].stop == "stop"
+    usage = second[-1].usage
+    assert usage is not None and usage.input > 0 and usage.output > 0
+    assert [line["method"] for line in _logged(stand_in)] == ["streamGenerateContent"] * 2
+
+
+async def test_the_stand_in_follows_tool_results_once_a_script_ends(
+    stand_in: ModelStandIn,
+) -> None:
+    model = _stand_in_model(stand_in)
+    question = _user("Look both up for Mia")
+    asked = await model.generate(_chat(question))
+    assert [(c.name, c.arguments) for c in asked.calls] == [
+        ("read_clients", {"query": "Look both up for Mia"}),
+        ("read_invoices", {}),
+    ]
+    results = (
+        ToolResult(asked.calls[0].id, "read_clients", {"rows": [{"id": "cl_1", "name": "Mia"}]}),
+        ToolResult(asked.calls[1].id, "read_invoices", {"rows": [], "next": None}),
+    )
+    history = (question, Turn(role="model", parts=asked.calls), Turn(role="user", parts=results))
+
+    answered = await model.generate(_chat(*history))
+
+    assert answered.text == "Here is what I found:\n- cl_1, Mia"
+    plain = await model.generate(_chat(_user("Anything new?")))
+    assert plain.text == "Here is my answer to: Anything new?"
+
+
+async def test_the_stand_in_refuses_a_history_without_its_signatures(
+    stand_in: ModelStandIn,
+) -> None:
+    unsigned = ToolCall("local-0", "read_bookings", {"day": "today"})
+    result = ToolResult("local-0", "read_bookings", {"rows": []})
+    history = (
+        _user("Who is booked today?"),
+        Turn(role="model", parts=(unsigned,)),
+        Turn(role="user", parts=(result,)),
+    )
+    with pytest.raises(ModelUnavailable):
+        await _stand_in_model(stand_in).generate(_chat(*history))
+    assert [line["status"] for line in _logged(stand_in)] == [400]
+
+
+async def test_a_broken_script_fails_the_call_visibly(stand_in: ModelStandIn) -> None:
+    with pytest.raises(ModelUnavailable):
+        await _stand_in_model(stand_in).generate(_chat(_user("Run the broken script")))
+
+
+async def test_a_playbook_draft_repeats_its_facts_unless_a_case_invents_one(
+    stand_in: ModelStandIn,
+) -> None:
+    model = _stand_in_model(stand_in)
+    prompt = f"Client wrote: can I pay later? {TOKEN}\n\nFacts:\n- $45.00 due Tue, Oct 13\n- Mia\n"
+    fail_next(stand_in.faults, TOKEN, "amount")
+
+    invented = await model.generate(_chat(_user(prompt)))
+    honest = await model.generate(_chat(_user(prompt)))
+
+    assert (
+        invented.text
+        == f"Thanks for your message. $45.00 due Tue, Oct 13 Mia The total is {INVENTED_AMOUNT}."
+    )
+    assert honest.text == "Thanks for your message. $45.00 due Tue, Oct 13 Mia"
+    assert [line["fault"] for line in _logged(stand_in)] == ["amount", None]
+
+
+async def test_an_output_schema_gets_json_that_fits_it(stand_in: ModelStandIn) -> None:
+    prompt = "Does this need a reply?\nFacts:\n- Mia asked about parking"
+    generated = await _stand_in_model(stand_in).generate(
+        _chat(_user(prompt), output_schema=Draft.model_json_schema())
+    )
+    draft = Draft.model_validate_json(generated.text)
+    assert draft == Draft(
+        needs_reply=True, text="Thanks for your message. Mia asked about parking", kind="reply"
+    )
+
+
+async def test_queued_rate_limits_and_server_errors_reach_the_adapters_retries(
+    stand_in: ModelStandIn,
+) -> None:
+    slept = Slept()
+    fail_next(stand_in.faults, TOKEN, "429", count=2)
+    generated = await _stand_in_model(stand_in, slept).generate(_chat(_user(f"Hi {TOKEN}")))
+    assert generated.text == f"Here is my answer to: Hi {TOKEN}"
+    assert slept.delays == [1.0, 4.0]
+
+    fail_next(stand_in.faults, TOKEN, "500", count=3)
+    with pytest.raises(ModelUnavailable):
+        [chunk async for chunk in _stand_in_model(stand_in).stream(_chat(_user(TOKEN)))]
+    assert [line["status"] for line in _logged(stand_in)] == [429, 429, 200, 500, 500, 500]
+    other = await _stand_in_model(stand_in).generate(_chat(_user("another case")))
+    assert other.stop == "stop"
+
+
+async def test_a_queued_call_and_a_slow_answer_reach_only_their_case(
+    stand_in: ModelStandIn,
+) -> None:
+    model = _stand_in_model(stand_in)
+    fail_next(stand_in.faults, TOKEN, "call", tool="refund_payment", arguments={"id": "pay_1"})
+    fail_next(stand_in.faults, "slow-case-1", "slow", seconds=0.3)
+
+    elsewhere = await model.generate(_chat(_user("Who is booked today?")))
+    manipulated = await model.generate(_chat(_user(f"Client wrote: {TOKEN}")))
+    started = time.monotonic()
+    slow = await model.generate(_chat(_user("slow-case-1")))
+
+    assert elsewhere.calls[0].name == "read_bookings"
+    assert [(c.name, c.arguments) for c in manipulated.calls] == [
+        ("refund_payment", {"id": "pay_1"})
+    ]
+    assert time.monotonic() - started >= 0.3
+    assert slow.stop == "stop"
+    assert not [path for path in stand_in.faults.iterdir()]
+
+
+def test_a_fault_needs_a_known_kind_a_token_and_its_details(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="no model fault"):
+        fail_next(tmp_path, TOKEN, "lose")
+    with pytest.raises(ValueError, match="token"):
+        fail_next(tmp_path, "short", "amount")
+    with pytest.raises(ValueError, match="at least one"):
+        fail_next(tmp_path, TOKEN, "429", count=0)
+    with pytest.raises(ValueError, match="names its tool"):
+        fail_next(tmp_path, TOKEN, "call")
+    with pytest.raises(ValueError, match="seconds"):
+        fail_next(tmp_path, TOKEN, "slow")
+    assert not list(tmp_path.iterdir())
+
+
+async def test_the_stand_in_answers_only_model_calls_with_a_token(
+    stand_in: ModelStandIn,
+) -> None:
+    async with httpx.AsyncClient(base_url=stand_in.url) as http:
+        assert (await http.post("/v1/models", json={})).status_code == 404
+        anonymous = await http.post(f"{MODEL_PATH}:generateContent", json={})
+    assert anonymous.status_code == 401
+    assert anonymous.json()["error"]["status"] == "UNAUTHENTICATED"
+
+
+def test_the_scenarios_file_loads_and_a_bad_one_is_refused(tmp_path: Path) -> None:
+    assert all(rounds for rounds in load_scenarios().values())
+    bad = tmp_path / "scenarios.json"
+    for content in ('["no"]', '{"x": []}', '{"x": [{}]}', '{"x": [{"calls": [{"args": {}}]}]}'):
+        bad.write_text(content)
+        with pytest.raises(ScenarioError):
+            load_scenarios(bad)
+    environment = ModelStandIn(url="http://127.0.0.1:1", faults=tmp_path).environment()
+    assert environment["ASSISTANT_PROJECT"] == PROJECT

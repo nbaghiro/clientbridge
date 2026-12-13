@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import IO, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -43,6 +44,7 @@ from e2e import runner as functional
 from e2e import shards as sharding
 from e2e import stack as run_stack
 from e2e import stripe as stripe_lane
+from e2e.model import PROJECT as MODEL_PROJECT
 from e2e.namespace import Renamer
 from e2e.results import (
     BROWSER_CASES,
@@ -86,6 +88,8 @@ from clientbridge.core.cors import SplitCors
 from clientbridge.core.deployment import SESSION_COOKIE, public_urls
 from clientbridge.core.ids import new_id
 from clientbridge.core.logs import JsonFormatter, configure_logging
+from clientbridge.integrations.gemini import GeminiModel
+from clientbridge.integrations.llm import Generation, Text, Turn
 from clientbridge.integrations.resend import Email
 from clientbridge.integrations.stripe import get_payment_gateway
 from clientbridge.main import app
@@ -585,6 +589,38 @@ def test_functional_stack_signs_callbacks_with_its_own_secrets_and_sends_to_no_p
     assert first.env["RESEND_WEBHOOK_SECRET"].startswith("whsec_")
     assert first.env["TWILIO_ACCOUNT_SID"] == ""
     assert first.env["RESEND_API_KEY"] == ""
+
+
+async def test_functional_stack_points_the_assistant_only_at_its_own_stand_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(
+        "ASSISTANT_API_BASE", "https://northamerica-northeast1-aiplatform.googleapis.com"
+    )
+    monkeypatch.setenv("ASSISTANT_PROJECT", "must-not-reach-the-child")
+    stack = run_stack.Stack(tmp_path / "a", tier.Lease(0, "0001"))
+    assert stack.env["ASSISTANT_PROVIDER"] == ""
+    assert stack.env["ASSISTANT_API_BASE"] == ""
+    with ExitStack() as processes:
+        stack.use_model(processes)
+        assert stack.env["ASSISTANT_PROVIDER"] == "gemini"
+        assert stack.env["ASSISTANT_PROJECT"] == MODEL_PROJECT
+        assert stack.env["E2E_MODEL_FAULTS"] == str(tmp_path / "a" / "model" / "faults")
+        for name, value in stack.env.items():
+            monkeypatch.setenv(name, value)
+        settings = EnvSettings()
+        assert urlsplit(settings.assistant_api_base).hostname == "127.0.0.1"
+        model = GeminiModel(
+            project=settings.assistant_project,
+            location=settings.assistant_location,
+            models=settings.assistant_models,
+            api_base=settings.assistant_api_base,
+        )
+        turn = Turn(role="user", parts=(Text("Hello"),))
+        answered = await model.generate(Generation(tier="fast", system="", turns=(turn,)))
+        assert answered.text == "Here is my answer to: Hello"
+        logged = (tmp_path / "a" / "model" / "requests.log").read_text().splitlines()
+        assert [json.loads(line)["status"] for line in logged] == [200]
 
 
 @pytest.mark.parametrize(

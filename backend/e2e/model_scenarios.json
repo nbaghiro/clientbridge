@@ -1,0 +1,6 @@
+{
+    "who is booked today": [
+        { "calls": [{ "name": "read_bookings", "args": { "day": "today" } }] },
+        { "say": "Today you have {{read_bookings.rows.0.client}} at {{read_bookings.rows.0.starts}}." }
+    ]
+}

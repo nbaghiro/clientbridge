@@ -35,10 +35,12 @@ from sqlalchemy.sql.base import ExecutableOption
 from clientbridge.core import clock
 from clientbridge.core.config import get_settings
 from clientbridge.core.db import SessionLocal, engine
+from clientbridge.core.deps import Principal
 from clientbridge.core.ids import new_id
 from clientbridge.core.namespaces import confine_to_namespace
 from clientbridge.core.zones import zone
 from clientbridge.integrations.expo import expo_message, get_push_sender
+from clientbridge.integrations.llm import RedisSpendStore, spend_month
 from clientbridge.integrations.resend import ConsoleEmailSender, get_email_sender
 from clientbridge.integrations.stripe import (
     STRIPE_API_VERSION,
@@ -65,7 +67,7 @@ from clientbridge.models.scheduling import Booking, Recurrence, Slot
 from clientbridge.schemas.deliveries import PushDelivery
 from clientbridge.services import ledger
 from clientbridge.services.billing import sweep_overdue
-from clientbridge.services.bookings import settle_deposit
+from clientbridge.services.bookings import BookingService, settle_deposit
 from clientbridge.services.deliveries import (
     DeliveryQueue,
     QueuedPush,
@@ -84,6 +86,7 @@ from clientbridge.services.plans import (
 )
 from clientbridge.services.reports import add_months, period_of
 from clientbridge.services.tax import TaxResult
+from e2e.model import FAULTS, fail_next
 
 
 async def stand_in(business_id: str, status: str) -> dict[str, object]:
@@ -1257,6 +1260,98 @@ def tax_quarter_main(argv: list[str]) -> None:
 DUPLICATE = "Robin Ashgrove"
 
 
+_MICROS_PER_CENT = 10_000
+
+
+async def spend(business_id: str, cents: int) -> Row:
+    """Set a run business's model spend this month, as its calls would have added it up."""
+    namespace = _run_namespace(business_id)
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        if await db.get(Business, business_id) is None:
+            raise RuntimeError("only a business in the run's namespace")
+    store = RedisSpendStore()
+    month = spend_month(clock.now())
+    spent = await store.spent(business_id, month)
+    micros = await store.add(business_id, month, cents * _MICROS_PER_CENT - spent)
+    return {"business": business_id, "month": month, "micros": micros}
+
+
+async def spend_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions spend")
+    parser.add_argument("business_id")
+    parser.add_argument("cents", type=int)
+    args = parser.parse_args(argv)
+    if args.cents < 0:
+        parser.error("cents can't be negative")
+    try:
+        print(json.dumps(await spend(args.business_id, args.cents)))
+    finally:
+        await engine.dispose()
+
+
+async def check_in(booking_id: str) -> Row:
+    """Check a run's visit in as its business's owner would, through the bookings service."""
+    namespace = _run_namespace(booking_id)
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        booking = await db.get(Booking, booking_id)
+        if booking is None:
+            raise RuntimeError("only a booking in the run's namespace")
+        owner = await db.scalar(
+            select(Staff).where(
+                Staff.business_id == booking.business_id,
+                Staff.role == "owner",
+                Staff.status == "active",
+                Staff.user_id.is_not(None),
+            )
+        )
+        if owner is None or owner.user_id is None:
+            raise RuntimeError("the booking's business has no active owner")
+        principal = Principal(
+            user_id=owner.user_id,
+            business_id=booking.business_id,
+            staff_id=owner.id,
+            role=owner.role,
+        )
+        checked = await BookingService(db, principal, get_payment_gateway()).check_in(booking_id)
+        return {"booking": checked.id, "checked_in_at": str(checked.checked_in_at)}
+
+
+async def check_in_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions check-in")
+    parser.add_argument("booking_id")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await check_in(args.booking_id)))
+    finally:
+        await engine.dispose()
+
+
+def model_fault_main(argv: list[str]) -> None:
+    """Queue a model stand-in fault for the calls whose request holds the case's token."""
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions model-fault")
+    parser.add_argument("token")
+    parser.add_argument("fault", choices=FAULTS)
+    parser.add_argument("--count", type=int, default=1)
+    parser.add_argument("--tool", default="")
+    parser.add_argument("--arguments", default="{}", help="the call's arguments as JSON")
+    parser.add_argument("--seconds", type=float, default=0)
+    args = parser.parse_args(argv)
+    arguments = json.loads(args.arguments)
+    if not isinstance(arguments, dict):
+        parser.error("--arguments must be a JSON object")
+    fail_next(
+        Path(os.environ["E2E_MODEL_FAULTS"]),
+        args.token,
+        args.fault,
+        count=args.count,
+        tool=args.tool,
+        arguments=arguments,
+        seconds=args.seconds,
+    )
+
+
 async def _has_series(db: AsyncSession, biz: str) -> bool:
     found = await db.execute(
         select(Recurrence.id)
@@ -1520,6 +1615,9 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "intake": lambda argv: asyncio.run(intake_main(argv)),
     "texting-number": lambda argv: asyncio.run(texting_number_main(argv)),
     "broadcast-job": lambda argv: asyncio.run(broadcast_job_main(argv)),
+    "spend": lambda argv: asyncio.run(spend_main(argv)),
+    "check-in": lambda argv: asyncio.run(check_in_main(argv)),
+    "model-fault": model_fault_main,
 }
 
 

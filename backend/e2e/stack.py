@@ -24,6 +24,7 @@ from clientbridge.core.config import Settings
 from e2e import tier
 from e2e.builds import ensure_builds
 from e2e.carrier import carrier
+from e2e.model import model_stand_in
 from e2e.tier import ROOT
 
 WORKER_SETTINGS = "clientbridge.tasks.worker.WorkerSettings"
@@ -302,6 +303,7 @@ class Stack:
         faults = self.directory / "carrier"
         self.env["SMTP_URL"] = processes.enter_context(carrier(faults))
         self.env["E2E_CARRIER_FAULTS"] = str(faults)
+        self.use_model(processes)
         flush_redis(self.lease.redis_url)
         self.lease.register(self.api, keys=self.env.get("POWERSYNC_USE_RS256") == "true")
         self.seed(log)
@@ -342,6 +344,11 @@ class Stack:
         if browser_fixtures:
             self.command([sys.executable, "-m", "e2e.actions", "web-fixtures"], log)
         self.command([sys.executable, "-m", "e2e.sync", "caught-up"], log)
+
+    def use_model(self, processes: ExitStack) -> None:
+        """Point the run's API and worker at its own model stand-in, never at Vertex AI."""
+        stand_in = processes.enter_context(model_stand_in(self.directory / "model"))
+        self.env.update(stand_in.environment())
 
     def use_builds(self, log: IO[bytes]) -> None:
         """Point the browser lane's preview servers at this run's copy of the production builds."""
