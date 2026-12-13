@@ -62,6 +62,7 @@ from clientbridge.services.notifications import (
     visit_note_body,
 )
 from clientbridge.services.plans import serving
+from clientbridge.services.proposals import approving, expire_for
 
 _log = logging.getLogger(__name__)
 _BROADCAST_CAP = 500
@@ -465,6 +466,9 @@ class MessageService:
             sender_number(business.sms_number)
             body = await self._body(data, business, client)
             thread = await open_thread(self.db, self.biz, client.id)
+            await expire_for(
+                self.db, self.biz, "thread", thread.id, keep=approving(idempotency_key)
+            )
             message = Message(
                 id=new_id("message"),
                 business_id=self.biz,

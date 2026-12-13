@@ -1,0 +1,781 @@
+import json
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import timedelta
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import Request
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from clientbridge.core import clock
+from clientbridge.core.config import get_settings
+from clientbridge.core.errors import AppError
+from clientbridge.core.ids import new_id
+from clientbridge.integrations.locks import RedisLocks, get_locks
+from clientbridge.main import app
+from clientbridge.models.assistant import Conversation, Proposal, ProposalSubject
+from clientbridge.models.billing import Invoice
+from clientbridge.models.business import Business
+from clientbridge.models.clients import Client, Note
+from clientbridge.models.messaging import Message
+from clientbridge.models.payments import Payment
+from clientbridge.models.platform import Audit
+from clientbridge.models.scheduling import Booking
+from clientbridge.services.consents import record_text_reply
+from clientbridge.services.messaging import open_thread
+from clientbridge.services.proposals import (
+    Called,
+    RouteCaller,
+    get_route_caller,
+    run_prune_proposals,
+)
+from tests.conftest import (
+    BIZ,
+    OWNER_USER,
+    STAFF_USER,
+    FakeIdentityProvider,
+    FakeSmsSender,
+    session_token,
+)
+from tests.helpers import STRIPE, card_pay, enable_payments, new_client, replied_stop, sent_invoice
+from tests.helpers import key as retry_key
+
+type Step = dict[str, object]
+
+
+class FakeLocks:
+    """Redis's SET NX as a dict; `expire` stands in for a dead process's lock running out."""
+
+    def __init__(self) -> None:
+        self.held: dict[str, str] = {}
+
+    async def acquire(self, key: str, seconds: int) -> str | None:
+        if key in self.held:
+            return None
+        self.held[key] = uuid4().hex
+        return self.held[key]
+
+    async def release(self, key: str, token: str) -> None:
+        if self.held.get(key) == token:
+            del self.held[key]
+
+    def expire(self, key: str) -> None:
+        self.held.pop(key, None)
+
+
+class RecordingCaller:
+    """Runs each step through the app as the real caller does, noting the session at each call."""
+
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+        self.inner: RouteCaller | None = None
+        self.calls: list[tuple[str, str, str]] = []
+        self.open_transactions: list[bool] = []
+        self.during: Callable[[], Awaitable[None]] | None = None
+
+    async def call(
+        self, method: str, path: str, body: dict[str, object], idempotency_key: str
+    ) -> Called:
+        assert self.inner is not None
+        self.calls.append((method, path, idempotency_key))
+        self.open_transactions.append(bool(self.db.info.get("atomic")) or self.db.in_transaction())
+        if self.during is not None:
+            during, self.during = self.during, None
+            await during()
+        return await self.inner.call(method, path, body, idempotency_key)
+
+
+@pytest.fixture
+async def staff(db: AsyncSession, identities: FakeIdentityProvider) -> dict[str, str]:
+    """Staff headers for a test that also acts as the owner, since both share one client."""
+    return {"X-Session-Token": await session_token(identities, db, STAFF_USER)}
+
+
+@pytest.fixture
+def locks() -> FakeLocks:
+    return FakeLocks()
+
+
+@pytest.fixture
+async def caller(
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    locks: FakeLocks,
+    monkeypatch: pytest.MonkeyPatch,
+) -> RecordingCaller:
+    recorder = RecordingCaller(db)
+
+    def _caller(request: Request) -> RouteCaller:
+        recorder.inner = get_route_caller(request)
+        return recorder
+
+    app.dependency_overrides[get_route_caller] = _caller
+    app.dependency_overrides[get_locks] = lambda: locks
+    monkeypatch.setattr(get_settings(), "assistant_provider", "gemini")
+    await db.execute(update(Business).where(Business.id == BIZ).values(assistant_enabled=True))
+    await db.flush()
+    return recorder
+
+
+def remind(invoice_id: str) -> Step:
+    return {"route": f"POST /v1/invoices/{invoice_id}/remind", "body": {}}
+
+
+def text(client_id: str, body: str = "Thanks, see you Tuesday") -> Step:
+    return {"route": "POST /v1/messages", "body": {"client_id": client_id, "body": body}}
+
+
+def note(client_id: str, body: str = "Prefers mornings", question: str | None = None) -> Step:
+    step: Step = {
+        "route": "POST /v1/notes",
+        "body": {"parent_type": "client", "parent_id": client_id, "body": body},
+    }
+    return step if question is None else {**step, "question": question}
+
+
+async def propose(
+    db: AsyncSession,
+    steps: Sequence[Step],
+    *,
+    subject: tuple[ProposalSubject, str] | None = None,
+    conversation: str | None = None,
+    business_id: str = BIZ,
+) -> str:
+    proposal = Proposal(
+        id=new_id("proposal"),
+        business_id=business_id,
+        subject_type=subject[0] if subject else None,
+        subject_id=subject[1] if subject else None,
+        conversation_id=conversation,
+        status="open",
+        steps=list(steps),
+    )
+    db.add(proposal)
+    await db.flush()
+    return proposal.id
+
+
+async def follow_up(db: AsyncSession) -> tuple[str, str]:
+    invoice_id = await sent_invoice(db, due_at=clock.now() - timedelta(days=10))
+    return await propose(db, [remind(invoice_id)], subject=("invoice", invoice_id)), invoice_id
+
+
+async def conversation(db: AsyncSession, user_id: str) -> str:
+    row = Conversation(id=new_id("conversation"), business_id=BIZ, user_id=user_id, turns=[])
+    db.add(row)
+    await db.flush()
+    return row.id
+
+
+async def stored(db: AsyncSession, proposal_id: str) -> Proposal | None:
+    return await db.scalar(
+        select(Proposal).where(Proposal.id == proposal_id).execution_options(populate_existing=True)
+    )
+
+
+async def audits(db: AsyncSession, entity_id: str) -> list[tuple[str, str | None]]:
+    rows = await db.execute(
+        select(Audit.action, Audit.performed_by)
+        .where(Audit.entity_id == entity_id)
+        .order_by(Audit.created_at, Audit.id)
+    )
+    return [(action, by) for action, by in rows.tuples()]
+
+
+async def notes_on(db: AsyncSession, client_id: str) -> int:
+    count = await db.scalar(
+        select(func.count()).select_from(Note).where(Note.parent_id == client_id)
+    )
+    return count or 0
+
+
+def refused(res: httpx.Response, status: int, code: str) -> None:
+    assert res.status_code == status, res.text
+    assert res.json()["error"] == code
+
+
+async def test_approving_runs_the_step_through_its_route_once(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    proposal_id, invoice_id = await follow_up(db)
+    res = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert out["status"] == "approved" and out["decided_by"] == OWNER_USER
+    assert out["source"] == "follow_up" and not out["failed"]
+    assert out["steps"][0]["result"]["status"] == 200
+    assert caller.calls == [("POST", f"/v1/invoices/{invoice_id}/remind", f"{proposal_id}:0")]
+    assert await audits(db, proposal_id) == [("proposal.approve", OWNER_USER)]
+
+    again = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})
+    assert again.status_code == 200 and again.json()["status"] == "approved"
+    assert len(caller.calls) == 1
+
+
+async def test_an_approved_step_audits_as_the_same_request_made_directly(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    proposal_id, approved_invoice = await follow_up(db)
+    direct_invoice = await sent_invoice(db, due_at=clock.now() - timedelta(days=10))
+    ok = await as_owner.post(f"/v1/invoices/{direct_invoice}/remind", headers=retry_key())
+    assert ok.status_code == 200, ok.text
+    assert (await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})).is_success
+    assert await audits(db, approved_invoice) == await audits(db, direct_invoice)
+    assert await audits(db, approved_invoice) == [("invoice.remind", OWNER_USER)]
+
+
+async def test_no_transaction_is_open_while_a_step_runs(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    client_id = await new_client(db)
+    proposal_id = await propose(db, [note(client_id), note(client_id, "Has a gate code")])
+    assert (await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})).is_success
+    assert caller.open_transactions == [False, False]
+
+
+async def test_staff_cant_approve_playbook_work_or_another_members_conversation(
+    as_staff: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    playbook, _ = await follow_up(db)
+    refused(await as_staff.post(f"/v1/proposals/{playbook}/approve", json={}), 403, "forbidden")
+    client_id = await new_client(db)
+    theirs = await propose(db, [note(client_id)], conversation=await conversation(db, OWNER_USER))
+    gone = await as_staff.post(f"/v1/proposals/{theirs}/approve", json={})
+    refused(gone, 404, "proposal_stale")
+    mine = await propose(db, [note(client_id)], conversation=await conversation(db, STAFF_USER))
+    res = await as_staff.post(f"/v1/proposals/{mine}/approve", json={})
+    assert res.status_code == 200 and res.json()["source"] == "chat"
+    assert caller.calls == [("POST", "/v1/notes", f"{mine}:0")]
+
+
+async def test_approve_refusals(
+    as_owner: httpx.AsyncClient,
+    unauth: httpx.AsyncClient,
+    db: AsyncSession,
+    caller: RecordingCaller,
+) -> None:
+    proposal_id, _ = await follow_up(db)
+    refused(
+        await as_owner.post("/v1/proposals/prp_missing/approve", json={}), 404, "proposal_stale"
+    )
+    edit = {"edits": [{"step": 3, "text": "Hello"}]}
+    bad_step = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json=edit)
+    refused(bad_step, 422, "proposal_no_step")
+    no_text = {"edits": [{"step": 0, "text": "Hello"}]}
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json=no_text),
+        422,
+        "proposal_no_text",
+    )
+    assert caller.calls == []
+    unauth.headers.pop("X-Session-Token", None)
+    assert (await unauth.post(f"/v1/proposals/{proposal_id}/approve", json={})).status_code == 401
+
+
+async def test_another_business_proposal_is_not_found(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    other = Business(id=new_id("business"), name="Other", slug=f"other-{uuid4().hex[:8]}")
+    other.province, other.timezone, other.plan_status = "BC", "America/Vancouver", "active"
+    db.add(other)
+    await db.flush()
+    elsewhere = await propose(db, [{"route": "POST /v1/notes", "body": {}}], business_id=other.id)
+    for action in ("approve", "dismiss", "answer"):
+        body = {"text": "Yes"} if action == "answer" else {}
+        res = await as_owner.post(f"/v1/proposals/{elsewhere}/{action}", json=body)
+        refused(res, 404, "proposal_stale")
+    refused(await as_owner.get(f"/v1/proposals/{elsewhere}"), 404, "proposal_stale")
+
+
+async def test_the_routes_refuse_while_the_assistant_is_off(
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    caller: RecordingCaller,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proposal_id, _ = await follow_up(db)
+    await db.execute(update(Business).where(Business.id == BIZ).values(assistant_enabled=False))
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={}), 403, "assistant_off"
+    )
+    await db.execute(update(Business).where(Business.id == BIZ).values(assistant_enabled=True))
+    monkeypatch.setattr(get_settings(), "assistant_provider", "")
+    refused(await as_owner.get(f"/v1/proposals/{proposal_id}"), 403, "assistant_off")
+    many = await as_owner.post("/v1/proposals/approve", json={"ids": [proposal_id]})
+    refused(many, 403, "assistant_off")
+    monkeypatch.setattr(get_settings(), "assistant_provider", "gemini")
+    await db.execute(
+        update(Business)
+        .where(Business.id == BIZ)
+        .values(plan_status="trialing", trial_ends_at=clock.now() - timedelta(days=1))
+    )
+    refused(await as_owner.get(f"/v1/proposals/{proposal_id}"), 403, "assistant_off")
+    lapsed = await as_owner.post(f"/v1/proposals/{proposal_id}/dismiss")
+    refused(lapsed, 402, "plan_required")
+    assert caller.calls == []
+
+
+async def test_a_stale_proposal_is_refused_and_leaves(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    proposal_id, invoice_id = await follow_up(db)
+    proposal = await stored(db, proposal_id)
+    assert proposal is not None
+    await db.execute(
+        update(Invoice)
+        .where(Invoice.id == invoice_id)
+        .values(updated_at=proposal.created_at + timedelta(minutes=1))
+    )
+    assert (await as_owner.get(f"/v1/proposals/{proposal_id}")).json()["stale"] is True
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={}), 409, "proposal_stale"
+    )
+    assert caller.calls == [] and await stored(db, proposal_id) is None
+
+
+async def test_a_newer_message_in_the_thread_makes_a_reply_stale(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    client_id = await new_client(db)
+    thread = await open_thread(db, BIZ, client_id)
+    proposal_id = await propose(db, [text(client_id)], subject=("thread", thread.id))
+    proposal = await stored(db, proposal_id)
+    assert proposal is not None
+    db.add(
+        Message(
+            id=new_id("message"),
+            business_id=BIZ,
+            thread_id=thread.id,
+            direction="in",
+            body="Actually, can we do Wednesday?",
+            status="delivered",
+            created_at=proposal.created_at + timedelta(minutes=1),
+        )
+    )
+    await db.flush()
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={}), 409, "proposal_stale"
+    )
+    assert caller.calls == []
+
+
+async def test_an_expired_reply_is_refused(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    client_id = await new_client(db)
+    thread = await open_thread(db, BIZ, client_id)
+    proposal_id = await propose(db, [text(client_id)], subject=("thread", thread.id))
+    proposal = await stored(db, proposal_id)
+    assert proposal is not None
+    clock.travel(proposal.created_at + timedelta(days=3, minutes=1))
+    out = (await as_owner.get(f"/v1/proposals/{proposal_id}")).json()
+    assert out["stale"] is True and out["source"] == "reply"
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={}), 409, "proposal_stale"
+    )
+
+
+async def test_a_second_approval_during_a_run_is_busy_and_each_step_runs_once(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    proposal_id, _ = await follow_up(db)
+    seen: list[httpx.Response] = []
+
+    async def second() -> None:
+        seen.append(await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={}))
+        seen.append(await as_owner.post(f"/v1/proposals/{proposal_id}/dismiss"))
+
+    caller.during = second
+    first = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})
+    assert first.status_code == 200 and first.json()["status"] == "approved"
+    refused(seen[0], 409, "proposal_busy")
+    refused(seen[1], 409, "proposal_busy")
+    assert len(caller.calls) == 1
+
+
+async def test_a_run_that_died_can_be_approved_again_once_its_lock_expires(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller, locks: FakeLocks
+) -> None:
+    proposal_id, _ = await follow_up(db)
+    await locks.acquire(f"proposal:{proposal_id}", 120)
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={}), 409, "proposal_busy"
+    )
+    locks.expire(f"proposal:{proposal_id}")
+    res = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})
+    assert res.status_code == 200 and res.json()["status"] == "approved"
+    assert len(caller.calls) == 1 and locks.held == {}
+
+
+async def test_a_failed_step_is_retried_without_repeating_finished_ones(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller, sms: FakeSmsSender
+) -> None:
+    client_id = await new_client(db)
+    await replied_stop(db, client_id)
+    proposal_id = await propose(db, [text(client_id), note(client_id)])
+
+    failed = (await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})).json()
+    assert failed["status"] == "open" and failed["failed"] is True
+    assert failed["steps"][0]["result"] == {"status": 409, "error": "texts_stopped"}
+    assert failed["steps"][1]["result"]["status"] == 201
+    assert [path for _, path, _ in caller.calls] == ["/v1/notes", "/v1/messages"]
+    assert sms.sent == []
+
+    client = await db.get(Client, client_id)
+    assert client is not None and client.phone is not None
+    await record_text_reply(db, BIZ, client_id, client.phone, stop=False)
+    done = (await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})).json()
+    assert done["status"] == "approved" and not done["failed"]
+    assert [path for _, path, _ in caller.calls] == ["/v1/notes", "/v1/messages", "/v1/messages"]
+    assert await notes_on(db, client_id) == 1
+    assert [sent.body for sent in sms.sent] == ["Thanks, see you Tuesday"]
+
+
+async def test_an_edited_draft_is_sent_as_edited_and_cant_change_after_a_step_runs(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller, sms: FakeSmsSender
+) -> None:
+    client_id = await new_client(db)
+    thread = await open_thread(db, BIZ, client_id)
+    proposal_id = await propose(db, [text(client_id)], subject=("thread", thread.id))
+    edit = {"edits": [{"step": 0, "text": "  Tuesday at 10 works, see you then  "}]}
+    res = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json=edit)
+    assert res.status_code == 200, res.text
+    assert res.json()["steps"][0]["body"]["body"] == "Tuesday at 10 works, see you then"
+    assert [sent.body for sent in sms.sent] == ["Tuesday at 10 works, see you then"]
+    assert (await stored(db, proposal_id)) is not None
+    late = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json=edit)
+    refused(late, 409, "proposal_started")
+    assert len(sms.sent) == 1
+
+
+async def test_a_reply_sent_by_hand_expires_the_threads_proposal(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    client_id = await new_client(db)
+    thread = await open_thread(db, BIZ, client_id)
+    proposal_id = await propose(db, [text(client_id)], subject=("thread", thread.id))
+    chat = await propose(
+        db,
+        [text(client_id)],
+        subject=("thread", thread.id),
+        conversation=await conversation(db, OWNER_USER),
+    )
+    sent = await as_owner.post("/v1/messages", json={"client_id": client_id, "body": "On my way"})
+    assert sent.status_code == 200, sent.text
+    assert await stored(db, proposal_id) is None
+    assert await stored(db, chat) is not None
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={}), 404, "proposal_stale"
+    )
+
+
+async def test_recording_a_payment_expires_the_invoices_follow_up(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    proposal_id, invoice_id = await follow_up(db)
+    paid = await as_owner.post(
+        f"/v1/invoices/{invoice_id}/payments",
+        json={"amount_cents": 5000, "method": "cash"},
+        headers=retry_key(),
+    )
+    assert paid.status_code == 201, paid.text
+    assert await stored(db, proposal_id) is None
+
+
+async def test_closing_a_dispute_expires_its_evidence_proposal(
+    as_owner: httpx.AsyncClient, api: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    await enable_payments(db)
+    invoice_id = await sent_invoice(db)
+    payment_id = await card_pay(as_owner, db, invoice_id)
+    proposal_id = await propose(db, [note(await new_client(db))], subject=("payment", payment_id))
+    ref = await db.scalar(select(Payment.provider_ref).where(Payment.id == payment_id))
+    closed = json.dumps(
+        {
+            "id": f"evt_{uuid4().hex}",
+            "type": "charge.dispute.closed",
+            "data": {
+                "object": {
+                    "id": f"du_{uuid4().hex[:12]}",
+                    "payment_intent": ref,
+                    "amount": 5000,
+                    "status": "lost",
+                }
+            },
+        }
+    )
+    assert (await api.post("/webhooks/stripe", content=closed, headers=STRIPE)).status_code == 200
+    assert await stored(db, proposal_id) is None
+
+
+async def test_approving_several_reminds_each_invoice_once_even_twice_over(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    first, first_invoice = await follow_up(db)
+    second, second_invoice = await follow_up(db)
+    ids = [first, second, first, "prp_missing"]
+    res = await as_owner.post("/v1/proposals/approve", json={"ids": ids})
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert [row["id"] for row in out] == [first, second, "prp_missing"]
+    assert [row["proposal"]["status"] for row in out[:2]] == ["approved", "approved"]
+    assert out[2] == {"id": "prp_missing", "proposal": None, "error": "proposal_stale"}
+
+    again = (await as_owner.post("/v1/proposals/approve", json={"ids": [first, second]})).json()
+    assert [row["proposal"]["status"] for row in again] == ["approved", "approved"]
+    assert sorted(path for _, path, _ in caller.calls) == sorted(
+        [f"/v1/invoices/{first_invoice}/remind", f"/v1/invoices/{second_invoice}/remind"]
+    )
+    assert await audits(db, first_invoice) == [("invoice.remind", OWNER_USER)]
+
+
+async def test_approving_several_refuses_more_than_fifty_and_staff(
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    caller: RecordingCaller,
+    staff: dict[str, str],
+) -> None:
+    too_many = await as_owner.post("/v1/proposals/approve", json={"ids": ["prp_x"] * 51})
+    assert too_many.status_code == 422
+    refused(await as_owner.post("/v1/proposals/approve", json={"ids": []}), 422, "invalid_request")
+    proposal_id, _ = await follow_up(db)
+    by_staff = await as_owner.post(
+        "/v1/proposals/approve", json={"ids": [proposal_id]}, headers=staff
+    )
+    assert by_staff.status_code == 200
+    assert by_staff.json() == [{"id": proposal_id, "proposal": None, "error": "forbidden"}]
+    assert caller.calls == []
+
+
+async def test_dismissing_closes_the_proposal_once(
+    as_owner: httpx.AsyncClient,
+    staff: dict[str, str],
+    db: AsyncSession,
+    caller: RecordingCaller,
+) -> None:
+    proposal_id, _ = await follow_up(db)
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/dismiss", headers=staff), 403, "forbidden"
+    )
+    res = await as_owner.post(f"/v1/proposals/{proposal_id}/dismiss")
+    assert res.status_code == 200 and res.json()["status"] == "dismissed"
+    assert res.json()["decided_by"] == OWNER_USER
+    again = await as_owner.post(f"/v1/proposals/{proposal_id}/dismiss")
+    assert again.status_code == 200 and again.json()["status"] == "dismissed"
+    assert await audits(db, proposal_id) == [("proposal.dismiss", OWNER_USER)]
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={}), 409, "proposal_stale"
+    )
+    approved, _ = await follow_up(db)
+    assert (await as_owner.post(f"/v1/proposals/{approved}/approve", json={})).is_success
+    refused(await as_owner.post(f"/v1/proposals/{approved}/dismiss"), 409, "proposal_stale")
+    assert len(caller.calls) == 1
+
+
+async def test_snoozing_hides_the_proposal_until_a_time(
+    as_owner: httpx.AsyncClient,
+    staff: dict[str, str],
+    db: AsyncSession,
+    caller: RecordingCaller,
+) -> None:
+    proposal_id, _ = await follow_up(db)
+    until = (clock.now() + timedelta(days=1)).isoformat()
+    refused(
+        await as_owner.post(
+            f"/v1/proposals/{proposal_id}/snooze", json={"until": until}, headers=staff
+        ),
+        403,
+        "forbidden",
+    )
+    for wrong in (clock.now() - timedelta(minutes=1), clock.now() + timedelta(days=31)):
+        res = await as_owner.post(
+            f"/v1/proposals/{proposal_id}/snooze", json={"until": wrong.isoformat()}
+        )
+        refused(res, 422, "snooze_out_of_range")
+    for _ in range(2):
+        res = await as_owner.post(f"/v1/proposals/{proposal_id}/snooze", json={"until": until})
+        assert res.status_code == 200, res.text
+        assert res.json()["snoozed"] is True and res.json()["status"] == "open"
+    assert await audits(db, proposal_id) == [("proposal.snooze", OWNER_USER)] * 2
+    clock.travel(clock.now() + timedelta(days=1, minutes=1))
+    assert (await as_owner.get(f"/v1/proposals/{proposal_id}")).json()["snoozed"] is False
+    assert (await as_owner.post(f"/v1/proposals/{proposal_id}/dismiss")).is_success
+    until = (clock.now() + timedelta(days=1)).isoformat()
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/snooze", json={"until": until}),
+        409,
+        "proposal_stale",
+    )
+
+
+async def test_answering_a_question_saves_it_as_the_steps_text_and_approves(
+    as_owner: httpx.AsyncClient,
+    staff: dict[str, str],
+    db: AsyncSession,
+    caller: RecordingCaller,
+) -> None:
+    client_id = await new_client(db)
+    thread = await open_thread(db, BIZ, client_id)
+    asked = note(client_id, body="?", question="Is there parking at the studio?")
+    proposal_id = await propose(db, [asked], subject=("thread", thread.id))
+    answer = {"text": "Free parking behind the building"}
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/answer", json=answer, headers=staff),
+        403,
+        "forbidden",
+    )
+    res = await as_owner.post(f"/v1/proposals/{proposal_id}/answer", json=answer)
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "approved"
+    saved = await db.scalar(select(Note.body).where(Note.parent_id == client_id))
+    assert saved == "Free parking behind the building"
+    refused(
+        await as_owner.post(f"/v1/proposals/{proposal_id}/answer", json=answer),
+        409,
+        "proposal_started",
+    )
+    assert len(caller.calls) == 1
+    plain, _ = await follow_up(db)
+    refused(
+        await as_owner.post(f"/v1/proposals/{plain}/answer", json=answer),
+        422,
+        "proposal_no_question",
+    )
+    long = {"text": "x" * 301}
+    assert (
+        await as_owner.post(f"/v1/proposals/{proposal_id}/answer", json=long)
+    ).status_code == 422
+
+
+async def test_a_step_outside_the_v1_routes_or_on_the_assistant_never_runs(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    other, _ = await follow_up(db)
+    proposal_id = await propose(db, [{"route": f"POST /v1/proposals/{other}/approve", "body": {}}])
+    out = (await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})).json()
+    assert out["failed"] is True
+    assert out["steps"][0]["result"] == {"status": 422, "error": "step_refused"}
+    assert caller.calls == []
+
+
+async def test_reading_a_proposal_works_out_its_state(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    proposal_id, _ = await follow_up(db)
+    out = (await as_owner.get(f"/v1/proposals/{proposal_id}")).json()
+    created = await stored(db, proposal_id)
+    assert created is not None
+    assert out["source"] == "follow_up" and out["stale"] is False and out["snoozed"] is False
+    assert out["expires_at"] is not None
+    assert out["expires_at"].startswith((created.created_at + timedelta(days=7)).date().isoformat())
+
+
+async def test_prune_deletes_expired_and_long_decided_proposals(db: AsyncSession) -> None:
+    client_id = await new_client(db)
+    thread = await open_thread(db, BIZ, client_id)
+    reply = await propose(db, [text(client_id)], subject=("thread", thread.id))
+    fresh_reply = await propose(
+        db,
+        [text(client_id)],
+        subject=("thread", (await open_thread(db, BIZ, await new_client(db))).id),
+    )
+    follow, _ = await follow_up(db)
+    decided, _ = await follow_up(db)
+    chat = await propose(db, [text(client_id)], conversation=await conversation(db, OWNER_USER))
+    now = clock.now()
+    await db.execute(
+        update(Proposal).where(Proposal.id == reply).values(created_at=now - timedelta(days=4))
+    )
+    await db.execute(
+        update(Proposal)
+        .where(Proposal.id == fresh_reply)
+        .values(created_at=now - timedelta(days=2))
+    )
+    await db.execute(
+        update(Proposal).where(Proposal.id == follow).values(created_at=now - timedelta(days=8))
+    )
+    await db.execute(
+        update(Proposal)
+        .where(Proposal.id == decided)
+        .values(
+            status="approved",
+            created_at=now - timedelta(days=40),
+            updated_at=now - timedelta(days=31),
+        )
+    )
+    await db.execute(
+        update(Proposal).where(Proposal.id == chat).values(created_at=now - timedelta(days=20))
+    )
+    assert await run_prune_proposals(db, now) == 3
+    left = set(
+        await db.scalars(
+            select(Proposal.id).where(Proposal.id.in_([reply, fresh_reply, follow, decided, chat]))
+        )
+    )
+    assert left == {fresh_reply, chat}
+
+
+async def test_prune_deletes_dispute_evidence_past_its_due_date(db: AsyncSession) -> None:
+    payment_id = await db.scalar(select(Payment.id).where(Payment.business_id == BIZ).limit(1))
+    assert payment_id is not None
+    proposal_id = await propose(
+        db, [{"route": "POST /v1/notes", "body": {}}], subject=("payment", payment_id)
+    )
+    await db.execute(
+        update(Payment)
+        .where(Payment.id == payment_id)
+        .values(dispute_respond_by=clock.now() + timedelta(days=2))
+    )
+    assert await run_prune_proposals(db, clock.now()) == 0
+    assert await run_prune_proposals(db, clock.now() + timedelta(days=3)) == 1
+    assert await stored(db, proposal_id) is None
+
+
+async def test_moving_a_booking_and_adding_a_note_replay_on_the_same_key(
+    as_owner: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    client_id = await new_client(db)
+    body = {"parent_type": "client", "parent_id": client_id, "body": "Prefers mornings"}
+    headers = retry_key()
+    first = await as_owner.post("/v1/notes", json=body, headers=headers)
+    second = await as_owner.post("/v1/notes", json=body, headers=headers)
+    assert first.status_code == second.status_code == 201
+    assert first.json() == second.json()
+    assert await notes_on(db, client_id) == 1
+    assert await audits(db, first.json()["id"]) == [("note.create", OWNER_USER)]
+
+    booking_id = await db.scalar(
+        select(Booking.id).where(Booking.business_id == BIZ, Booking.status == "confirmed").limit(1)
+    )
+    assert booking_id is not None
+    patch = {"notify": False}
+    headers = retry_key()
+    once = await as_owner.patch(f"/v1/bookings/{booking_id}", json=patch, headers=headers)
+    twice = await as_owner.patch(f"/v1/bookings/{booking_id}", json=patch, headers=headers)
+    assert once.status_code == twice.status_code == 200, once.text
+    assert once.json() == twice.json()
+    reused = await as_owner.patch(
+        f"/v1/bookings/{booking_id}", json={"notify": True}, headers=headers
+    )
+    refused(reused, 422, "idempotency_key_reused")
+
+
+async def test_the_claim_lock_is_shared_through_redis(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = f"proposal:prp_{uuid4().hex}"
+    token = await get_locks().acquire(key, 120)
+    assert token is not None
+    assert await RedisLocks().acquire(key, 120) is None
+    await RedisLocks().release(key, "someone-elses-token")
+    assert await RedisLocks().acquire(key, 120) is None
+    await RedisLocks().release(key, token)
+    again = await RedisLocks().acquire(key, 120)
+    assert again is not None
+    await RedisLocks().release(key, again)
+
+    monkeypatch.setattr(get_settings(), "redis_url", "redis://127.0.0.1:1/0")
+    with pytest.raises(AppError) as refused_lock:
+        await RedisLocks().acquire(key, 120)
+    assert refused_lock.value.code == "locks_unavailable"
+    await RedisLocks().release(key, again)

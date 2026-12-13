@@ -124,6 +124,7 @@ from clientbridge.services.inventory import assert_parent_stock, sync_parent_sto
 from clientbridge.services.ledger import BUSINESS_CURRENCY
 from clientbridge.services.lines import allocate, apply_totals, worker_shares
 from clientbridge.services.notifications import Notifier, Outcome, queued_notifier
+from clientbridge.services.proposals import expire_for
 from clientbridge.services.tax import tax_for_amount, tax_within
 
 _log = logging.getLogger(__name__)
@@ -418,6 +419,7 @@ class PaymentService:
             await self.db.flush()
             await ledger.post_payment(self.db, payment)
             await _sync_parent(self.db, payment, self.gateway)
+            await expire_for(self.db, self.biz, "invoice", invoice.id)
             cmd.record("payment.record", entity_type="payment", entity_id=payment.id)
             if data.send_receipt:
                 await queued_notifier(
@@ -470,6 +472,7 @@ class PaymentService:
                 payment_method=pm_ref,
                 idempotency_key=idempotency_key,
             )
+            await expire_for(self.db, self.biz, "invoice", invoice.id)
             cmd.record("payment.intent", entity_type="payment", entity_id=payment.id)
             if data.send_receipt and payment.status == "succeeded":
                 await queued_notifier(
@@ -2649,6 +2652,7 @@ async def _close_dispute(
     payment = await _disputed_payment(db, data, account)
     if payment is None:
         return
+    await expire_for(db, payment.business_id, "payment", payment.id)
     if _inquiry(data):
         if payment.dispute_status is None:  # a closed inquiry no longer waits on the business
             payment.dispute_respond_by = None

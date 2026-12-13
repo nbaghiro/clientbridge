@@ -42,6 +42,7 @@ from clientbridge.services.payments import (
     run_retry_deferred_payments,
 )
 from clientbridge.services.plans import run_sync_plans, run_trial_reminders
+from clientbridge.services.proposals import run_prune_proposals
 from clientbridge.services.receipts import run_prune_receipts
 from clientbridge.services.reviews import run_google_operations, run_review_requests
 
@@ -151,6 +152,11 @@ async def prune_pending_files(ctx: Context) -> int:
         return await run_prune_pending_files(db, get_file_storage(), clock.now())
 
 
+async def prune_proposals(ctx: Context) -> int:
+    async with SessionLocal() as db:
+        return await run_prune_proposals(db, clock.now())
+
+
 async def sync_plans(ctx: Context) -> int:
     async with SessionLocal() as db:
         return await run_sync_plans(db, get_payment_gateway(), clock.now())
@@ -202,6 +208,7 @@ class WorkerSettings:
         cron(prune_devices, hour=3, minute=30),
         cron(prune_receipts, minute={10, 40}),
         cron(prune_pending_files, minute=20),
+        cron(prune_proposals, hour=4, minute=10),
         cron(reconcile_ledger, minute=45),
         cron(replay_missed_events, minute=27),
         cron(retry_deferred_payments, second=40),

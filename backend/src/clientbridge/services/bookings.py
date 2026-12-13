@@ -913,7 +913,9 @@ class BookingService:
             request=data,
         )
 
-    async def patch(self, booking_id: str, data: BookingPatch) -> BookingOut:
+    async def patch(
+        self, booking_id: str, data: BookingPatch, idempotency_key: str | None = None
+    ) -> BookingOut:
         """Apply the change and queue the notice the client is owed for it, if any."""
         booking = await self._booking(booking_id)
         self._assert_can_act_as(booking.staff_id)
@@ -1047,6 +1049,8 @@ class BookingService:
             action="booking.patch",
             run=run,
             response_model=BookingOut,
+            idempotency_key=idempotency_key,
+            request={"booking_id": booking_id, "data": data},
         )
 
     async def check(self, booking_id: str, data: BookingMove) -> BookingCheck:

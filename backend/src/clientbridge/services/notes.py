@@ -1,12 +1,13 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clientbridge.core.command import Command, run_command
 from clientbridge.core.deps import Principal, is_manager
 from clientbridge.core.errors import Forbidden, NotFound
 from clientbridge.core.ids import new_id
 from clientbridge.core.scoping import scoped
 from clientbridge.models.clients import Note, NoteParent, Subject
 from clientbridge.models.scheduling import Booking
-from clientbridge.schemas.notes import NoteCreate, NoteUpdate
+from clientbridge.schemas.notes import NoteCreate, NoteOut, NoteUpdate
 from clientbridge.services.clients import load_client
 
 
@@ -39,22 +40,34 @@ class NoteService:
             raise Forbidden("staff can change only the notes they wrote")
         return note
 
-    async def create(self, data: NoteCreate) -> Note:
+    async def create(self, data: NoteCreate, idempotency_key: str | None = None) -> NoteOut:
         await self._parent(data.parent_type, data.parent_id)
-        note = Note(
-            id=new_id("note"),
-            business_id=self.biz,
-            created_by=self.principal.user_id,
-            parent_type=data.parent_type,
-            parent_id=data.parent_id,
-            body=data.body.strip(),
-            pinned=data.pinned,
+
+        async def run(cmd: Command) -> NoteOut:
+            note = Note(
+                id=new_id("note"),
+                business_id=self.biz,
+                created_by=self.principal.user_id,
+                parent_type=data.parent_type,
+                parent_id=data.parent_id,
+                body=data.body.strip(),
+                pinned=data.pinned,
+            )
+            self.db.add(note)
+            await self.db.flush()
+            await self.db.refresh(note)
+            cmd.record("note.create", entity_type="note", entity_id=note.id)
+            return NoteOut.model_validate(note)
+
+        return await run_command(
+            self.db,
+            self.principal,
+            action="note.create",
+            run=run,
+            response_model=NoteOut,
+            idempotency_key=idempotency_key,
+            request=data,
         )
-        self.db.add(note)
-        await self.db.flush()
-        await self.db.refresh(note)
-        await self.db.commit()
-        return note
 
     async def update(self, note_id: str, data: NoteUpdate) -> Note:
         note = await self._own(note_id)
