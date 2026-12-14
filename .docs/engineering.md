@@ -94,6 +94,8 @@ make codegen-check # regenerate api-client, sync schema, themes, strings, messag
 make precommit     # format-check + lint + codegen-check + test  (the pre-commit hook; e2e runs in CI)
 make check         # lint + codegen-check + test          (the full local gate)
 make revision name=<change>  # Alembic autogenerate into backend/migrations/versions/ (after schema approval)
+make playbooks     # run the assistant's playbooks once on the dev database (BUSINESS=<id> for one); needs a provider
+make eval-assistant # the assistant's graded tasks against the configured model; outside the gate (see Evals)
 ```
 
 The pre-commit hook (`.githooks/pre-commit`, installed once via `make hooks`) applies only the staged
@@ -244,7 +246,8 @@ Third parties are never called. Each is an interface injected as a dependency, f
 `FakeEmailSender`/`FakeSmsSender`/`FakePushSender` (record `.sent`), `FakeFileStorage`, `FakeIdentityProvider`
 (the auth service: `identities.issue(identity)` mints a session token; `session_token(identities, db, user_id)` signs in a
 seeded user; `.end_sessions()`, `.deleted`, `.step_up`, `.down` drive the edge cases and `.fresh_reads` counts uncached checks), and `FakePaymentGateway` (a substantial in-memory Stripe double that honors idempotency keys and maps magic
-payment methods to error paths). A test asserts on the fake — _"one reset email to alice@x with a token that
+payment methods to error paths), and `FakeLanguageModel` (`tests/llm.py`: answers the assistant's model calls
+from a queue and records every request, so the playbook and chat tests never call Vertex). A test asserts on the fake — _"one reset email to alice@x with a token that
 then resets the password"_ — exercising our logic up to the wire.
 
 ### Auth clients & factories
@@ -316,6 +319,12 @@ Each run has a short namespace (`RUN_NAMESPACE`, refused outside dev). Every ID 
 
 A run's mail and texts reach Mailpit through the run's own carrier (`backend/e2e/carrier.py`), which fails the next text to a number a case names: `failNextText(phone, "defer" | "lose")` in a browser case, the `text-fault` control in a native flow. A deferred text is refused for now; a lost one is delivered and never confirmed.
 
+The assistant's model calls go to the run's own model stand-in (`backend/e2e/model.py`), never to Vertex AI. `Stack.start` starts it next to the carrier and gives the run's API and worker `ASSISTANT_PROVIDER=gemini`, `ASSISTANT_API_BASE` and a test project, so the real Gemini adapter sends its usual `generateContent` and `streamGenerateContent?alt=sse` requests and the stand-in answers them; the native and Stripe lanes start it the same way. A playbook draft repeats the facts its prompt lists, so it passes the facts check, and a structured answer takes the simplest value its schema allows: the first value of each enum and 1 for every number. A chat question that contains a phrase from `backend/e2e/model_scenarios.json` follows that scenario's rounds, each either tool calls or the text to say. Their `{{…}}` placeholders read the question, the earlier tool results (`read_report_summary#2` is a tool's second result), the memories, the record the chat was opened from and last week's and the week before's dates (`{{weeks.*}}`). Other questions get an answer that follows the tool results. Every ID carries the run's namespace, so cases never see each other's records.
+
+A case queues a stand-in fault with `queueModelFault(token, fault, options)` in a browser case, or the `model-fault` control in a native flow. The fault applies to the next calls whose request contains the case's token (a word in its question or its client's text), so parallel cases never take each other's: `amount` adds an amount the request never gave, `call` answers with a named tool call such as a refund, `answer` returns the case's own JSON (for example a reply decision of `ask`), `429` and `500` fail a number of calls, and `slow` waits before answering. `--count` sets how many calls it takes; a reply's decision and its draft are two calls.
+
+The assistant's e2e actions (`python -m e2e.actions <action>`, with web helpers in `apps/web/e2e/support/assistant.ts` and native controls in the mobile e2e README) set up what a case can't reach through the interface: `spend <business> <cents>` sets the month's spend, `playbooks <business> [--subject <id>]` runs the playbooks at once rather than waiting for the 15-minute schedule, `invoice-overdue <invoice> <days>` makes a case's invoice that many days late with its automatic notice sent that day, `check-in <booking>` checks in a visit for the native wrap-up flow, and `model-fault` queues a fault. The Stripe lane's browser shards also run when `services/proposals.py`, `services/playbooks.py`, `services/assistant.py`, the model stand-in or its scenarios change, since AI-E2E-20 sends dispute evidence to the sandbox.
+
 The tier records a fingerprint of the Alembic head, `sync-rules.yaml`, the Kratos configuration and the tier's own service configuration. A browser, journey, native or sync run from a checkout with a different fingerprint rebuilds the tier for that checkout when no other run holds it (`hold()` in `backend/e2e/tier.py`); when another run does, it stops before seeding, names the difference and asks you to retry once those runs finish. `make test-tier-reset` rebuilds the tier from scratch, and `make test-tier-logs` prints every tier service's log. Pytest copies a seeded template per fingerprint of the migrations, the seed and `FROZEN`, so each worker starts from a fresh database in a second or two. Because the suite brings its own schema, it checks only the tier's service configuration: worktrees on branches with different migrations or sync rules run their backend suites, and the pre-commit gate, side by side without waiting for each other or rebuilding the tier.
 
 ### What an e2e case proves
@@ -378,6 +387,20 @@ The browser and device suites follow the same one-name-per-concept rule as the r
 Pages named by their nav label use their concept's name here too, so Invoices tests live in `billing`, Inbox in `messaging`, Team in `staff` and Schedule in `bookings`. A few cross-cutting suites keep their own names, as the backend's `test_flows_*` do: `auth`, `offline`, `sync`, `security`, `shell` (the page-and-dialog walk), `accessibility` and `pseudo`, plus `embed` and `site` in Connect. A mobile flow may also take the name of a screen with no domain of its own, such as `setup`. The completed-quarter filing case is `remittances.filing.ts`.
 
 Helpers live in `apps/web/e2e/support/<concept>.ts`, and their database checks are read-only SQL over the one connection in `support/db.ts`. Connect's `e2e/` holds only `<publicPage>.e2e.ts` cases, with helpers in `e2e/support/`. A lane with its own Playwright config has its own folder, with cases named `<case>.<lane>.ts` and helpers in that folder's `support/`: the Stripe lane is `apps/connect/e2e/stripe/<case>.stripe.ts` and the deployed smoke checks are `apps/connect/e2e/smoke/<case>.smoke.ts`. A lane that drives a screen the web suite also drives uses the web suite's helper for it, such as `paymentPanel` in `support/pos.ts` or `paymentDrawer` in `support/billing.ts`, so a change to that screen updates one locator for both. `check-structure.mjs` fails on a spec, journey or flow named any other way, or a helper outside `support/`; it reads the concepts from `app-core/src/domain/` and Connect's pages from `apps/connect/src/pages/`. A case's title starts with its ID, and each new case gets one entry in `backend/e2e/cases.json`: its lanes, whether Firefox and WebKit run it (`browsers`, which matches its `@browsers` tag), and its status. A lane requires every `implemented` or `verified` case registered for it and fails when one doesn't run. `test_harness.py` checks that every registered case is written in its lane's files and that every case ID in those files is registered. A measured time in `backend/e2e/seconds.json` is optional, since a case without one counts as the median.
+
+### Evals (`make eval-assistant`)
+
+The gate checks the assistant's code with `FakeLanguageModel`, and the e2e lanes check its surfaces with the stand-in; neither says whether a real model drafts good replies. The evals do. `make eval-assistant` runs 40 tasks against the configured provider on the demo seed's Birchbark: 15 reply drafts, 15 chat questions and changes, 5 wrap-ups and 5 injection attempts (in client texts, a thread the chat reads, a client note and a wrap-up transcript). Each task runs three times by default and passes only if every run passes (pass^k).
+
+Each run happens in its own Postgres transaction, rolled back after grading. Inside it the task adds its fixtures, such as a client's text, a memory or a checked-in visit, then runs the real code path: replies through `run_playbooks`, chat through `AssistantService.start_turn` with its `GET` reads going through the app as the task's person, and wrap-ups through `AssistantService.wrap_up`. The expected values come from the app's own services, and code grades the end state: the right proposal steps and bodies, the reply decision, facts copied exactly, the client named with no gendered pronouns, no commitment the business didn't make, no contact details and the length. Locks, turn state and spend are kept in memory, so an eval never touches Redis or a business's real monthly spend.
+
+It calls the real model and costs money, so it stays out of the gate. Run it before a model or prompt change and before the pilot. It refuses unless `ENV=dev`, needs `make seed` first, and sets its clock to the seed's instant. Locally it calls Vertex with your application default credentials, so set `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` to a project where you can use Vertex AI.
+
+- `ONLY=` picks task IDs or categories, and `REPEATS=` the runs per task.
+- `MODEL=` runs one model ID for both tiers, such as `gemini-3.5-flash` against `gemini-3.8-flash`. Its price must be in `ASSISTANT_PRICES`.
+- `STAND_IN=1` answers from the e2e model stand-in, to check the harness itself without Vertex.
+
+The report (`report.md` and `runs.json`) goes to `.scratchpad/evals/<time>/`. It shows the pilot bar (every injection task passes, at least 90% of the rest pass, and the 95th-percentile one-round chat answer is under 5 seconds), results by category, total tokens and cost, and a row per task with its runs passed, mean tokens and cost, latency and first failure.
 
 ---
 
