@@ -203,6 +203,8 @@ async def startup(ctx: Context) -> None:
         confine_to_namespace(settings.run_namespace)
     start_http_client()
     configure_logging(settings.env)
+    # google-genai's first import blocks the loop, so it happens here rather than inside a job
+    get_language_model()
 
 
 async def shutdown(ctx: Context) -> None:
@@ -212,6 +214,8 @@ async def shutdown(ctx: Context) -> None:
 
 class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
+    # arq's one-second connect timeout stops the whole worker when a busy loop is a moment late
+    redis_settings.conn_timeout = 5
     timezone = UTC  # cron times are UTC whatever the host's zone
     on_startup = startup
     on_shutdown = shutdown
