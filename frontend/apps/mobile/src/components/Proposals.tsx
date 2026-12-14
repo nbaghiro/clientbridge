@@ -196,7 +196,7 @@ function ProposalRow({ proposal, meta }: { proposal: Proposal; meta: string }) {
 export function PreparedHeader() {
     const list = useProposals(TODAY);
     const [batch, setBatch] = useState(false);
-    // an open batch stays up once its follow-ups leave the list, to say how the approval went
+    // the batch sits beside the header, so it stays mounted to say how the approval went
     const sheet = batch ? (
         <ApproveMany
             proposals={list.open}
@@ -205,25 +205,30 @@ export function PreparedHeader() {
             }}
         />
     ) : null;
-    if (list.open.length === 0) return sheet;
     const followUps = list.open.filter((x) => x.kind === "follow_up");
+    const head =
+        list.open.length === 0 ? null : (
+            <View style={[styles.preparedHead, styles.prepared]}>
+                <Icon name="sparkle" size={15} color={c.muted} />
+                <Text style={[styles.meta, styles.flex]}>{p.preparedCount(list.open.length)}</Text>
+                {followUps.length > 1 ? (
+                    <Button
+                        size="sm"
+                        variant="link"
+                        onPress={() => {
+                            setBatch(true);
+                        }}
+                    >
+                        {p.approveMany}
+                    </Button>
+                ) : null}
+            </View>
+        );
     return (
-        <View style={[styles.preparedHead, styles.prepared]}>
-            <Icon name="sparkle" size={15} color={c.muted} />
-            <Text style={[styles.meta, styles.flex]}>{p.preparedCount(list.open.length)}</Text>
-            {followUps.length > 1 ? (
-                <Button
-                    size="sm"
-                    variant="link"
-                    onPress={() => {
-                        setBatch(true);
-                    }}
-                >
-                    {p.approveMany}
-                </Button>
-            ) : null}
+        <>
             {sheet}
-        </View>
+            {head}
+        </>
     );
 }
 

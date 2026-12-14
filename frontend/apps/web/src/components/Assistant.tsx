@@ -550,7 +550,7 @@ function ChatDrawer({ opening, onClose }: { opening: ChatOpening; onClose: () =>
                             {chat.error !== null ? (
                                 <Notice tone="danger">
                                     <span className="flex flex-wrap items-center gap-2">
-                                        {chat.error}
+                                        <span>{chat.error}</span>
                                         {chat.error === a.chat.connectionLost ? (
                                             <Button
                                                 size="sm"

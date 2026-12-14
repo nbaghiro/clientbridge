@@ -261,7 +261,7 @@ export function PreparedExtras() {
     const [batch, setBatch] = useState(false);
     const [showSnoozed, setShowSnoozed] = useState(false);
     const followUps = list.open.filter((p) => p.kind === "follow_up" && !p.started);
-    // an open batch stays up once its follow-ups leave the list, to say how the approval went
+    // the batch sits beside the extras, so it stays mounted to say how the approval went
     const dialog = batch ? (
         <ApproveFollowUps
             proposals={list.open}
@@ -270,58 +270,65 @@ export function PreparedExtras() {
             }}
         />
     ) : null;
-    if (followUps.length < 2 && list.snoozed.length === 0) return dialog;
-    return (
-        <div className="border-t border-line-soft">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-                {list.snoozed.length > 0 ? (
-                    <Button
-                        size="sm"
-                        variant="link"
-                        icon={showSnoozed ? "chevronUp" : "chevronDown"}
-                        onPress={() => {
-                            setShowSnoozed(!showSnoozed);
-                        }}
-                    >
-                        {strings.common.withCount(s.snoozed, list.snoozed.length)}
-                    </Button>
-                ) : (
-                    <span />
-                )}
-                {followUps.length >= 2 ? (
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        icon="check"
-                        onPress={() => {
-                            setBatch(true);
-                        }}
-                    >
-                        {s.approveMany}
-                    </Button>
+    const extras =
+        followUps.length < 2 && list.snoozed.length === 0 ? null : (
+            <div className="border-t border-line-soft">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                    {list.snoozed.length > 0 ? (
+                        <Button
+                            size="sm"
+                            variant="link"
+                            icon={showSnoozed ? "chevronUp" : "chevronDown"}
+                            onPress={() => {
+                                setShowSnoozed(!showSnoozed);
+                            }}
+                        >
+                            {strings.common.withCount(s.snoozed, list.snoozed.length)}
+                        </Button>
+                    ) : (
+                        <span />
+                    )}
+                    {followUps.length >= 2 ? (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            icon="check"
+                            onPress={() => {
+                                setBatch(true);
+                            }}
+                        >
+                            {s.approveMany}
+                        </Button>
+                    ) : null}
+                </div>
+                {showSnoozed ? (
+                    <div className="divide-y divide-line-soft border-t border-line-soft">
+                        {list.snoozed.map((p) => (
+                            <ListRow
+                                key={p.id}
+                                density="compact"
+                                leading={<IconBadge icon={p.icon} intent="neutral" size="sm" />}
+                                title={p.title}
+                                detail={p.snoozeLabel ?? undefined}
+                                meta={
+                                    <span className="text-xs font-medium text-accent">
+                                        {s.review}
+                                    </span>
+                                }
+                                onPress={() => {
+                                    shell.review(p.id);
+                                }}
+                            />
+                        ))}
+                    </div>
                 ) : null}
             </div>
-            {showSnoozed ? (
-                <div className="divide-y divide-line-soft border-t border-line-soft">
-                    {list.snoozed.map((p) => (
-                        <ListRow
-                            key={p.id}
-                            density="compact"
-                            leading={<IconBadge icon={p.icon} intent="neutral" size="sm" />}
-                            title={p.title}
-                            detail={p.snoozeLabel ?? undefined}
-                            meta={
-                                <span className="text-xs font-medium text-accent">{s.review}</span>
-                            }
-                            onPress={() => {
-                                shell.review(p.id);
-                            }}
-                        />
-                    ))}
-                </div>
-            ) : null}
+        );
+    return (
+        <>
             {dialog}
-        </div>
+            {extras}
+        </>
     );
 }
 
