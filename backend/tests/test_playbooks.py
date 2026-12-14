@@ -100,12 +100,15 @@ class Drafting:
         self.requests: list[Generation] = []
         self.drafts: list[Callable[[Generation], str]] = []
         self.failing = False
+        self.broken: str | None = None
         self.decided: list[str] = []
 
     async def generate(self, request: Generation) -> Generated:
         self.requests.append(request)
         if self.failing:
             raise ModelUnavailable("the model is unavailable, try again shortly")
+        if self.broken is not None and self.broken in text_of(request):
+            raise RuntimeError("a fault no playbook expects")
         if request.output_schema is not None:
             decided = {"decision": self.decision, "question": self.question}
             return says(self.decided.pop(0) if self.decided else json.dumps(decided))
@@ -584,6 +587,30 @@ async def test_each_business_gets_only_its_own_facts(
         assert mine != ("Quentin Other" in text)
 
 
+async def test_one_business_failing_leaves_the_rest_of_the_run_going(
+    db: AsyncSession, prepare: Prepare, model: Drafting, factory: Factory
+) -> None:
+    other = await factory.business(name="Other Studio")
+    await db.execute(update(Business).where(Business.id == other.id).values(assistant_enabled=True))
+    client = Client(
+        id=new_id("client"),
+        business_id=other.id,
+        name="Quentin Other",
+        phone=None,
+        tags=[],
+        custom_fields={},
+    )
+    db.add(client)
+    await db.flush()
+    theirs = await inbound(db, client.id, "Do you groom cats?", business_id=other.id)
+    first, last = sorted([(BIZ, "Birchbark"), (other.id, "Other Studio")])
+    model.broken = first[1]
+    await prepare()
+    assert await open_proposals(db, first[0]) == {}
+    expected = {theirs} if last[0] == other.id else {*SEED_THREADS, SEED_FOLLOW_UP, SEED_DISPUTE}
+    assert set(await open_proposals(db, last[0])) == expected
+
+
 async def test_the_worker_runs_playbooks_every_15_minutes_and_on_demand() -> None:
     (job,) = [
         job
@@ -601,7 +628,7 @@ async def test_the_owner_turns_the_assistant_on_and_a_run_starts(
     await db.execute(update(Business).where(Business.id == BIZ).values(assistant_enabled=False))
     res = ok(await as_owner.patch("/v1/business", json={"assistant_enabled": True}))
     assert res.json()["assistant_enabled"] is True
-    assert jobs.enqueued.count(PLAYBOOKS_JOB) == 1
+    assert jobs.calls == [(PLAYBOOKS_JOB, f"playbooks:{BIZ}", (BIZ, None))]
     audit = await db.scalar(
         select(Audit).where(Audit.business_id == BIZ, Audit.action == "business.assistant_enabled")
     )
@@ -645,33 +672,62 @@ async def test_a_client_text_starts_a_run(
     db: AsyncSession, api: httpx.AsyncClient, jobs: FakeJobs
 ) -> None:
     phone = unique_phone()
-    await new_client(db, phone=phone)
+    client_id = await new_client(db, phone=phone)
     ok(await text_in(api, {"From": phone, "Body": "Can I move my visit?", "MessageSid": "SM_pb_1"}))
-    assert PLAYBOOKS_JOB in jobs.enqueued
-    jobs.enqueued.clear()
+    thread = await db.scalar(select(Thread.id).where(Thread.client_id == client_id))
+    assert thread is not None
+    started = (
+        PLAYBOOKS_JOB,
+        f"playbooks:{BIZ}:{thread}",
+        (BIZ, thread),
+    )
+    assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == [started]
+    jobs.calls.clear()
     ok(
         await text_in(
             api, {"From": unique_phone(), "Body": "Who is this?", "MessageSid": "SM_pb_2"}
         )
     )
-    assert PLAYBOOKS_JOB not in jobs.enqueued
+    await db.execute(update(Business).where(Business.id == BIZ).values(assistant_enabled=False))
+    ok(await text_in(api, {"From": phone, "Body": "Hello again", "MessageSid": "SM_pb_3"}))
+    assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == []
 
 
-async def test_a_dispute_event_starts_a_run(api: httpx.AsyncClient, jobs: FakeJobs) -> None:
-    event = {
-        "id": "evt_playbooks_dispute",
-        "type": "charge.dispute.updated",
-        "data": {
-            "object": {
-                "id": "du_playbooks",
-                "payment_intent": "pi_unknown_playbooks",
-                "amount": 1000,
-                "status": "needs_response",
-            }
-        },
-    }
-    ok(await api.post("/webhooks/stripe", content=json.dumps(event), headers=STRIPE))
-    assert PLAYBOOKS_JOB in jobs.enqueued
+async def test_a_dispute_event_starts_a_run_for_its_payment(
+    db: AsyncSession, api: httpx.AsyncClient, jobs: FakeJobs
+) -> None:
+    payment = await db.get(Payment, SEED_DISPUTE)
+    assert payment is not None and payment.provider_ref is not None
+
+    def dispute(event_id: str, intent: str) -> str:
+        found: dict[str, object] = {
+            "id": f"du_{event_id}",
+            "payment_intent": intent,
+            "amount": 1000,
+            "status": "needs_response",
+        }
+        return json.dumps(
+            {"id": event_id, "type": "charge.dispute.updated", "data": {"object": found}}
+        )
+
+    ok(
+        await api.post(
+            "/webhooks/stripe", content=dispute("evt_pb_1", payment.provider_ref), headers=STRIPE
+        )
+    )
+    started = (
+        PLAYBOOKS_JOB,
+        f"playbooks:{BIZ}:{payment.id}",
+        (BIZ, payment.id),
+    )
+    assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == [started]
+    jobs.calls.clear()
+    ok(
+        await api.post(
+            "/webhooks/stripe", content=dispute("evt_pb_2", "pi_unknown"), headers=STRIPE
+        )
+    )
+    assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == []
 
 
 async def test_dispute_evidence_draws_on_the_invoice_and_the_visit(

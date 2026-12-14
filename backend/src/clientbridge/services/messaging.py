@@ -344,12 +344,12 @@ async def process_inbound_sms(
     body: str,
     message_sid: str,
     attachments: int = 0,
-) -> bool:
-    """Route a signed inbound SMS only within its number's business; True if a client wrote."""
+) -> Message | None:
+    """Route a signed inbound SMS within its number's business; the client's message, if any."""
     event_id = f"twilio_{message_sid}"
     seen = (await db.execute(select(Webhook.id).where(Webhook.id == event_id))).scalar_one_or_none()
     if seen is not None:
-        return False
+        return None
     number = e164(from_phone)
     destination = e164(to_phone)
     business_id = (
@@ -367,6 +367,7 @@ async def process_inbound_sms(
             number,
             stop=keyword in STOP_WORDS,
         )
+    message: Message | None = None
     if client is not None:
         thread = await open_thread(db, client.business_id, client.id)
         business = await db.get(Business, client.business_id)
@@ -406,8 +407,8 @@ async def process_inbound_sms(
         await db.rollback()
         if not is_duplicate(exc):  # only a redelivery race may be dropped; anything else must retry
             raise
-        return False
-    return client is not None
+        return None
+    return message
 
 
 async def run_due_broadcasts(

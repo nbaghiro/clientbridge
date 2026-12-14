@@ -20,9 +20,11 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator
 from sqlalchemy import and_, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
+from clientbridge.core.command import lost_key_race, remember, replay
 from clientbridge.core.config import get_settings
 from clientbridge.core.db import Sessions, transaction
 from clientbridge.core.deps import Principal, assert_can_act_as, assert_role, is_manager
@@ -145,6 +147,7 @@ MAX_ROUNDS = 10
 TURN_SECONDS = 45.0
 # longer than a turn's 45 seconds, so a lock outlives only a turn whose process died
 TURN_LOCK_SECONDS = 60
+WRAP_UP_SCOPE = "assistant.wrap_up"
 TURN_TOKENS = 400_000
 CHAT_TOKENS = 2048
 SUMMARY_TOKENS = 1024
@@ -1453,11 +1456,14 @@ class AssistantService:
         task.add_done_callback(_RUNNING.discard)
         return _drained(queue)
 
-    async def wrap_up(self, data: WrapUpIn) -> ConversationOut:
+    async def wrap_up(self, data: WrapUpIn, idempotency_key: str) -> ConversationOut:
         """What a member said after a checked-in visit, as one card in a new conversation."""
         business = await assert_assistant_on(self.db, self.biz)
         if self.chat.model is None:
             raise ModelUnavailable("no language model is configured")
+        wrapped = await self._wrapped_before(data, idempotency_key)
+        if wrapped is not None:
+            return wrapped
         visit = await self._checked_in(data.booking_id)
         locale = locale_for(business=business)
         deadline = time.monotonic() + TURN_SECONDS
@@ -1519,7 +1525,17 @@ class AssistantService:
             steps.append(ProposalStep(route="POST /v1/messages", body=_body(sent)))
         if not steps:
             raise Unprocessable("the wrap-up asked for nothing to do", code="wrap_up_empty")
-        return await self._wrapped(visit, data.transcript, draft.summary, steps, locale, business)
+        return await self._wrapped(
+            visit, data, idempotency_key, draft.summary, steps, locale, business
+        )
+
+    async def _wrapped_before(self, data: WrapUpIn, key: str) -> ConversationOut | None:
+        """The conversation a retry of the same wrap-up made the first time."""
+        prior = await replay(self.db, self.biz, WRAP_UP_SCOPE, key, data)
+        await self.db.commit()
+        if prior is None:
+            return None
+        return await self.get(str(prior["conversation_id"]))
 
     async def _checked_in(self, booking_id: str) -> _Visit:
         """The visit, once checked in, for owners, admins and the member doing it."""
@@ -1659,7 +1675,8 @@ class AssistantService:
     async def _wrapped(
         self,
         visit: _Visit,
-        transcript: str,
+        data: WrapUpIn,
+        key: str,
         summary: str,
         steps: Sequence[ProposalStep],
         locale: str,
@@ -1678,7 +1695,7 @@ class AssistantService:
         turns: list[Json] = [
             {
                 "kind": "question",
-                "text": transcript,
+                "text": data.transcript,
                 "at": clock.now().isoformat(),
                 "record": {"type": "booking", "id": booking.id},
                 "linked": linked,
@@ -1691,28 +1708,43 @@ class AssistantService:
             },
             {"kind": "done", "status": "awaiting_approval"},
         ]
-        async with transaction(self.db):
-            self.db.add(
-                Conversation(
-                    id=conversation_id,
-                    business_id=self.biz,
-                    user_id=self.principal.user_id,
-                    turns=turns,
+        try:
+            async with transaction(self.db):
+                self.db.add(
+                    Conversation(
+                        id=conversation_id,
+                        business_id=self.biz,
+                        user_id=self.principal.user_id,
+                        turns=turns,
+                    )
                 )
-            )
-            await self.db.flush()
-            self.db.add(
-                Proposal(
-                    id=proposal_id,
-                    business_id=self.biz,
-                    subject_type="booking",
-                    subject_id=booking.id,
-                    conversation_id=conversation_id,
-                    status="open",
-                    steps=[step.model_dump() for step in steps],
+                await self.db.flush()
+                self.db.add(
+                    Proposal(
+                        id=proposal_id,
+                        business_id=self.biz,
+                        subject_type="booking",
+                        subject_id=booking.id,
+                        conversation_id=conversation_id,
+                        status="open",
+                        steps=[step.model_dump() for step in steps],
+                    )
                 )
-            )
-            await self.db.flush()
+                remember(
+                    self.db,
+                    self.biz,
+                    WRAP_UP_SCOPE,
+                    key,
+                    data,
+                    {"conversation_id": conversation_id},
+                )
+                await self.db.flush()
+        except IntegrityError as exc:
+            # a retry sent while this one was still drafting saved its card first
+            prior = await self._wrapped_before(data, key) if lost_key_race(exc) else None
+            if prior is None:
+                raise
+            return prior
         return await self.get(conversation_id)
 
     async def _own(self, conversation_id: str) -> Conversation:
@@ -1797,7 +1829,7 @@ class AssistantService:
     ) -> None:
         status: TurnStatus = "failed"
         try:
-            status = await self._loop(conversation_id, opening, setting, queue.put_nowait)
+            status = await self._loop(conversation_id, opening, setting, queue.put_nowait, token)
         except SpendLimitReached:
             status = "spend_limit"
         except ModelUnavailable as error:
@@ -1823,6 +1855,7 @@ class AssistantService:
         opening: JsonObject,
         setting: _Setting,
         emit: Callable[[TurnEvent], None],
+        token: str,
     ) -> TurnStatus:
         chat = self.chat
         deadline = time.monotonic() + TURN_SECONDS
@@ -1832,6 +1865,8 @@ class AssistantService:
         loaded: list[str] = []
         used = 0
         for _ in range(MAX_ROUNDS):
+            # the lock then lapses only when the process running the turn dies
+            await chat.turns.renew(conversation_id, token, TURN_LOCK_SECONDS)
             if await chat.turns.stopping(conversation_id):
                 return "stopped"
             if time.monotonic() >= deadline or used >= TURN_TOKENS:
@@ -1862,7 +1897,9 @@ class AssistantService:
             writes = [call for call in calls if self._writes(call.name)]
             for call in reads:
                 emit(ToolStartedEvent(call_id=call.id, name=call.name))
-            outcomes = await asyncio.gather(*(self._read(conversation_id, c) for c in reads))
+            outcomes = await asyncio.gather(
+                *(self._read(conversation_id, c, deadline) for c in reads)
+            )
             stopped = any(outcome is None for outcome in outcomes)
             results: list[Json] = []
             for call, outcome in zip(reads, outcomes, strict=True):
@@ -1959,12 +1996,22 @@ class AssistantService:
         chat = self.chat
         return AssistantTools(db, self.principal, chat.registry, chat.caller, chat.gateway)
 
-    async def _read(self, conversation_id: str, call: ToolCall) -> ToolOutcome | None:
+    async def _read(
+        self, conversation_id: str, call: ToolCall, deadline: float
+    ) -> ToolOutcome | None:
         """A read on a session of its own, so the reads of one answer run side by side."""
         if await self.chat.turns.stopping(conversation_id):
             return None
-        async with self.chat.sessions() as db:
-            return await self._tools(db).run(call.name, call.arguments, conversation_id)
+
+        async def run() -> ToolOutcome:
+            async with self.chat.sessions() as db:
+                return await self._tools(db).run(call.name, call.arguments, conversation_id)
+
+        try:
+            return await asyncio.wait_for(run(), max(deadline - time.monotonic(), 0))
+        except TimeoutError:
+            content: JsonObject = {"error": "timed_out", "message": "the read ran past the turn"}
+            return ToolOutcome(content=content, refused=True)
 
     async def _propose(self, conversation_id: str, writes: Sequence[ToolCall]) -> ToolOutcome:
         async with self.chat.sessions() as db:

@@ -24,6 +24,7 @@ from clientbridge.core.locale import (
     locale_for,
 )
 from clientbridge.core.scoping import scoped
+from clientbridge.integrations.jobs import Jobs
 from clientbridge.integrations.llm import (
     Generated,
     Generation,
@@ -178,23 +179,40 @@ async def run_playbooks(
     """Prepare replies, follow-ups and dispute evidence for each business that has it on."""
     if model is None:
         return 0
-    stmt = select(Business).where(Business.assistant_enabled.is_(True), serving(now))
+    stmt = select(Business.id).where(Business.assistant_enabled.is_(True), serving(now))
     if business_id is not None:
         stmt = stmt.where(Business.id == business_id)
-    businesses = list((await db.scalars(stmt.order_by(Business.id))).all())
+    ids = list((await db.scalars(stmt.order_by(Business.id))).all())
     made = 0
-    for business in businesses:
-        if not assistant_offered(business.id):
+    for biz in ids:
+        business = await db.get(Business, biz, populate_existing=True)
+        if business is None or not assistant_offered(biz):
             continue
         runner = Playbook(db, model, spend, locks, business, now, subject_id)
         try:
             await runner.run()
         except SpendLimitReached:
-            _log.info("playbooks stopped at the spend limit", extra={"business": business.id})
+            _log.info("playbooks stopped at the spend limit", extra={"business": biz})
         except ModelUnavailable:
-            _log.warning("playbooks could not read the spend", extra={"business": business.id})
+            _log.warning("playbooks could not read the spend", extra={"business": biz})
+        except Exception:
+            # one business's failure must not stop the run for every business after it
+            _log.exception("playbooks failed for a business", extra={"business": biz})
+            await db.rollback()
         made += runner.made
     return made
+
+
+async def start_playbooks(
+    db: AsyncSession, jobs: Jobs, business_id: str, subject_id: str | None = None
+) -> None:
+    """Queue a run for one business, or one of its subjects, when it has the assistant on."""
+    business = await db.get(Business, business_id)
+    if business is None or not business.assistant_enabled or not assistant_offered(business_id):
+        return
+    # one job per subject, so a text on another thread isn't absorbed by a run already queued
+    job_id = f"playbooks:{business_id}" + ("" if subject_id is None else f":{subject_id}")
+    await jobs.enqueue(PLAYBOOKS_JOB, business_id, subject_id, job_id=job_id)
 
 
 class Playbook:

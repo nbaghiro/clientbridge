@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import StreamingResponse
 
 from clientbridge.core.db import Sessions, get_sessions
@@ -121,8 +121,12 @@ async def stop_turn(conversation_id: str, service: AssistantDep) -> None:
     status_code=201,
     dependencies=[Depends(assistant_turn_rate_limit)],
 )
-async def wrap_up(body: WrapUpIn, service: AssistantDep) -> ConversationOut:
-    return await service.wrap_up(body)
+async def wrap_up(
+    body: WrapUpIn,
+    service: AssistantDep,
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8)],
+) -> ConversationOut:
+    return await service.wrap_up(body, idempotency_key)
 
 
 @router.get("/spend", response_model=SpendOut)

@@ -25,7 +25,7 @@ type Request = BaseModel | Mapping[str, object]
 _RACED_UNIQUES = ("ux_entries_ref_leg", "ux_inventory_line_reason", "uq_clients_business_phone")
 
 
-def _lost_key_race(exc: IntegrityError) -> bool:
+def lost_key_race(exc: IntegrityError) -> bool:
     return "uq_idempotency_scope_key" in str(exc.orig)
 
 
@@ -194,7 +194,7 @@ async def run_command[T: BaseModel](
                 )
         return result
     except IntegrityError as exc:
-        if _lost_key_race(exc):
+        if lost_key_race(exc):
             replayed = await prior()
             if replayed is not None:
                 return replayed

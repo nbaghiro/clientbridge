@@ -12,17 +12,20 @@ _log = logging.getLogger(__name__)
 
 
 class Jobs(Protocol):
-    async def enqueue(self, name: str) -> None: ...
+    async def enqueue(
+        self, name: str, *arguments: str | None, job_id: str | None = None
+    ) -> None: ...
 
 
 class ArqJobs:
-    async def enqueue(self, name: str) -> None:
+    async def enqueue(self, name: str, *arguments: str | None, job_id: str | None = None) -> None:
+        """Start a job now; a job with the same id still queued or running absorbs this one."""
         settings = RedisSettings.from_dsn(get_settings().redis_url)
         settings.conn_timeout, settings.conn_retries = 2, 0
         try:
             pool = await create_pool(settings)
             try:
-                await pool.enqueue_job(name)
+                await pool.enqueue_job(name, *arguments, _job_id=job_id)
             finally:
                 await pool.aclose()
         except (RedisError, OSError):

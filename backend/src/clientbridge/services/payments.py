@@ -2170,11 +2170,11 @@ async def process_stripe_event(
     gateway: PaymentGateway,
     payload: bytes,
     signature: str,
-) -> str:
+) -> GatewayEvent:
     """Verify, dedupe and apply a Stripe webhook, queueing its client notice in the same commit."""
     event = gateway.verify_webhook(payload, signature)
     await apply_stripe_event(db, gateway, event)
-    return event.type
+    return event
 
 
 async def apply_stripe_event(
@@ -2813,8 +2813,13 @@ async def _refresh_account(
     await db.flush()
 
 
+async def disputed_payment(db: AsyncSession, event: GatewayEvent) -> Payment | None:
+    """The payment a dispute event is about, read without a lock once the event is applied."""
+    return await _disputed_payment(db, event.data, event.account, lock=False)
+
+
 async def _disputed_payment(
-    db: AsyncSession, data: dict[str, object], account: str | None = None
+    db: AsyncSession, data: dict[str, object], account: str | None = None, *, lock: bool = True
 ) -> Payment | None:
     intent = data.get("payment_intent")
     if not isinstance(intent, str):
@@ -2822,14 +2827,10 @@ async def _disputed_payment(
     owner = await _business_for_account(db, account)
     if account is not None and owner is None:
         return None
-    return (
-        await db.execute(
-            _stripe_payments(owner)
-            .where(Payment.provider_ref == intent, Payment.kind != "refund")
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    stmt = _stripe_payments(owner).where(Payment.provider_ref == intent, Payment.kind != "refund")
+    if lock:
+        stmt = stmt.with_for_update()
+    return (await db.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
 
 
 async def _dispatch(

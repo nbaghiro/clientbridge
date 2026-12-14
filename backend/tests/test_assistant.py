@@ -60,7 +60,12 @@ from clientbridge.services.assistant import (
     tool_registry,
 )
 from clientbridge.services.bookings import BookingService
-from clientbridge.services.proposals import AppRouteCaller, run_prune_proposals
+from clientbridge.services.proposals import (
+    AppRouteCaller,
+    Called,
+    get_route_caller,
+    run_prune_proposals,
+)
 from tests.conftest import (
     BIZ,
     OWNER_USER,
@@ -97,6 +102,7 @@ class FakeTurnState:
     def __init__(self) -> None:
         self.held: dict[str, str] = {}
         self.stops: set[str] = set()
+        self.renewed: list[str] = []
 
     async def begin(self, conversation_id: str, seconds: int) -> str | None:
         if conversation_id in self.held:
@@ -104,6 +110,10 @@ class FakeTurnState:
         self.held[conversation_id] = uuid4().hex
         self.stops.discard(conversation_id)
         return self.held[conversation_id]
+
+    async def renew(self, conversation_id: str, token: str, seconds: int) -> None:
+        if self.held.get(conversation_id) == token:
+            self.renewed.append(conversation_id)
 
     async def end(self, conversation_id: str, token: str) -> None:
         if self.held.get(conversation_id) == token:
@@ -392,6 +402,44 @@ async def test_the_time_limit_cancels_a_slow_answer(
     assert time.monotonic() - started < 2.0
     # the deadline went to the adapter too, so its own retries stop there
     assert slow.asked[0].deadline is not None
+
+
+class SlowRoutes:
+    """A route that answers long after the turn should have ended, the way a slow report does."""
+
+    def __init__(self) -> None:
+        self.called: list[str] = []
+
+    async def call(
+        self, method: str, path: str, body: dict[str, object], idempotency_key: str
+    ) -> Called:
+        self.called.append(path)
+        await asyncio.sleep(5.0)
+        return Called(status=200, body={})
+
+
+async def test_a_slow_read_is_cut_off_at_the_deadline_and_the_lock_is_kept(
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    model: FakeLanguageModel,
+    turns: FakeTurnState,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    routes = SlowRoutes()
+    app.dependency_overrides[get_route_caller] = lambda: routes
+    monkeypatch.setattr("clientbridge.services.assistant.TURN_SECONDS", 0.5)
+    tools = tool_registry(app.router).tools.values()
+    name = next(t.name for t in tools if (t.route or "").startswith("GET ") and not t.path_params)
+    model.queue(calls(name), says("never asked"))
+    started = time.monotonic()
+    events = await ask(as_owner, conversation, "Read the slow report")
+    assert time.monotonic() - started < 2.0
+    assert len(routes.called) == 1
+    (finished,) = [event for event in events if event["type"] == "tool_finished"]
+    assert finished["refused"] is True and finished["error"] == "timed_out"
+    assert done(events) == "round_limit"
+    assert len(model.requests) == 1
+    assert turns.renewed == [conversation] * 2 and conversation not in turns.held
 
 
 async def test_the_spend_limit_stops_the_turn_before_any_call(
@@ -899,11 +947,12 @@ async def wrap(
     booking_id: str,
     transcript: str = COOPER_SAID,
     headers: dict[str, str] | None = None,
+    key: str | None = None,
 ) -> httpx.Response:
     return await api.post(
         "/v1/assistant/wrap-up",
         json={"booking_id": booking_id, "transcript": transcript},
-        headers=headers,
+        headers={"Idempotency-Key": key or uuid4().hex, **(headers or {})},
     )
 
 
@@ -984,6 +1033,31 @@ async def test_a_wrap_up_is_one_card_whose_steps_apply_once_approved(
     assert [sent.body for sent in sms.sent] == [steps[3]["body"]["body"]]
     texts = await db.scalars(select(Message).where(Message.direction == "out"))
     assert steps[3]["body"]["body"] in [text.body for text in texts]
+
+
+async def test_a_repeated_wrap_up_returns_its_first_conversation_and_card(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    booking_id, _ = await visit(db)
+    model.queue(reading(), says("Rufus did great today. See you soon!"))
+    first = await wrap(as_owner, booking_id, key="wrap-up-retry")
+    assert first.status_code == 201, first.text
+    again = await wrap(as_owner, booking_id, key="wrap-up-retry")
+    assert again.status_code == 201, again.text
+    assert again.json() == first.json()
+    assert len(model.requests) == 2
+    cards = await db.scalars(
+        select(Proposal).where(Proposal.business_id == BIZ, Proposal.subject_id == booking_id)
+    )
+    assert [card.conversation_id for card in cards] == [first.json()["id"]]
+
+    other = await wrap(as_owner, booking_id, "Something else entirely", key="wrap-up-retry")
+    refused(other, 422, "idempotency_key_reused")
+    unkeyed = await as_owner.post(
+        "/v1/assistant/wrap-up", json={"booking_id": booking_id, "transcript": COOPER_SAID}
+    )
+    assert unkeyed.status_code == 422, unkeyed.text
+    assert len(model.requests) == 2
 
 
 async def test_the_next_visit_is_the_open_time_nearest_the_visits_time_of_day(

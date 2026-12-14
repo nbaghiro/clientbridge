@@ -20398,7 +20398,8 @@ export interface operations {
     wrap_up_v1_assistant_wrap_up_post: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
+                "Idempotency-Key": string;
                 "x-business-id"?: string;
                 "x-expected-user"?: string;
                 "x-session-token"?: string;

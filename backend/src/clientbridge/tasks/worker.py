@@ -167,6 +167,21 @@ async def prepare_playbooks(ctx: Context) -> int:
         )
 
 
+async def prepare_playbooks_now(
+    ctx: Context, business_id: str | None, subject_id: str | None = None
+) -> int:
+    async with SessionLocal() as db:
+        return await run_playbooks(
+            db,
+            get_language_model(),
+            get_spend_store(),
+            get_locks(),
+            clock.now(),
+            business_id=business_id,
+            subject_id=subject_id,
+        )
+
+
 async def sync_plans(ctx: Context) -> int:
     async with SessionLocal() as db:
         return await run_sync_plans(db, get_payment_gateway(), clock.now())
@@ -206,7 +221,7 @@ class WorkerSettings:
     # requests enqueue these to start now rather than at the next tick; no result is kept
     functions: ClassVar[list[object]] = [
         func(send_deliveries, name=DELIVERIES_JOB, keep_result=0),
-        func(prepare_playbooks, name=PLAYBOOKS_JOB, keep_result=0),
+        func(prepare_playbooks_now, name=PLAYBOOKS_JOB, keep_result=0),
     ]
     cron_jobs: ClassVar[list[object]] = [
         cron(send_deliveries, second=15),

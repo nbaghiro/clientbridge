@@ -273,9 +273,11 @@ class FakeJobs:
         self.db, self.email, self.sms, self.push = db, email, sms, push
         self.work = work
         self.enqueued: list[str] = []
+        self.calls: list[tuple[str, str | None, tuple[str | None, ...]]] = []
 
-    async def enqueue(self, name: str) -> None:
+    async def enqueue(self, name: str, *arguments: str | None, job_id: str | None = None) -> None:
         self.enqueued.append(name)
+        self.calls.append((name, job_id, arguments))
         if self.work and name == DELIVERIES_JOB:
             await run_deliveries(self.db, self.email, self.sms, self.push)
 

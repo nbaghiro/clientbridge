@@ -10,12 +10,17 @@ _END = (
     "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('DEL', KEYS[1], KEYS[2]) end; "
     "return 0"
 )
+_RENEW = (
+    "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('EXPIRE', KEYS[1], ARGV[2]) end; "
+    "return 0"
+)
 # long enough for the loop to see it, short enough that a stop never outlives its turn
 _STOP_SECONDS = 120
 
 
 class TurnState(Protocol):
     async def begin(self, conversation_id: str, seconds: int) -> str | None: ...
+    async def renew(self, conversation_id: str, token: str, seconds: int) -> None: ...
     async def end(self, conversation_id: str, token: str) -> None: ...
     async def running(self, conversation_id: str) -> bool: ...
     async def stop(self, conversation_id: str) -> None: ...
@@ -45,6 +50,10 @@ class RedisTurnState:
             return None
         await self._command("DEL", _stop(conversation_id))
         return token
+
+    async def renew(self, conversation_id: str, token: str, seconds: int) -> None:
+        """Extend the turn's lock, only while this turn still holds it."""
+        await self._command("EVAL", _RENEW, 1, _lock(conversation_id), token, seconds)
 
     async def end(self, conversation_id: str, token: str) -> None:
         try:
