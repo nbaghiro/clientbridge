@@ -30,7 +30,7 @@ import {
     useProposalReview,
     useStepNames,
 } from "./proposals";
-import { useSyncStatus } from "./sync";
+import { useOnline } from "./sync";
 
 type Schemas = import("@clientbridge/api-client").components["schemas"];
 export type TurnEvent = Schemas["TurnEvents"];
@@ -211,7 +211,7 @@ export function useMemories(
     businessId: string | null,
 ): Memories {
     const m = strings.assistant.memories;
-    const offline = !useSyncStatus().connected;
+    const offline = !useOnline();
     const rows = useQuery<{ id: string; parent_type: string; parent_id: string; body: string }>(
         MEMORIES_SQL,
     ).data;
@@ -634,7 +634,7 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
     const t = strings.assistant.chat;
     const zone = useBusinessZone();
     const names = useStepNames();
-    const offline = !useSyncStatus().connected;
+    const offline = !useOnline();
     const record = options.record ?? null;
     const [raw, setRaw] = useState<RawEntry[]>([]);
     const [conversationId, setConversationId] = useState<string | null>(
@@ -650,6 +650,9 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
     const resumed = useRef(new Set<string>());
     const busy = useRef(false);
     const controller = useRef<AbortController | null>(null);
+    // a Stop pressed before the server has begun the turn is sent once it has
+    const begun = useRef(false);
+    const stopAsked = useRef(false);
     useEffect(
         () => () => {
             controller.current?.abort();
@@ -675,6 +678,12 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
         throw new Error("the turn is still running");
     };
 
+    const sendStop = (id: string): void => {
+        api.post(`/v1/assistant/conversations/${id}/stop`, {}).catch(() => {
+            setStopping(false);
+        });
+    };
+
     const turn = async (body: Record<string, unknown>): Promise<void> => {
         let id = current.current;
         if (id === null) {
@@ -691,6 +700,8 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
             signal: abort.signal,
         });
         if (!res.ok) throw await turnRefusal(res);
+        begun.current = true;
+        if (stopAsked.current) sendStop(id);
         let finished = false;
         if (res.body !== null) {
             try {
@@ -710,6 +721,8 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
     const go = (body: Record<string, unknown>): void => {
         if (busy.current) return;
         busy.current = true;
+        begun.current = false;
+        stopAsked.current = false;
         setRunning(true);
         setError(null);
         turn(body)
@@ -777,12 +790,11 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
         running,
         stopping,
         stop: () => {
-            const id = current.current;
-            if (id === null || !running) return;
+            if (!running || stopAsked.current) return;
+            stopAsked.current = true;
             setStopping(true);
-            api.post(`/v1/assistant/conversations/${id}/stop`, {}).catch(() => {
-                setStopping(false);
-            });
+            const id = current.current;
+            if (id !== null && begun.current) sendStop(id);
         },
         approve: (proposalId, text) => {
             const draft = draftOf(proposalId);
@@ -929,7 +941,7 @@ export function useWrapUp(
     const t = strings.assistant.wrapUp;
     const zone = useBusinessZone();
     const names = useStepNames();
-    const offline = !useSyncStatus().connected;
+    const offline = !useOnline();
     const visit = useQuery<WrapUpVisit>(WRAP_UP_VISIT_SQL, [bookingId]).data[0];
     const [transcript, setTranscript] = useState("");
     const [out, setOut] = useState<ProposalOut | null>(null);

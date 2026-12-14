@@ -58,7 +58,7 @@ vi.mock("../datetime", async (importOriginal) => ({
 
 vi.mock("./sync", async (importOriginal) => ({
     ...(await importOriginal<typeof import("./sync")>()),
-    useSyncStatus: () => ({ connected }),
+    useOnline: () => connected,
 }));
 
 const reply = (body = "Yes, we have Saturday at 10.") =>

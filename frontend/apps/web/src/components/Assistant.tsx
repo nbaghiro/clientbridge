@@ -67,25 +67,25 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         <AssistantContext.Provider value={shell}>
             <AssistantAvailableContext.Provider value={assistant.available}>
                 {children}
+                {chat !== null && assistant.available ? (
+                    <ChatDrawer
+                        key={chat.key}
+                        opening={chat}
+                        onClose={() => {
+                            setChat(null);
+                        }}
+                    />
+                ) : null}
+                {review !== null && assistant.available ? (
+                    <ProposalDrawer
+                        key={review}
+                        proposalId={review}
+                        onClose={() => {
+                            setReview(null);
+                        }}
+                    />
+                ) : null}
             </AssistantAvailableContext.Provider>
-            {chat !== null && assistant.available ? (
-                <ChatDrawer
-                    key={chat.key}
-                    opening={chat}
-                    onClose={() => {
-                        setChat(null);
-                    }}
-                />
-            ) : null}
-            {review !== null && assistant.available ? (
-                <ProposalDrawer
-                    key={review}
-                    proposalId={review}
-                    onClose={() => {
-                        setReview(null);
-                    }}
-                />
-            ) : null}
         </AssistantContext.Provider>
     );
 }

@@ -20,7 +20,7 @@ import { strings } from "../strings";
 import type { ChangeCardProps, ChangeStep, Intent } from "../ui";
 import { subjectNetSql } from "./ledger";
 import type { ShellTarget } from "./navigation";
-import { useSyncStatus } from "./sync";
+import { useOnline } from "./sync";
 
 type Schemas = import("@clientbridge/api-client").components["schemas"];
 export type ProposalOut = Schemas["ProposalOut"];
@@ -706,7 +706,7 @@ export function runFailure(out: ProposalOut): string | null {
 /** The review drawer and sheet: edit the draft or answer the question, then approve, dismiss or snooze. */
 export function useProposalReview(api: ApiLike, proposal: Proposal | null): ProposalReview {
     const zone = useBusinessZone();
-    const offline = !useSyncStatus().connected;
+    const offline = !useOnline();
     const [text, setText] = useState<string | null>(null);
     const [outcome, setOutcome] = useState<ProposalReview["outcome"]>(null);
     const [result, setResult] = useState<ProposalOut | null>(null);
@@ -802,7 +802,7 @@ export function approvalSummary(results: readonly ApprovalOut[]): string {
 
 /** Approving several follow-ups at once; a second press while one runs does nothing. */
 export function useApproveMany(api: ApiLike, proposals: readonly Proposal[]): ApproveMany {
-    const offline = !useSyncStatus().connected;
+    const offline = !useOnline();
     const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
     const [summary, setSummary] = useState<string | null>(null);
     const { busy, error, run } = useAsyncAction();

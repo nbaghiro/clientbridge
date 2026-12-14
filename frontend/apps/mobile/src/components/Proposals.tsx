@@ -196,7 +196,16 @@ function ProposalRow({ proposal, meta }: { proposal: Proposal; meta: string }) {
 export function PreparedHeader() {
     const list = useProposals(TODAY);
     const [batch, setBatch] = useState(false);
-    if (list.open.length === 0) return null;
+    // an open batch stays up once its follow-ups leave the list, to say how the approval went
+    const sheet = batch ? (
+        <ApproveMany
+            proposals={list.open}
+            onClose={() => {
+                setBatch(false);
+            }}
+        />
+    ) : null;
+    if (list.open.length === 0) return sheet;
     const followUps = list.open.filter((x) => x.kind === "follow_up");
     return (
         <View style={[styles.preparedHead, styles.prepared]}>
@@ -213,14 +222,7 @@ export function PreparedHeader() {
                     {p.approveMany}
                 </Button>
             ) : null}
-            {batch ? (
-                <ApproveMany
-                    proposals={list.open}
-                    onClose={() => {
-                        setBatch(false);
-                    }}
-                />
-            ) : null}
+            {sheet}
         </View>
     );
 }

@@ -261,7 +261,16 @@ export function PreparedExtras() {
     const [batch, setBatch] = useState(false);
     const [showSnoozed, setShowSnoozed] = useState(false);
     const followUps = list.open.filter((p) => p.kind === "follow_up" && !p.started);
-    if (followUps.length < 2 && list.snoozed.length === 0) return null;
+    // an open batch stays up once its follow-ups leave the list, to say how the approval went
+    const dialog = batch ? (
+        <ApproveFollowUps
+            proposals={list.open}
+            onClose={() => {
+                setBatch(false);
+            }}
+        />
+    ) : null;
+    if (followUps.length < 2 && list.snoozed.length === 0) return dialog;
     return (
         <div className="border-t border-line-soft">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
@@ -311,14 +320,7 @@ export function PreparedExtras() {
                     ))}
                 </div>
             ) : null}
-            {batch ? (
-                <ApproveFollowUps
-                    proposals={list.open}
-                    onClose={() => {
-                        setBatch(false);
-                    }}
-                />
-            ) : null}
+            {dialog}
         </div>
     );
 }

@@ -140,6 +140,32 @@ export function useSyncStatus(): SyncStatus {
     return useSyncExternalStore(subscribe, () => db.currentStatus);
 }
 
+function subscribeNetwork(changed: () => void): () => void {
+    if (typeof globalThis.addEventListener !== "function") return () => undefined;
+    globalThis.addEventListener("online", changed);
+    globalThis.addEventListener("offline", changed);
+    return () => {
+        globalThis.removeEventListener("online", changed);
+        globalThis.removeEventListener("offline", changed);
+    };
+}
+
+// a browser knows its network is gone at once, a sync stream may not; React Native has no onLine
+function networkDown(): boolean {
+    return (
+        typeof navigator !== "undefined" &&
+        typeof navigator.onLine === "boolean" &&
+        !navigator.onLine
+    );
+}
+
+/** Whether a request can reach the server now: sync is connected and the device has a network. */
+export function useOnline(): boolean {
+    const connected = useSyncStatus().connected;
+    const down = useSyncExternalStore(subscribeNetwork, networkDown);
+    return connected && !down;
+}
+
 /** `useLoad` for replica reads: still loading until this device has finished its first sync. */
 export function useReplicaLoad(sources: LoadSource[], empty: boolean): Load {
     const synced = useSyncStatus().hasSynced ?? false;

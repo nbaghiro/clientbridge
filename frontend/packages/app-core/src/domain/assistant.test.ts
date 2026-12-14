@@ -46,7 +46,7 @@ vi.mock("../datetime", async (importOriginal) => ({
 
 vi.mock("./sync", async (importOriginal) => ({
     ...(await importOriginal<typeof import("./sync")>()),
-    useSyncStatus: () => ({ connected }),
+    useOnline: () => connected,
 }));
 
 const encoder = new TextEncoder();
@@ -686,6 +686,36 @@ describe("the chat", () => {
             kind: "notice",
             text: strings.assistant.chat.stopped,
         });
+    });
+
+    it("sends a Stop pressed before the turn began once the server has begun it", async () => {
+        let begin: (response: Response) => void = () => undefined;
+        const stream = vi.fn().mockReturnValue(
+            new Promise<Response>((resolve) => {
+                begin = resolve;
+            }),
+        );
+        const post = vi.fn().mockResolvedValue({ id: "cnv_1" });
+        const api = { post, get: vi.fn() } as unknown as ApiLike;
+        const { result } = renderHook(() => useChat(api, stream));
+        act(() => {
+            result.current.ask("A long question");
+        });
+        await waitFor(() => {
+            expect(stream).toHaveBeenCalledTimes(1);
+        });
+        act(() => {
+            result.current.stop();
+        });
+        expect(result.current.stopping).toBe(true);
+        expect(post).not.toHaveBeenCalledWith("/v1/assistant/conversations/cnv_1/stop", {});
+        act(() => {
+            begin(ok(body([sse({ type: "done", conversation_id: "cnv_1", status: "stopped" })]))());
+        });
+        await waitFor(() => {
+            expect(result.current.running).toBe(false);
+        });
+        expect(post).toHaveBeenCalledWith("/v1/assistant/conversations/cnv_1/stop", {});
     });
 
     it("lists past conversations and deletes one", async () => {

@@ -14,6 +14,7 @@ import {
     replicaStorage,
     syncNotice,
     syncProblem,
+    useOnline,
     useSyncStatus,
     holdJoinedBusiness,
     useJoinedBusiness,
@@ -185,6 +186,32 @@ describe("useSyncStatus", () => {
             createElement(PowerSyncContext.Provider, { value: db }, children);
         const { result } = renderHook(() => useSyncStatus().hasSynced, { wrapper });
         expect(result.current).toBe(true);
+    });
+});
+
+describe("useOnline", () => {
+    it("goes offline when the browser loses its network, though the sync stream still looks connected", () => {
+        const db = {
+            currentStatus: { connected: true },
+            registerListener: () => () => undefined,
+        } as unknown as CommonPowerSyncDatabase;
+        const wrapper = ({ children }: { children: ReactNode }) =>
+            createElement(PowerSyncContext.Provider, { value: db }, children);
+        let online = true;
+        const onLine = vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+        const { result } = renderHook(() => useOnline(), { wrapper });
+        expect(result.current).toBe(true);
+        act(() => {
+            online = false;
+            dispatchEvent(new Event("offline"));
+        });
+        expect(result.current).toBe(false);
+        act(() => {
+            online = true;
+            dispatchEvent(new Event("online"));
+        });
+        expect(result.current).toBe(true);
+        onLine.mockRestore();
     });
 });
 
