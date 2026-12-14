@@ -16607,6 +16607,50 @@
     "proposals.step.other": {
         "message": "Make a change in the app"
     },
+    "proposals.edit": {
+        "message": "Edit"
+    },
+    "proposals.dismiss": {
+        "message": "Dismiss"
+    },
+    "proposals.snooze": {
+        "message": "Snooze"
+    },
+    "proposals.snoozed": {
+        "message": "Snoozed"
+    },
+    "proposals.draftLabel": {
+        "message": "Text to send"
+    },
+    "proposals.answerLabel": {
+        "message": "Your answer"
+    },
+    "proposals.sourcesTitle": {
+        "message": "Prepared from"
+    },
+    "proposals.approveMany": {
+        "message": "Approve follow-ups"
+    },
+    "proposals.approveManyBody": {
+        "message": "Each client gets the invoice reminder with its payment link, the same text as the Remind button sends."
+    },
+    "proposals.selectAll": {
+        "message": "Select all"
+    },
+    "proposals.suggestedReply": {
+        "message": "Suggested reply"
+    },
+    "proposals.useReply": {
+        "message": "Use reply"
+    },
+    "proposals.approvedTitle": {
+        "message": "Approved changes"
+    },
+    "proposals.preparedCount": {
+        "message": "{n, number} prepared by the assistant",
+        "args": ["n"],
+        "description": "Under Today's Needs you heading: how many of the items the assistant prepared."
+    },
     "assistant.settings.spend": {
         "message": "{spent} of {limit} used this month",
         "args": ["spent", "limit"],
@@ -16821,6 +16865,113 @@
     },
     "assistant.history.deleteError": {
         "message": "Couldn't delete that conversation. Please try again."
+    },
+    "assistant.title": {
+        "message": "Assistant"
+    },
+    "assistant.askAboutThis": {
+        "message": "Ask about this"
+    },
+    "assistant.askTitle": {
+        "message": "Ask the assistant"
+    },
+    "assistant.chat.intro": {
+        "message": "Ask about your clients, visits, invoices and schedule. When you ask for a change, it comes back as a card for you to approve."
+    },
+    "assistant.chat.loading": {
+        "message": "Working on it…"
+    },
+    "assistant.chat.aboutRecord": {
+        "message": "About the record you opened it from"
+    },
+    "assistant.chat.reconnect": {
+        "message": "Reconnect"
+    },
+    "assistant.chat.send": {
+        "message": "Ask"
+    },
+    "assistant.chat.stop": {
+        "message": "Stop"
+    },
+    "assistant.chat.stopping": {
+        "message": "Stopping…"
+    },
+    "assistant.chat.newConversation": {
+        "message": "New conversation"
+    },
+    "assistant.tabs.chat": {
+        "message": "Chat"
+    },
+    "assistant.tabs.history": {
+        "message": "Past conversations"
+    },
+    "assistant.tabs.memories": {
+        "message": "Memories"
+    },
+    "assistant.history.empty": {
+        "message": "No past conversations yet."
+    },
+    "assistant.history.kept": {
+        "message": "Conversations are kept for 30 days."
+    },
+    "assistant.history.deleteLabel": {
+        "message": "Delete {title}",
+        "args": ["title"],
+        "description": "The delete button's accessible name for one past conversation, named by its first question."
+    },
+    "assistant.memories.businessTitle": {
+        "message": "For the whole team"
+    },
+    "assistant.memories.businessHint": {
+        "message": "The assistant reads these before every answer and draft. Keep client details out of them."
+    },
+    "assistant.memories.businessHintStaff": {
+        "message": "The assistant reads these before every answer and draft. Owners and admins can change them."
+    },
+    "assistant.memories.personalTitle": {
+        "message": "Just for you"
+    },
+    "assistant.memories.personalHint": {
+        "message": "Only you and the assistant see these."
+    },
+    "assistant.memories.none": {
+        "message": "Nothing saved yet."
+    },
+    "assistant.memories.newLabel": {
+        "message": "New memory"
+    },
+    "assistant.memories.businessExample": {
+        "message": "We don't book on Sundays."
+    },
+    "assistant.memories.personalExample": {
+        "message": "Keep my replies short."
+    },
+    "assistant.memories.add": {
+        "message": "Add"
+    },
+    "assistant.memories.save": {
+        "message": "Save"
+    },
+    "assistant.memories.editLabel": {
+        "message": "Edit memory"
+    },
+    "assistant.memories.deleteLabel": {
+        "message": "Delete memory"
+    },
+    "assistant.settings.title": {
+        "message": "Assistant"
+    },
+    "assistant.settings.subtitle": {
+        "message": "Prepares replies, follow-ups and dispute evidence for you to approve, and answers questions from ⌘K and records."
+    },
+    "assistant.settings.switchLabel": {
+        "message": "Turn on the assistant"
+    },
+    "assistant.settings.switchHint": {
+        "message": "You can turn it off at any time. Turning it off stops new work from being prepared."
+    },
+    "assistant.settings.ownerOnly": {
+        "message": "Only the business owner can turn the assistant on or off."
     },
     "assistant.wrapUp.offline": {
         "message": "Wrapping up needs a connection. Try again when you're back online."

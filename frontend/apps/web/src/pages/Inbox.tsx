@@ -39,6 +39,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { SuggestedReply } from "../components/Proposals";
 import { ContextPanel, ThreadDetails } from "../components/ThreadDetails";
 import { Loaded } from "../components/Loaded";
 import { useWide } from "../components/ScheduleGrid";
@@ -306,6 +307,9 @@ function Conversation({
                 <NewThread clientId={clientId} sent={sent} blocked={composer.smsBlocked} />
             ) : (
                 <Thread thread={thread} details={details} onDetails={onDetails} wide={wide} />
+            )}
+            {thread === null || composer.smsBlocked ? null : (
+                <SuggestedReply threadId={thread.id} onUse={composer.setBody} />
             )}
             <Composer composer={composer} />
         </section>

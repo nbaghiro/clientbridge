@@ -7,6 +7,7 @@ import {
     type SearchKind,
     type Viewer,
     highlight,
+    looksLikeAsk,
     strings,
     useGlobalSearch,
     formatList,
@@ -23,7 +24,9 @@ import {
     StatusPill,
 } from "@clientbridge/ui";
 
+import { useAssistantShell } from "../lib/assistant";
 import { useOpenLink } from "../lib/links";
+import { AskRows } from "./Assistant";
 
 const GO_ICON: Record<DestinationKey, IconName> = {
     today: "today",
@@ -135,6 +138,13 @@ export function CommandPalette({
         disabled: k.count === 0,
     }));
     const q = search.q.trim();
+    const assistant = useAssistantShell();
+    const asking = assistant.available && looksLikeAsk(q);
+    const ask = (question: string): void => {
+        search.remember(search.q);
+        onClose();
+        assistant.ask({ question });
+    };
 
     return (
         <Modal onClose={onClose} size="lg" framed={false}>
@@ -150,7 +160,10 @@ export function CommandPalette({
                         if (k === "down") search.move(1);
                         if (k === "up") search.move(-1);
                         if (k === "escape") onClose();
-                        if (k === "enter") open(search.flat[search.active]);
+                        if (k === "enter") {
+                            if (asking) ask(q);
+                            else open(search.flat[search.active]);
+                        }
                     }}
                     trailing={
                         <kbd className="rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-[11px] text-muted">
@@ -248,52 +261,61 @@ export function CommandPalette({
                                     />
                                 ))}
                             </section>
+                            <AskRows query="" active={false} onAsk={ask} />
                         </>
                     ) : search.total === 0 ? (
                         <>
+                            {asking ? <AskRows query={q} active onAsk={ask} /> : null}
                             <Empty icon="search" message={s.noResults(q)} body={s.noResultsHint} />
                             {search.flat.map((hit) => (
                                 <HitRow
                                     key={hit.id}
                                     hit={hit}
                                     q={search.q}
-                                    active
+                                    active={!asking}
                                     onPress={() => {
                                         open(hit);
                                     }}
                                 />
                             ))}
+                            {asking ? null : <AskRows query={q} active={false} onAsk={ask} />}
                         </>
                     ) : (
-                        search.groups.map((g) => (
-                            <section key={g.kind}>
-                                <div className="flex items-center justify-between pr-3">
-                                    <SectionTitle>{g.label}</SectionTitle>
-                                    {g.total > g.hits.length ? (
-                                        <Button
-                                            size="sm"
-                                            variant="link"
+                        <>
+                            {asking ? <AskRows query={q} active onAsk={ask} /> : null}
+                            {search.groups.map((g) => (
+                                <section key={g.kind}>
+                                    <div className="flex items-center justify-between pr-3">
+                                        <SectionTitle>{g.label}</SectionTitle>
+                                        {g.total > g.hits.length ? (
+                                            <Button
+                                                size="sm"
+                                                variant="link"
+                                                onPress={() => {
+                                                    search.setScope(g.kind);
+                                                }}
+                                            >
+                                                {s.seeAll(g.total)}
+                                            </Button>
+                                        ) : null}
+                                    </div>
+                                    {g.hits.map((hit) => (
+                                        <HitRow
+                                            key={hit.id}
+                                            hit={hit}
+                                            q={search.q}
+                                            active={
+                                                !asking && search.flat[search.active]?.id === hit.id
+                                            }
                                             onPress={() => {
-                                                search.setScope(g.kind);
+                                                open(hit);
                                             }}
-                                        >
-                                            {s.seeAll(g.total)}
-                                        </Button>
-                                    ) : null}
-                                </div>
-                                {g.hits.map((hit) => (
-                                    <HitRow
-                                        key={hit.id}
-                                        hit={hit}
-                                        q={search.q}
-                                        active={search.flat[search.active]?.id === hit.id}
-                                        onPress={() => {
-                                            open(hit);
-                                        }}
-                                    />
-                                ))}
-                            </section>
-                        ))
+                                        />
+                                    ))}
+                                </section>
+                            ))}
+                            {asking ? null : <AskRows query={q} active={false} onAsk={ask} />}
+                        </>
                     )}
                 </div>
                 <div className="flex items-center gap-4 whitespace-nowrap border-t border-line-soft bg-bg/60 px-4 py-2 text-[11px] text-muted">

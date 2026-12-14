@@ -5504,6 +5504,20 @@ interface Strings {
             readonly changeVisit: string;
             readonly other: string;
         };
+        readonly edit: string;
+        readonly dismiss: string;
+        readonly snooze: string;
+        readonly snoozed: string;
+        readonly draftLabel: string;
+        readonly answerLabel: string;
+        readonly sourcesTitle: string;
+        readonly approveMany: string;
+        readonly approveManyBody: string;
+        readonly selectAll: string;
+        readonly suggestedReply: string;
+        readonly useReply: string;
+        readonly approvedTitle: string;
+        readonly preparedCount: (n: number) => string;
     };
     readonly assistant: {
         readonly settings: {
@@ -5515,6 +5529,11 @@ interface Strings {
             readonly aboutWhere: string;
             readonly aboutKept: string;
             readonly aboutApproval: string;
+            readonly title: string;
+            readonly subtitle: string;
+            readonly switchLabel: string;
+            readonly switchHint: string;
+            readonly ownerOnly: string;
         };
         readonly memories: {
             readonly count: (n: number, max: number) => string;
@@ -5523,6 +5542,19 @@ interface Strings {
             readonly offline: string;
             readonly saveError: string;
             readonly deleteError: string;
+            readonly businessTitle: string;
+            readonly businessHint: string;
+            readonly businessHintStaff: string;
+            readonly personalTitle: string;
+            readonly personalHint: string;
+            readonly none: string;
+            readonly newLabel: string;
+            readonly businessExample: string;
+            readonly personalExample: string;
+            readonly add: string;
+            readonly save: string;
+            readonly editLabel: string;
+            readonly deleteLabel: string;
         };
         readonly chat: {
             readonly writtenByAssistant: string;
@@ -5535,6 +5567,14 @@ interface Strings {
             readonly connectionLost: string;
             readonly offline: string;
             readonly loadError: string;
+            readonly intro: string;
+            readonly loading: string;
+            readonly aboutRecord: string;
+            readonly reconnect: string;
+            readonly send: string;
+            readonly stop: string;
+            readonly stopping: string;
+            readonly newConversation: string;
         };
         readonly tools: {
             readonly clients: string;
@@ -5586,6 +5626,17 @@ interface Strings {
             readonly untitled: string;
             readonly loadError: string;
             readonly deleteError: string;
+            readonly empty: string;
+            readonly kept: string;
+            readonly deleteLabel: (title: string) => string;
+        };
+        readonly title: string;
+        readonly askAboutThis: string;
+        readonly askTitle: string;
+        readonly tabs: {
+            readonly chat: string;
+            readonly history: string;
+            readonly memories: string;
         } & Labels;
         readonly wrapUp: { readonly offline: string; readonly failed: string } & Labels;
     };

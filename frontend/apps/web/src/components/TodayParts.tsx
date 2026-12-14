@@ -39,8 +39,10 @@ import {
 import { Fragment } from "react";
 
 import { api, apiBaseUrl } from "../lib/api";
+import { useAssistantShell } from "../lib/assistant";
 import { useViewer } from "../lib/auth";
 import { useOpenLink } from "../lib/links";
+import { PreparedExtras } from "./Proposals";
 
 const t = strings.today;
 
@@ -343,7 +345,7 @@ export function SchedulePanel({
 
 export function AttentionPanel({
     title,
-    items,
+    items: all,
     actions,
     loading,
     empty,
@@ -355,10 +357,14 @@ export function AttentionPanel({
     empty: string;
 }) {
     const openLink = useOpenLink();
+    const assistant = useAssistantShell();
+    const items = assistant.available ? all : all.filter((a) => a.proposalId === null);
+    const prepared = items.filter((a) => a.proposalId !== null).length;
     return (
         <Panel
             flush
             title={title}
+            subtitle={prepared > 0 ? strings.proposals.preparedCount(prepared) : undefined}
             actions={items.length > 0 ? <Badge label={items.length} variant="count" /> : undefined}
         >
             {loading ? (
@@ -377,7 +383,8 @@ export function AttentionPanel({
                                 detail={a.detail}
                                 density="compact"
                                 onPress={() => {
-                                    if (a.act === "send") actions.send(a);
+                                    if (a.proposalId !== null) assistant.review(a.proposalId);
+                                    else if (a.act === "send") actions.send(a);
                                     else openLink(a.target, a.refId);
                                 }}
                                 meta={
@@ -396,6 +403,7 @@ export function AttentionPanel({
                     })}
                 </div>
             )}
+            {loading ? null : <PreparedExtras />}
         </Panel>
     );
 }

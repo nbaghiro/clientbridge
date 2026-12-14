@@ -15401,6 +15401,48 @@
     "proposals.step.other": {
         "message": "[Ṁåķé å çĥåñĝé îñ ţĥé åþþ one two]"
     },
+    "proposals.edit": {
+        "message": "[Éðîţ one]"
+    },
+    "proposals.dismiss": {
+        "message": "[Đîšɱîšš one]"
+    },
+    "proposals.snooze": {
+        "message": "[Šñööžé one]"
+    },
+    "proposals.snoozed": {
+        "message": "[Šñööžéð one]"
+    },
+    "proposals.draftLabel": {
+        "message": "[Ţéẋţ ţö šéñð one two]"
+    },
+    "proposals.answerLabel": {
+        "message": "[Ýöûŕ åñšŵéŕ one two]"
+    },
+    "proposals.sourcesTitle": {
+        "message": "[Þŕéþåŕéð ƒŕöɱ one two]"
+    },
+    "proposals.approveMany": {
+        "message": "[Åþþŕöṽé ƒöļļöŵ-ûþš one two]"
+    },
+    "proposals.approveManyBody": {
+        "message": "[Éåçĥ çļîéñţ ĝéţš ţĥé îñṽöîçé ŕéɱîñðéŕ ŵîţĥ îţš þåýɱéñţ ļîñķ, ţĥé šåɱé ţéẋţ åš ţĥé Ŕéɱîñð ƀûţţöñ šéñðš. one two three four five six seven]"
+    },
+    "proposals.selectAll": {
+        "message": "[Šéļéçţ åļļ one two]"
+    },
+    "proposals.suggestedReply": {
+        "message": "[Šûĝĝéšţéð ŕéþļý one two]"
+    },
+    "proposals.useReply": {
+        "message": "[Ûšé ŕéþļý one]"
+    },
+    "proposals.approvedTitle": {
+        "message": "[Åþþŕöṽéð çĥåñĝéš one two]"
+    },
+    "proposals.preparedCount": {
+        "message": "[{n, number} þŕéþåŕéð ƀý ţĥé åššîšţåñţ one two three]"
+    },
     "assistant.settings.spend": {
         "message": "[{spent} öƒ {limit} ûšéð ţĥîš ɱöñţĥ one two]"
     },
@@ -15601,6 +15643,111 @@
     },
     "assistant.history.deleteError": {
         "message": "[Çöûļðñ'ţ ðéļéţé ţĥåţ çöñṽéŕšåţîöñ. Þļéåšé ţŕý åĝåîñ. one two three four]"
+    },
+    "assistant.title": {
+        "message": "[Åššîšţåñţ one two]"
+    },
+    "assistant.askAboutThis": {
+        "message": "[Åšķ åƀöûţ ţĥîš one two]"
+    },
+    "assistant.askTitle": {
+        "message": "[Åšķ ţĥé åššîšţåñţ one two]"
+    },
+    "assistant.chat.intro": {
+        "message": "[Åšķ åƀöûţ ýöûŕ çļîéñţš, ṽîšîţš, îñṽöîçéš åñð šçĥéðûļé. Ŵĥéñ ýöû åšķ ƒöŕ å çĥåñĝé, îţ çöɱéš ƀåçķ åš å çåŕð ƒöŕ ýöû ţö åþþŕöṽé. one two three four five six seven eight]"
+    },
+    "assistant.chat.loading": {
+        "message": "[Ŵöŕķîñĝ öñ îţ… one two]"
+    },
+    "assistant.chat.aboutRecord": {
+        "message": "[Åƀöûţ ţĥé ŕéçöŕð ýöû öþéñéð îţ ƒŕöɱ one two three]"
+    },
+    "assistant.chat.reconnect": {
+        "message": "[Ŕéçöññéçţ one two]"
+    },
+    "assistant.chat.send": {
+        "message": "[Åšķ one]"
+    },
+    "assistant.chat.stop": {
+        "message": "[Šţöþ one]"
+    },
+    "assistant.chat.stopping": {
+        "message": "[Šţöþþîñĝ… one]"
+    },
+    "assistant.chat.newConversation": {
+        "message": "[Ñéŵ çöñṽéŕšåţîöñ one two]"
+    },
+    "assistant.tabs.chat": {
+        "message": "[Çĥåţ one]"
+    },
+    "assistant.tabs.history": {
+        "message": "[Þåšţ çöñṽéŕšåţîöñš one two]"
+    },
+    "assistant.tabs.memories": {
+        "message": "[Ṁéɱöŕîéš one]"
+    },
+    "assistant.history.empty": {
+        "message": "[Ñö þåšţ çöñṽéŕšåţîöñš ýéţ. one two three]"
+    },
+    "assistant.history.kept": {
+        "message": "[Çöñṽéŕšåţîöñš åŕé ķéþţ ƒöŕ 30 ðåýš. one two three]"
+    },
+    "assistant.history.deleteLabel": {
+        "message": "[Đéļéţé {title} one]"
+    },
+    "assistant.memories.businessTitle": {
+        "message": "[Ƒöŕ ţĥé ŵĥöļé ţéåɱ one two]"
+    },
+    "assistant.memories.businessHint": {
+        "message": "[Ţĥé åššîšţåñţ ŕéåðš ţĥéšé ƀéƒöŕé éṽéŕý åñšŵéŕ åñð ðŕåƒţ. Ķééþ çļîéñţ ðéţåîļš öûţ öƒ ţĥéɱ. one two three four five six]"
+    },
+    "assistant.memories.businessHintStaff": {
+        "message": "[Ţĥé åššîšţåñţ ŕéåðš ţĥéšé ƀéƒöŕé éṽéŕý åñšŵéŕ åñð ðŕåƒţ. Öŵñéŕš åñð åðɱîñš çåñ çĥåñĝé ţĥéɱ. one two three four five six]"
+    },
+    "assistant.memories.personalTitle": {
+        "message": "[Ĵûšţ ƒöŕ ýöû one two]"
+    },
+    "assistant.memories.personalHint": {
+        "message": "[Öñļý ýöû åñð ţĥé åššîšţåñţ šéé ţĥéšé. one two three]"
+    },
+    "assistant.memories.none": {
+        "message": "[Ñöţĥîñĝ šåṽéð ýéţ. one two]"
+    },
+    "assistant.memories.newLabel": {
+        "message": "[Ñéŵ ɱéɱöŕý one two]"
+    },
+    "assistant.memories.businessExample": {
+        "message": "[Ŵé ðöñ'ţ ƀööķ öñ Šûñðåýš. one two]"
+    },
+    "assistant.memories.personalExample": {
+        "message": "[Ķééþ ɱý ŕéþļîéš šĥöŕţ. one two]"
+    },
+    "assistant.memories.add": {
+        "message": "[Åðð one]"
+    },
+    "assistant.memories.save": {
+        "message": "[Šåṽé one]"
+    },
+    "assistant.memories.editLabel": {
+        "message": "[Éðîţ ɱéɱöŕý one two]"
+    },
+    "assistant.memories.deleteLabel": {
+        "message": "[Đéļéţé ɱéɱöŕý one two]"
+    },
+    "assistant.settings.title": {
+        "message": "[Åššîšţåñţ one two]"
+    },
+    "assistant.settings.subtitle": {
+        "message": "[Þŕéþåŕéš ŕéþļîéš, ƒöļļöŵ-ûþš åñð ðîšþûţé éṽîðéñçé ƒöŕ ýöû ţö åþþŕöṽé, åñð åñšŵéŕš ǫûéšţîöñš ƒŕöɱ ⌘Ķ åñð ŕéçöŕðš. one two three four five six seven]"
+    },
+    "assistant.settings.switchLabel": {
+        "message": "[Ţûŕñ öñ ţĥé åššîšţåñţ one two]"
+    },
+    "assistant.settings.switchHint": {
+        "message": "[Ýöû çåñ ţûŕñ îţ öƒƒ åţ åñý ţîɱé. Ţûŕñîñĝ îţ öƒƒ šţöþš ñéŵ ŵöŕķ ƒŕöɱ ƀéîñĝ þŕéþåŕéð. one two three four five]"
+    },
+    "assistant.settings.ownerOnly": {
+        "message": "[Öñļý ţĥé ƀûšîñéšš öŵñéŕ çåñ ţûŕñ ţĥé åššîšţåñţ öñ öŕ öƒƒ. one two three four]"
     },
     "assistant.wrapUp.offline": {
         "message": "[Ŵŕåþþîñĝ ûþ ñééðš å çöññéçţîöñ. Ţŕý åĝåîñ ŵĥéñ ýöû'ŕé ƀåçķ öñļîñé. one two three four five]"
