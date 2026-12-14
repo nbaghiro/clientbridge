@@ -128,6 +128,10 @@ onFlowComplete:
                 optional: true
           - eraseText: 600
 - assertNotVisible: ${output.draftTail}
+# the empty field is the third thing named after the text it sends, after the action and the label
+- tapOn:
+      text: "Text Cora Lindqvist"
+      index: 2
 - inputText: ${output.editedText}
 # the sheet's title puts the keyboard away, which covers the sheet's buttons on Android
 - tapOn:
