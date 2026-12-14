@@ -1,8 +1,10 @@
 import { clippedText, englishCopy } from "@clientbridge/config/e2e/pseudo";
 import { expect, test } from "@playwright/test";
 
+import { assistantBusiness, runPlaybooks } from "./support/assistant";
+import { clientTexts, draftOf, newClient, prepared } from "./support/proposals";
 import { clientMessageCopy } from "./support/pseudo";
-import { demoId, runEmail } from "@clientbridge/config/e2e/run";
+import { demoId, runEmail, runPort } from "@clientbridge/config/e2e/run";
 
 const AMELIE = demoId("cl_amelie");
 const PAGES = [
@@ -46,5 +48,76 @@ test("key pages read every text from the en-XA catalog", async ({ page }) => {
     await page.locator("main button.block").first().click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await record("/payments/invoices, an invoice");
+    expect(found).toEqual({});
+});
+
+test("the assistant's review drawer, chat with a change card and settings read every text from the en-XA catalog", async ({
+    page,
+    context,
+    request,
+}) => {
+    test.setTimeout(360_000);
+    // the business is opened in English on the default build; the session cookie serves both ports
+    const english = await context.newPage();
+    await english.goto(`http://localhost:${String(runPort("WEB_E2E_PORT"))}/`);
+    const business = await assistantBusiness(english, request);
+    const client = await newClient(english);
+    const thread = await clientTexts(request, business, client, "Is Saturday still free?");
+    const proposal = await prepared(business.id, thread);
+    await runPlaybooks(business.id);
+    await english.close();
+    const question = "Remember that we close early on Fridays";
+    const data = new Set([
+        business.name,
+        client.name,
+        draftOf(proposal),
+        "Is Saturday still free?",
+        question,
+        "We close early on Fridays.",
+    ]);
+    const found: Record<string, string[]> = {};
+    const record = async (where: string, scope: string): Promise<void> => {
+        const copy = await englishCopy(page, scope, data);
+        const clipped = (await clippedText(page, scope)).map((t) => `clipped: ${t}`);
+        if (copy.length + clipped.length > 0) found[where] = [...copy, ...clipped];
+    };
+    const go = (to: string) =>
+        page.evaluate((path) => {
+            history.pushState({}, "", path);
+            dispatchEvent(new PopStateEvent("popstate"));
+        }, to);
+
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-XA");
+    await expect(page).toHaveURL(/\/today$/, { timeout: 60_000 });
+    await page
+        .locator("main section button")
+        .filter({ hasText: client.name })
+        .first()
+        .click({ timeout: 60_000 });
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await record("review drawer", '[role="dialog"]');
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.type(question);
+    await page
+        .getByRole("dialog")
+        .getByRole("button")
+        .filter({ hasText: question })
+        .first()
+        .click();
+    const chat = page.getByRole("dialog");
+    await expect(chat.getByRole("region")).toBeVisible({ timeout: 90_000 });
+    await record("chat with a change card", '[role="dialog"]');
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await go("/setup/business");
+    await expect(page.locator("#assistant")).toBeVisible({ timeout: 60_000 });
+    await page.locator("#assistant").scrollIntoViewIfNeeded();
+    await record("assistant settings", "#assistant");
     expect(found).toEqual({});
 });

@@ -607,6 +607,15 @@ SCRIPTED: Scenarios = {
         }
     ],
     "broken script": [{"say": "{{read_clients.rows.0.name}}"}],
+    "what do you remember": [{"say": "I remember: {{memories}}"}],
+    "about this record": [
+        {"calls": [{"name": "open_record", "args": {"type": "{{opened_from.type}}", "id": "x"}}]},
+        {"say": "{{opened_from.id}} from {{weeks.last_start}} to {{weeks.last_end}}"},
+    ],
+    "two invoice reads": [
+        {"calls": [{"name": "read_invoices", "args": {}}, {"name": "read_invoices", "args": {}}]},
+        {"say": "{{read_invoices.rows.0.id}} then {{read_invoices#2.rows.0.id}}"},
+    ],
 }
 TOKEN = "case-7f3a9c"
 
@@ -747,6 +756,62 @@ async def test_an_output_schema_gets_json_that_fits_it(stand_in: ModelStandIn) -
     )
 
 
+async def test_an_answer_fault_gives_the_cases_own_json(stand_in: ModelStandIn) -> None:
+    decided = Draft(needs_reply=False, text="", kind="question")
+    fail_next(stand_in.faults, TOKEN, "answer", arguments=decided.model_dump())
+    generated = await _stand_in_model(stand_in).generate(
+        _chat(_user(f"Thanks! {TOKEN}"), output_schema=Draft.model_json_schema())
+    )
+    assert Draft.model_validate_json(generated.text) == decided
+
+
+async def test_a_script_reads_the_memories_the_record_and_last_week(
+    stand_in: ModelStandIn,
+) -> None:
+    model = _stand_in_model(stand_in)
+    context = {"memories": {"business": [{"id": "n1", "text": "Closed Sundays"}], "personal": []}}
+    remembered = await model.generate(
+        Generation(
+            tier="chat",
+            system=f"You help a business.\n\n{json.dumps(context, indent=1)}",
+            turns=(_user("What do you remember?"),),
+        )
+    )
+    assert remembered.text == "I remember: Closed Sundays"
+    question = Turn(
+        role="user",
+        parts=(
+            Text("Tell me about this record"),
+            Text('{"opened_from": {"type": "client", "id": "cl_9"}}'),
+        ),
+    )
+    opened = await model.generate(_chat(question))
+    [call] = opened.calls
+    assert (call.name, call.arguments) == ("open_record", {"type": "client", "id": "x"})
+    result = ToolResult(call.id, "open_record", {"type": "client", "id": "cl_9", "name": "Mia"})
+    answered = await model.generate(
+        _chat(question, Turn(role="model", parts=(call,)), Turn(role="user", parts=(result,)))
+    )
+    today = clock.now().date()
+    monday = today - timedelta(days=today.weekday())
+    last = monday - timedelta(days=7)
+    assert answered.text == f"cl_9 from {last} to {last + timedelta(days=6)}"
+
+
+async def test_a_tool_read_twice_answers_under_a_numbered_name(stand_in: ModelStandIn) -> None:
+    model = _stand_in_model(stand_in)
+    question = _user("Two invoice reads please")
+    asked = await model.generate(_chat(question))
+    results = tuple(
+        ToolResult(call.id, call.name, {"rows": [{"id": f"in_{n}"}]})
+        for n, call in enumerate(asked.calls, 1)
+    )
+    answered = await model.generate(
+        _chat(question, Turn(role="model", parts=asked.calls), Turn(role="user", parts=results))
+    )
+    assert answered.text == "in_1 then in_2"
+
+
 async def test_queued_rate_limits_and_server_errors_reach_the_adapters_retries(
     stand_in: ModelStandIn,
 ) -> None:
@@ -796,6 +861,8 @@ def test_a_fault_needs_a_known_kind_a_token_and_its_details(tmp_path: Path) -> N
         fail_next(tmp_path, TOKEN, "call")
     with pytest.raises(ValueError, match="seconds"):
         fail_next(tmp_path, TOKEN, "slow")
+    with pytest.raises(ValueError, match="JSON to answer"):
+        fail_next(tmp_path, TOKEN, "answer")
     assert not list(tmp_path.iterdir())
 
 

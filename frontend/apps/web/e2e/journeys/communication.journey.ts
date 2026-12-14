@@ -36,7 +36,19 @@ import {
     headers,
     postInboundSms,
 } from "../support/messaging";
-import { freshPhone, textsSince, textsTo } from "../support/auth";
+import { assistantBusiness, runPlaybooks } from "../support/assistant";
+import { browserSession, freshPhone, textsSince, textsTo } from "../support/auth";
+import {
+    approveIn,
+    clientTexts,
+    draftOf,
+    newClient,
+    prepared,
+    proposalsAbout,
+    reviewFromToday,
+    sentMessages,
+    textsSaying,
+} from "../support/proposals";
 import { signIn, navigate } from "../support/session";
 import { demoId, demoPhone } from "@clientbridge/config/e2e/run";
 
@@ -466,6 +478,66 @@ test("MSG-E2E-15 a STOP holds against the staff toggle until the client replies 
         ["in", "START", "read"],
         ["out", "Thanks for coming back. Friday at 10 works.", "sent"],
     ]);
+});
+
+test("AI-E2E-19 a reply approved on the web shows on a second device, and the client's answer puts the next draft out of date", async ({
+    page,
+    browser,
+    request,
+}) => {
+    test.setTimeout(360_000);
+    const p = strings.proposals;
+    const business = await assistantBusiness(page, request);
+    const client = await newClient(page);
+    const thread = await clientTexts(request, business, client, "Can I add a nail trim on Friday?");
+    const first = await prepared(business.id, thread);
+    const draft = draftOf(first);
+
+    const device = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    try {
+        const second = await device.newPage();
+        await browserSession(second, business.account.email, business.account.password);
+        await second.goto("/today");
+        await expect(second).toHaveURL(/\/today$/, { timeout: 60_000 });
+        const conversation = await openInboxThread(second, client);
+        await expect(conversation.getByText("Can I add a nail trim on Friday?")).toBeVisible();
+
+        const drawer = await reviewFromToday(page, p.replyTitle(client.name));
+        const approved = await approveIn(page, drawer, first.id);
+        expect(approved.status(), await approved.text()).toBe(200);
+        await expect(conversation.getByText(draft, { exact: true })).toBeVisible({
+            timeout: 60_000,
+        });
+        await expect.poll(() => textsSaying(request, client.phone, draft)).toBe(1);
+
+        await clientTexts(request, business, client, "Great, and could you do 3 instead of 2?");
+        const next = await prepared(business.id, thread);
+        expect(next.id).not.toBe(first.id);
+        const pending = await reviewFromToday(page, p.replyTitle(client.name));
+        await clientTexts(request, business, client, "Actually 4 is better, sorry!");
+        await expect(pending.getByText(p.statusStale, { exact: true }).first()).toBeVisible({
+            timeout: 60_000,
+        });
+        await expect(pending.getByRole("button", { name: p.approve, exact: true })).toBeDisabled();
+        const refused = await page.request.post(`${apiBase()}/v1/proposals/${next.id}/approve`, {
+            data: { edits: [] },
+            headers: headers(page),
+        });
+        expect([404, 409]).toContain(refused.status());
+        expect(await refused.json()).toMatchObject({ error: "proposal_stale" });
+        expect(await sentMessages(client.id, draftOf(next))).toBe(0);
+        await runPlaybooks(business.id, thread);
+        expect(
+            (await proposalsAbout(thread)).filter(
+                (row) => row.id === next.id && row.status === "open",
+            ),
+        ).toEqual([]);
+        await expect(conversation.getByText("Actually 4 is better, sorry!")).toBeVisible({
+            timeout: 60_000,
+        });
+    } finally {
+        await device.close();
+    }
 });
 
 async function noToOffers(page: Page, client: ClientFixture): Promise<void> {

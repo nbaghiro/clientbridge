@@ -314,7 +314,16 @@ async def read_charge(account: str, charge_id: str) -> dict[str, object]:
     listed_disputes = await stripe.Dispute.list_async(charge=charge_id, stripe_account=account)
     async for dispute in listed_disputes.auto_paging_iter():
         details = dispute.to_dict()
-        disputes.append({key: details.get(key) for key in ("id", "status", "amount", "reason")})
+        listed_dispute: dict[str, object] = {
+            key: details.get(key) for key in ("id", "status", "amount", "reason")
+        }
+        evidence = details.get("evidence")
+        listed_dispute["evidence"] = (
+            cast(dict[str, object], evidence).get("uncategorized_text")
+            if isinstance(evidence, dict)
+            else None
+        )
+        disputes.append(listed_dispute)
         for row in cast(list[dict[str, object]], details.get("balance_transactions") or []):
             transactions.append(transaction_row(row))
     return {

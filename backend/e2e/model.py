@@ -9,6 +9,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Literal
@@ -23,14 +24,18 @@ LOCATION = "northamerica-northeast1"
 FACTS = "facts:"
 INVENTED_AMOUNT = "$4,321.09"
 
-# amount adds a figure the request never gave; call answers with the named tool call instead
-Fault = Literal["amount", "call", "429", "500", "slow"]
-FAULTS: tuple[Fault, ...] = ("amount", "call", "429", "500", "slow")
+# amount adds a figure the request never gave; call answers with the named tool call instead;
+# answer replies with the case's own JSON, such as a decision the templates never make
+Fault = Literal["amount", "call", "answer", "429", "500", "slow"]
+FAULTS: tuple[Fault, ...] = ("amount", "call", "answer", "429", "500", "slow")
 type Round = JsonObject
 type Scenarios = dict[str, list[Round]]
 
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{8,64}")
-_PLACEHOLDER = re.compile(r"\{\{([\w.]+)\}\}")
+_PLACEHOLDER = re.compile(r"\{\{([\w.#]+)\}\}")
+_OPENED_FROM = '{"opened_from"'
+# the chat's system text ends with its context as indented JSON
+_CONTEXT = "\n\n{\n"
 _SIGNED = b"stand-in:"
 _STATUS = {
     400: "INVALID_ARGUMENT",
@@ -71,6 +76,8 @@ def fail_next(
         raise ValueError("a fault applies to at least one call")
     if fault == "call" and not tool:
         raise ValueError("a call fault names its tool")
+    if fault == "answer" and not arguments:
+        raise ValueError("an answer fault gives the JSON to answer with")
     if fault == "slow" and seconds <= 0:
         raise ValueError("a slow fault names its seconds")
     spec: JsonObject = {
@@ -204,13 +211,14 @@ def _instance(schema: JsonObject, text: str) -> Json:
     return enum[0] if enum else text
 
 
-def _lookup(path: str, question: str, results: dict[str, JsonObject]) -> Json:
+def _lookup(path: str, known: JsonObject, results: dict[str, JsonObject]) -> Json:
     head, *rest = path.split(".")
-    if head == "question" and not rest:
-        return question
-    if head not in results:
+    if head in known:
+        value = _step(known[head], rest)
+    elif head in results:
+        value = _step(results[head], rest)
+    else:
         raise ScenarioError(f"no {head} result to read {path} from")
-    value = _step(results[head], rest)
     if value is None:
         raise ScenarioError(f"the {head} result has no {path}")
     return value
@@ -227,17 +235,71 @@ def _step(value: Json, path: list[str]) -> Json:
     return None
 
 
-def _fill(value: Json, question: str, results: dict[str, JsonObject]) -> Json:
+def _fill(value: Json, known: JsonObject, results: dict[str, JsonObject]) -> Json:
     if isinstance(value, dict):
-        return {key: _fill(item, question, results) for key, item in value.items()}
+        return {key: _fill(item, known, results) for key, item in value.items()}
     if isinstance(value, list):
-        return [_fill(item, question, results) for item in value]
+        return [_fill(item, known, results) for item in value]
     if not isinstance(value, str):
         return value
     whole = _PLACEHOLDER.fullmatch(value)
     if whole:
-        return _lookup(whole[1], question, results)
-    return _PLACEHOLDER.sub(lambda found: str(_lookup(found[1], question, results)), value)
+        return _lookup(whole[1], known, results)
+    return _PLACEHOLDER.sub(lambda found: str(_lookup(found[1], known, results)), value)
+
+
+def _opened_from(question: str) -> JsonObject:
+    """The record a chat was opened from, which the API adds to the question as JSON."""
+    at = question.find(_OPENED_FROM)
+    if at < 0:
+        return {}
+    try:
+        found, _ = json.JSONDecoder().raw_decode(question[at:])
+    except ValueError:
+        return {}
+    return _object(_object(found).get("opened_from"))
+
+
+def _memories(body: JsonObject) -> str:
+    """The memories the chat's context lists, as one line a scripted answer can cite."""
+    system = _text(_object(body.get("systemInstruction")))
+    at = system.rfind(_CONTEXT)
+    if at < 0:
+        return ""
+    try:
+        context = _object(json.loads(system[at + 2 :]))
+    except ValueError:
+        return ""
+    memories = _object(context.get("memories"))
+    texts = [
+        str(_object(memory).get("text"))
+        for scope in ("business", "personal")
+        for memory in _list(memories.get(scope))
+    ]
+    return "; ".join(texts) if texts else "nothing yet"
+
+
+def _weeks() -> JsonObject:
+    """Last week and the week before, Monday to Sunday in UTC, as a case works them out too."""
+    today = clock.now().date()
+    monday = today - timedelta(days=today.weekday())
+    last, before = monday - timedelta(days=7), monday - timedelta(days=14)
+    return {
+        "last_start": last.isoformat(),
+        "last_end": (last + timedelta(days=6)).isoformat(),
+        "before_start": before.isoformat(),
+        "before_end": (before + timedelta(days=6)).isoformat(),
+    }
+
+
+def _known(question: str, body: JsonObject) -> JsonObject:
+    """What a scripted round can read besides tool results: the question and what it names."""
+    return {
+        "question": question,
+        "opened_from": _opened_from(question),
+        "memories": _memories(body),
+        "weeks": _weeks(),
+    }
 
 
 def _records(value: Json) -> list[str]:
@@ -264,6 +326,8 @@ def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) 
     """The parts a model turn answers with, worked out from the request alone."""
     if fault is not None and fault.fault == "call":
         return [_call(fault.tool, fault.arguments)]
+    if fault is not None and fault.fault == "answer":
+        return [{"text": json.dumps(fault.arguments)}]
     invented = f" The total is {INVENTED_AMOUNT}." if fault and fault.fault == "amount" else ""
     contents = [_object(content) for content in _list(body.get("contents"))]
     asked = [
@@ -285,10 +349,16 @@ def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) 
         for part in _parts(content):
             response = _object(part.get("functionResponse"))
             if response:
-                results[str(response.get("name"))] = _object(response.get("response"))
+                name = str(response.get("name"))
+                # a tool called again answers as name#2, name#3 and so on, in call order
+                key, repeat = name, 2
+                while key in results:
+                    key, repeat = f"{name}#{repeat}", repeat + 1
+                results[key] = _object(response.get("response"))
     phrase = max((p for p in scenarios if p in question.lower()), key=len, default=None)
     rounds = scenarios[phrase] if phrase is not None else []
     played = sum(1 for content in later if content.get("role") == "model")
+    known = _known(question, body)
     if played < len(rounds):
         step = rounds[played]
         calls = _list(step.get("calls"))
@@ -296,11 +366,11 @@ def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) 
             return [
                 _call(
                     str(_object(call)["name"]),
-                    _object(_fill(_object(call).get("args", {}), question, results)),
+                    _object(_fill(_object(call).get("args", {}), known, results)),
                 )
                 for call in calls
             ]
-        return [{"text": f"{_fill(step['say'], question, results)}{invented}"}]
+        return [{"text": f"{_fill(step['say'], known, results)}{invented}"}]
     if results:
         return [{"text": f"{_following(results)}{invented}"}]
     return [{"text": f"Here is my answer to: {question}{invented}"}]

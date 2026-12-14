@@ -14,6 +14,8 @@ import {
     showOnly,
 } from "./support/billing";
 import { paymentPanel } from "./support/pos";
+import { askFromPalette, assistantBusiness } from "./support/assistant";
+import { clientTexts, newClient, prepared, reviewFromToday } from "./support/proposals";
 import {
     bookingApi,
     cancelOwnedBooking,
@@ -1078,6 +1080,54 @@ test("owner: key pages and records pass axe, show keyboard focus and keep hovere
             await escapeDialog(page);
         });
     }
+
+    expect(found).toEqual({});
+    walk.expectNoErrors();
+});
+
+test("owner: the assistant's review drawer, chat with a change card and settings pass axe and close cleanly", async ({
+    page,
+    request,
+}) => {
+    test.setTimeout(360_000);
+    const walk = new Walk(page);
+    const business = await assistantBusiness(page, request);
+    const client = await newClient(page);
+    const thread = await clientTexts(request, business, client, "Can I come in an hour early?");
+    await prepared(business.id, thread);
+    const found: Record<string, string[]> = {};
+    const record = async (where: string, scope: string): Promise<void> => {
+        await page.waitForFunction(() =>
+            document.getAnimations().every((a) => a.effect?.getTiming().iterations === Infinity),
+        );
+        const problems = [
+            ...(await axeIssues(page)),
+            ...(await unmarkedFocus(page, scope)).map((name) => `no focus indicator: ${name}`),
+            ...(await unreadableHover(page, scope)).map((name) => `hover contrast: ${name}`),
+        ];
+        if (problems.length > 0) found[where] = problems;
+    };
+
+    await walk.step("review drawer", async () => {
+        await reviewFromToday(page, strings.proposals.replyTitle(client.name));
+        await record("review drawer", '[role="dialog"]');
+        await escapeDialog(page);
+    });
+    await walk.step("chat drawer with a change card", async () => {
+        const chat = await askFromPalette(page, "Remember that we close early on Fridays");
+        await expect(
+            chat.getByRole("region", { name: strings.proposals.chatTitle, exact: true }),
+        ).toBeVisible({ timeout: 90_000 });
+        await record("chat drawer with a change card", '[role="dialog"]');
+        await escapeDialog(page);
+    });
+    await walk.step("assistant settings", async () => {
+        await navigate(page, "/setup/business");
+        await expect(
+            page.getByRole("switch", { name: strings.assistant.settings.switchLabel }),
+        ).toBeVisible({ timeout: 60_000 });
+        await record("assistant settings", "#assistant");
+    });
 
     expect(found).toEqual({});
     walk.expectNoErrors();

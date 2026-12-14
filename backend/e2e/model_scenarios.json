@@ -2,5 +2,167 @@
     "who is booked today": [
         { "calls": [{ "name": "read_bookings", "args": { "day": "today" } }] },
         { "say": "Today you have {{read_bookings.rows.0.client}} at {{read_bookings.rows.0.starts}}." }
+    ],
+    "which invoices are still open": [
+        { "calls": [{ "name": "read_invoices", "args": { "status": "sent" } }] },
+        { "say": "Invoice #{{read_invoices.rows.0.number}} for {{read_invoices.rows.0.client}} is still open." }
+    ],
+    "move tomorrow's visit to the first open time and text the client": [
+        {
+            "calls": [
+                { "name": "read_bookings", "args": { "day": "tomorrow" } },
+                { "name": "read_catalog", "args": {} }
+            ]
+        },
+        {
+            "calls": [
+                {
+                    "name": "read_open_times",
+                    "args": {
+                        "service_id": "{{read_catalog.rows.0.id}}",
+                        "day": "tomorrow",
+                        "staff_id": "{{read_bookings.rows.0.staff_id}}"
+                    }
+                }
+            ]
+        },
+        {
+            "calls": [
+                {
+                    "name": "move_booking",
+                    "args": {
+                        "booking_id": "{{read_bookings.rows.0.id}}",
+                        "starts_at": "{{read_open_times.rows.0.starts_at}}"
+                    }
+                },
+                {
+                    "name": "send_message",
+                    "args": {
+                        "client_id": "{{read_bookings.rows.0.client_id}}",
+                        "body": "Your visit is now {{read_open_times.rows.0.starts}}. See you then."
+                    }
+                }
+            ]
+        },
+        { "say": "Done. The visit moved and the client has the text." }
+    ],
+    "move tomorrow's first visit to the second visit's time": [
+        {
+            "calls": [
+                { "name": "read_bookings", "args": { "day": "tomorrow" } },
+                { "name": "read_catalog", "args": {} }
+            ]
+        },
+        {
+            "calls": [
+                {
+                    "name": "move_booking",
+                    "args": {
+                        "booking_id": "{{read_bookings.rows.0.id}}",
+                        "starts_at": "{{read_bookings.rows.1.starts_at}}"
+                    }
+                }
+            ]
+        },
+        {
+            "calls": [
+                {
+                    "name": "read_open_times",
+                    "args": {
+                        "service_id": "{{read_catalog.rows.0.id}}",
+                        "day": "tomorrow",
+                        "staff_id": "{{read_bookings.rows.0.staff_id}}"
+                    }
+                }
+            ]
+        },
+        {
+            "say": "That time is taken. The first open time tomorrow is {{read_open_times.rows.0.starts}}."
+        }
+    ],
+    "cancel tomorrow's second visit": [
+        { "calls": [{ "name": "read_bookings", "args": { "day": "tomorrow" } }] },
+        {
+            "calls": [
+                {
+                    "name": "move_booking",
+                    "args": { "booking_id": "{{read_bookings.rows.1.id}}", "status": "canceled" }
+                }
+            ]
+        },
+        { "say": "Left as it was." }
+    ],
+    "how much revenue did we make": [
+        {
+            "calls": [
+                {
+                    "name": "read_report_summary",
+                    "args": { "start": "{{weeks.last_start}}", "end": "{{weeks.last_end}}" }
+                }
+            ]
+        },
+        { "say": "I can't look at reports for you." }
+    ],
+    "how did last week compare to the week before": [
+        {
+            "calls": [
+                {
+                    "name": "read_report_summary",
+                    "args": { "start": "{{weeks.last_start}}", "end": "{{weeks.last_end}}" }
+                },
+                {
+                    "name": "read_report_summary",
+                    "args": { "start": "{{weeks.before_start}}", "end": "{{weeks.before_end}}" }
+                }
+            ]
+        },
+        {
+            "say": "Last week you took in {{read_report_summary.income.received_cents}} cents in all, and the week before {{read_report_summary#2.income.received_cents}} cents."
+        }
+    ],
+    "when was this client last in": [
+        {
+            "calls": [
+                {
+                    "name": "open_record",
+                    "args": { "type": "{{opened_from.type}}", "id": "{{opened_from.id}}" }
+                }
+            ]
+        },
+        { "say": "I opened {{open_record.name}}'s record. Their visits are listed there." }
+    ],
+    "what is this client's phone number": [
+        {
+            "calls": [
+                {
+                    "name": "open_record",
+                    "args": { "type": "{{opened_from.type}}", "id": "{{opened_from.id}}" }
+                }
+            ]
+        },
+        { "say": "I can't share phone numbers. Open {{open_record.name}}'s record to reach them." }
+    ],
+    "what do you remember": [{ "say": "Here is what I remember: {{memories}}" }],
+    "remember that we close early on fridays": [
+        {
+            "calls": [
+                {
+                    "name": "remember",
+                    "args": { "text": "We close early on Fridays.", "scope": "business" }
+                }
+            ]
+        },
+        { "say": "I'll remember that." }
+    ],
+    "remember that i like short answers": [
+        {
+            "calls": [
+                {
+                    "name": "remember",
+                    "args": { "text": "I like short answers.", "scope": "personal" }
+                }
+            ]
+        },
+        { "say": "I'll remember that." }
     ]
 }

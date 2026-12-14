@@ -52,7 +52,13 @@ export interface ChargeEvidence {
         application_fee_amount: number | null;
     };
     refunds: { id: string; amount: number; status: string; failure_reason: string | null }[];
-    disputes: { id: string; status: string; amount: number; reason: string }[];
+    disputes: {
+        id: string;
+        status: string;
+        amount: number;
+        reason: string;
+        evidence: string | null;
+    }[];
     transactions: BalanceRow[];
     net_cents: number;
 }

@@ -368,11 +368,14 @@ def _lane_business() -> str:
 
 async def card_dispute(invoice_id: str, step: str) -> dict[str, object]:
     """A card payment on the invoice, then the bank's inquiry, dispute and verdict on it."""
-    business_id = _lane_business()
+    if get_settings().stripe_secret_key:
+        raise RuntimeError("only on a lane without Stripe keys")
+    _run_namespace(invoice_id)
     async with SessionLocal() as db:
         invoice = await db.get(Invoice, invoice_id)
-        if invoice is None or invoice.business_id != business_id or not _fresh(invoice.created_at):
+        if invoice is None or not _fresh(invoice.created_at):
             raise RuntimeError("only an invoice this case made")
+        business_id = invoice.business_id
         if step == "card-paid":
             payment = _lane_card_payment(business_id, invoice.client_id, invoice.total_cents)
             payment.invoice_id = invoice.id
@@ -1363,6 +1366,41 @@ async def playbooks_main(argv: list[str]) -> None:
         await engine.dispose()
 
 
+async def invoice_overdue(invoice_id: str, days: int) -> Row:
+    """Make a case's sent invoice `days` late, its automatic overdue notice sent that day."""
+    namespace = _run_namespace(invoice_id)
+    late = clock.now() - timedelta(days=days)
+    async with SessionLocal() as db:
+        _confine(db, namespace, with_loader_criteria(Invoice, Invoice.id == invoice_id))
+        invoice = await db.scalar(select(Invoice).with_for_update())
+        if invoice is None or not _fresh(invoice.created_at) or invoice.overdue_notified_at:
+            raise RuntimeError("only a sent invoice this case made, before its overdue notice")
+        invoice.due_at = late
+        business_id = invoice.business_id
+        await db.commit()
+    async with SessionLocal() as db:
+        swept = await sweep_overdue(db, business_id, clock.now(), invoice_id=invoice_id)
+        await send_queued(db, get_email_sender(), get_sms_sender(), get_push_sender())
+        await db.execute(
+            update(Invoice).where(Invoice.id == invoice_id).values(overdue_notified_at=late)
+        )
+        await db.commit()
+    return {"invoice": invoice_id, "swept": swept, "notified_at": late.isoformat()}
+
+
+async def invoice_overdue_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions invoice-overdue")
+    parser.add_argument("invoice_id")
+    parser.add_argument("days", type=int, help="days late, and days since the notice")
+    args = parser.parse_args(argv)
+    if args.days < 0:
+        parser.error("days can't be negative")
+    try:
+        print(json.dumps(await invoice_overdue(args.invoice_id, args.days)))
+    finally:
+        await engine.dispose()
+
+
 def model_fault_main(argv: list[str]) -> None:
     """Queue a model stand-in fault for the calls whose request holds the case's token."""
     parser = argparse.ArgumentParser(prog="python -m e2e.actions model-fault")
@@ -1654,6 +1692,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "check-in": lambda argv: asyncio.run(check_in_main(argv)),
     "model-fault": model_fault_main,
     "playbooks": lambda argv: asyncio.run(playbooks_main(argv)),
+    "invoice-overdue": lambda argv: asyncio.run(invoice_overdue_main(argv)),
 }
 
 
