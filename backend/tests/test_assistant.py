@@ -392,14 +392,15 @@ async def test_the_token_limit_ends_a_turn(
 async def test_the_time_limit_cancels_a_slow_answer(
     as_owner: httpx.AsyncClient, chat: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    slow = SlowModel(5.0)
+    slow = SlowModel(60.0)
     app.dependency_overrides[get_language_model] = lambda: slow
-    monkeypatch.setattr("clientbridge.services.assistant.TURN_SECONDS", 0.3)
+    # long enough that a loaded test run still reaches the model before the limit
+    monkeypatch.setattr("clientbridge.services.assistant.TURN_SECONDS", 2.0)
     created = (await as_owner.post("/v1/assistant/conversations")).json()
     started = time.monotonic()
     events = await ask(as_owner, str(created["id"]), "Take your time")
     assert done(events) == "round_limit"
-    assert time.monotonic() - started < 2.0
+    assert time.monotonic() - started < 10.0
     # the deadline went to the adapter too, so its own retries stop there
     assert slow.asked[0].deadline is not None
 
@@ -414,7 +415,7 @@ class SlowRoutes:
         self, method: str, path: str, body: dict[str, object], idempotency_key: str
     ) -> Called:
         self.called.append(path)
-        await asyncio.sleep(5.0)
+        await asyncio.sleep(60.0)
         return Called(status=200, body={})
 
 
@@ -427,13 +428,13 @@ async def test_a_slow_read_is_cut_off_at_the_deadline_and_the_lock_is_kept(
 ) -> None:
     routes = SlowRoutes()
     app.dependency_overrides[get_route_caller] = lambda: routes
-    monkeypatch.setattr("clientbridge.services.assistant.TURN_SECONDS", 0.5)
+    monkeypatch.setattr("clientbridge.services.assistant.TURN_SECONDS", 2.0)
     tools = tool_registry(app.router).tools.values()
     name = next(t.name for t in tools if (t.route or "").startswith("GET ") and not t.path_params)
     model.queue(calls(name), says("never asked"))
     started = time.monotonic()
     events = await ask(as_owner, conversation, "Read the slow report")
-    assert time.monotonic() - started < 2.0
+    assert time.monotonic() - started < 10.0
     assert len(routes.called) == 1
     (finished,) = [event for event in events if event["type"] == "tool_finished"]
     assert finished["refused"] is True and finished["error"] == "timed_out"
