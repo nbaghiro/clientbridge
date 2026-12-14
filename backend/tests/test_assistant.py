@@ -5,11 +5,13 @@ import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
 import pytest
+from e2e.model import PROJECT, model_stand_in
 from sqlalchemy import literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +23,8 @@ from clientbridge.core.db import Sessions, get_sessions
 from clientbridge.core.deps import Principal
 from clientbridge.core.ids import new_id
 from clientbridge.core.ratelimit import RateLimiter
+from clientbridge.core.zones import zone
+from clientbridge.integrations.gemini import GeminiModel
 from clientbridge.integrations.llm import (
     MICROS_PER_CENT,
     Chunk,
@@ -40,16 +44,22 @@ from clientbridge.integrations.turns import get_turn_state
 from clientbridge.main import app
 from clientbridge.models.assistant import Conversation, Proposal
 from clientbridge.models.business import Business, Staff
-from clientbridge.models.clients import Note
+from clientbridge.models.catalog import Item
+from clientbridge.models.clients import Note, Subject
+from clientbridge.models.messaging import Message
+from clientbridge.models.scheduling import Addon, Booking, Slot
 from clientbridge.schemas.assistant import TurnEvents, TurnIn
 from clientbridge.services.assistant import (
     CORE_TOOLS,
     MAX_ROUNDS,
+    WRAP_UP_SCHEMA,
     AssistantService,
     Chat,
     chat_prompt,
+    match_product,
     tool_registry,
 )
+from clientbridge.services.bookings import BookingService
 from clientbridge.services.proposals import AppRouteCaller, run_prune_proposals
 from tests.conftest import (
     BIZ,
@@ -57,8 +67,10 @@ from tests.conftest import (
     STAFF_USER,
     FakeIdentityProvider,
     FakePaymentGateway,
+    FakeSmsSender,
     session_token,
 )
+from tests.helpers import new_client
 from tests.llm import FakeLanguageModel, MemorySpendStore, answered, calls, says, usage
 
 type Event = dict[str, object]
@@ -816,3 +828,345 @@ async def test_without_a_model_the_turn_is_refused(
         f"/v1/assistant/conversations/{conversation}/turns", json={"text": "Hi"}
     )
     refused(res, 503, "assistant_unavailable")
+
+
+BATH = "it_bath"
+BALM = "it_balm"
+COOPER_SAID = (
+    "Cooper was great, nails trimmed, add the paw and nose balm, "
+    "book Cooper again in six weeks and let the owner know"
+)
+
+
+async def visit(
+    db: AsyncSession, staff_id: str = "st_diego", *, checked_in: bool = True
+) -> tuple[str, str]:
+    """A bath under way for a new client with a dog, checked in unless asked otherwise."""
+    client_id = await new_client(db, name="Noah Tremblay")
+    dog = Subject(id=new_id("subject"), business_id=BIZ, client_id=client_id, name="Rufus")
+    db.add(dog)
+    starts = clock.now() - timedelta(minutes=20)
+    slot = Slot(
+        id=new_id("slot"),
+        business_id=BIZ,
+        item_id=BATH,
+        staff_id=staff_id,
+        starts_at=starts,
+        ends_at=starts + timedelta(minutes=45),
+        capacity=1,
+        status="scheduled",
+    )
+    db.add(slot)
+    await db.flush()
+    booking = Booking(
+        id=new_id("booking"),
+        business_id=BIZ,
+        slot_id=slot.id,
+        starts_at=starts,
+        staff_id=staff_id,
+        client_id=client_id,
+        subject_id=dog.id,
+        status="confirmed",
+        source="manual",
+        price_cents=6500,
+        checked_in_at=starts + timedelta(minutes=2) if checked_in else None,
+    )
+    db.add(booking)
+    await db.flush()
+    return booking.id, client_id
+
+
+def reading(
+    note: str = "Rufus was calm; nails trimmed",
+    products: list[JsonObject] | None = None,
+    rebook_days: int = 42,
+    tell_client: bool = True,
+) -> Generated:
+    answer: JsonObject = {
+        "note": note,
+        "products": [{"name": "the paw and nose balm", "quantity": 1}]
+        if products is None
+        else [*products],
+        "rebook_days": rebook_days,
+        "tell_client": tell_client,
+        "summary": "I prepared the note, the balm, the next visit and a text to the client.",
+    }
+    return says(json.dumps(answer))
+
+
+async def wrap(
+    api: httpx.AsyncClient,
+    booking_id: str,
+    transcript: str = COOPER_SAID,
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
+    return await api.post(
+        "/v1/assistant/wrap-up",
+        json={"booking_id": booking_id, "transcript": transcript},
+        headers=headers,
+    )
+
+
+async def test_a_wrap_up_is_one_card_whose_steps_apply_once_approved(
+    as_owner: httpx.AsyncClient,
+    chat: None,
+    model: FakeLanguageModel,
+    staff: dict[str, str],
+    db: AsyncSession,
+    sms: FakeSmsSender,
+) -> None:
+    booking_id, client_id = await visit(db)
+    model.queue(reading(), says("Rufus did great today and we added the paw balm. See you soon!"))
+
+    res = await wrap(as_owner, booking_id, headers=staff)
+    assert res.status_code == 201, res.text
+    out = res.json()
+    assert out["title"] == COOPER_SAID
+    assert out["status"] == "awaiting_approval"
+    assert [item["kind"] for item in out["items"]] == ["question", "answer", "proposal"]
+    assert out["items"][0]["record"] == {"type": "booking", "id": booking_id}
+    proposal = out["items"][2]["proposal"]
+    assert proposal["status"] == "open"
+    assert proposal["conversation_id"] == out["id"]
+    steps = proposal["steps"]
+    assert [step["route"] for step in steps] == [
+        "POST /v1/notes",
+        f"POST /v1/bookings/{booking_id}/addons",
+        "POST /v1/bookings",
+        "POST /v1/messages",
+    ]
+    assert steps[0]["body"] == {
+        "parent_type": "booking",
+        "parent_id": booking_id,
+        "body": "Rufus was calm; nails trimmed",
+    }
+    assert steps[1]["body"] == {"item_id": BALM, "quantity": 1}
+    rebooked = steps[2]["body"]
+    assert rebooked["client_id"] == client_id
+    assert rebooked["item_id"] == BATH
+    assert rebooked["staff_id"] == "st_diego"
+    assert rebooked["notify"] is False
+    assert rebooked["subject_id"] is not None
+    assert steps[3]["body"] == {
+        "client_id": client_id,
+        "body": "Rufus did great today and we added the paw balm. See you soon!",
+    }
+
+    extraction, message = model.requests
+    assert extraction.output_schema == WRAP_UP_SCHEMA
+    assert extraction.turns[0].parts == (Text(COOPER_SAID),)
+    written = message.turns[0].parts[0]
+    assert isinstance(written, Text)
+    assert "- visit for: Rufus" in written.text
+    assert "- added to the visit: Paw & Nose Balm (60g)" in written.text
+    assert "- next visit: Bath & Tidy on " in written.text
+    # nothing runs until the member approves
+    assert await db.scalar(select(Addon).where(Addon.booking_id == booking_id)) is None
+    assert await db.scalar(select(Note).where(Note.parent_id == booking_id)) is None
+
+    approved = await as_owner.post(
+        f"/v1/proposals/{proposal['id']}/approve", json={}, headers=staff
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    note = await db.scalar(select(Note).where(Note.parent_id == booking_id))
+    assert note is not None and note.body == "Rufus was calm; nails trimmed"
+    assert [
+        addon.item_id
+        for addon in await db.scalars(select(Addon).where(Addon.booking_id == booking_id))
+    ] == [BALM]
+    later = await db.scalars(
+        select(Booking).where(Booking.client_id == client_id, Booking.id != booking_id)
+    )
+    assert [b.starts_at.isoformat() for b in later] == [
+        rebooked["starts_at"].replace("Z", "+00:00")
+    ]
+    assert [sent.body for sent in sms.sent] == [steps[3]["body"]["body"]]
+    texts = await db.scalars(select(Message).where(Message.direction == "out"))
+    assert steps[3]["body"]["body"] in [text.body for text in texts]
+
+
+async def test_the_next_visit_is_the_open_time_nearest_the_visits_time_of_day(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    booking_id, _ = await visit(db)
+    model.queue(reading(products=[], tell_client=False, rebook_days=7))
+    res = await wrap(as_owner, booking_id)
+    assert res.status_code == 201, res.text
+    steps = res.json()["items"][2]["proposal"]["steps"]
+    assert [step["route"] for step in steps] == ["POST /v1/notes", "POST /v1/bookings"]
+    # with no text to the client, the booking's own confirmation tells them
+    assert steps[1]["body"]["notify"] is True
+    assert len(model.requests) == 1
+
+    booking = await db.get(Booking, booking_id)
+    assert booking is not None
+    tz = zone("America/Vancouver")
+    local = booking.starts_at.astimezone(tz)
+    principal = Principal(user_id=OWNER_USER, business_id=BIZ, staff_id="st_owner", role="owner")
+    service = BookingService(db, principal, FakePaymentGateway())
+    day = local.date() + timedelta(days=7)
+    opens = [start for _, _, start in await service.open_times(BATH, day, "st_diego")]
+    while not opens:
+        day += timedelta(days=1)
+        opens = [start for _, _, start in await service.open_times(BATH, day, "st_diego")]
+    target = datetime.combine(day, local.time(), tzinfo=tz)
+    nearest = min(opens, key=lambda start: (abs(start - target), start))
+    chosen = datetime.fromisoformat(steps[1]["body"]["starts_at"])
+    assert chosen == nearest
+
+
+async def test_a_wrap_up_is_refused_before_check_in(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    booking_id, _ = await visit(db, checked_in=False)
+    refused(await wrap(as_owner, booking_id), 409, "visit_not_checked_in")
+    await db.execute(
+        update(Booking)
+        .where(Booking.id == booking_id)
+        .values(checked_in_at=clock.now(), status="canceled")
+    )
+    await db.flush()
+    refused(await wrap(as_owner, booking_id), 409, "visit_not_checked_in")
+    refused(await wrap(as_owner, "bk_missing"), 404, "not_found")
+    assert model.requests == []
+
+
+async def test_staff_wrap_up_only_their_own_visits(
+    as_owner: httpx.AsyncClient,
+    chat: None,
+    model: FakeLanguageModel,
+    staff: dict[str, str],
+    db: AsyncSession,
+) -> None:
+    owners, _ = await visit(db, "st_owner")
+    refused(await wrap(as_owner, owners, headers=staff), 403, "forbidden")
+    assert model.requests == []
+    model.queue(reading(products=[], rebook_days=0, tell_client=False))
+    res = await wrap(as_owner, owners)
+    assert res.status_code == 201, res.text
+    # the card is the asker's alone
+    proposal = res.json()["items"][2]["proposal"]
+    hidden = await as_owner.get(f"/v1/proposals/{proposal['id']}", headers=staff)
+    assert hidden.status_code == 404, hidden.text
+    listed = await as_owner.get("/v1/assistant/conversations", headers=staff)
+    assert listed.json() == []
+
+
+async def test_a_product_not_in_the_catalog_refuses_the_wrap_up(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    booking_id, _ = await visit(db)
+    model.queue(reading(products=[{"name": "a bag of treats", "quantity": 2}]))
+    refused(await wrap(as_owner, booking_id), 422, "wrap_up_unknown_item")
+    assert await db.scalar(select(Proposal).where(Proposal.subject_id == booking_id)) is None
+    assert (
+        await db.scalar(select(Conversation.id).where(Conversation.user_id == OWNER_USER)) is None
+    )
+
+
+async def test_a_next_visit_with_no_open_time_refuses_the_wrap_up(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    booking_id, _ = await visit(db)
+    await db.execute(update(Booking).where(Booking.id == booking_id).values(staff_id=None))
+    await db.flush()
+    model.queue(reading(products=[], tell_client=False))
+    refused(await wrap(as_owner, booking_id), 409, "wrap_up_no_open_time")
+    assert await db.scalar(select(Proposal).where(Proposal.subject_id == booking_id)) is None
+
+
+async def test_a_text_that_fails_its_facts_check_twice_is_left_out(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    booking_id, _ = await visit(db)
+    model.queue(
+        reading(products=[]),
+        says("Rufus looked great, and that's $40 off next time."),
+        says("See you on Friday at 3!"),
+    )
+    res = await wrap(as_owner, booking_id)
+    assert res.status_code == 201, res.text
+    steps = res.json()["items"][2]["proposal"]["steps"]
+    assert [step["route"] for step in steps] == ["POST /v1/notes", "POST /v1/bookings"]
+    assert steps[1]["body"]["notify"] is True
+    assert len(model.requests) == 3
+
+
+async def test_an_unreadable_or_empty_wrap_up_is_refused(
+    as_owner: httpx.AsyncClient,
+    chat: None,
+    model: FakeLanguageModel,
+    spend: MemorySpendStore,
+    db: AsyncSession,
+) -> None:
+    booking_id, _ = await visit(db)
+    model.queue(says("not json"), says('{"note": ""}'))
+    refused(await wrap(as_owner, booking_id), 503, "assistant_unavailable")
+    assert len(model.requests) == 2
+
+    model.queue(reading(note="", products=[], rebook_days=0, tell_client=False))
+    refused(await wrap(as_owner, booking_id), 422, "wrap_up_empty")
+
+    spend.micros[(BIZ, spend_month(clock.now()))] = 10**12
+    refused(await wrap(as_owner, booking_id), 429, "assistant_limit")
+    assert len(model.requests) == 3
+
+
+async def test_wrap_up_is_refused_when_the_assistant_is_off(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    booking_id, _ = await visit(db)
+    await db.execute(update(Business).where(Business.id == BIZ).values(assistant_enabled=False))
+    await db.flush()
+    refused(await wrap(as_owner, booking_id), 403, "assistant_off")
+    long = await wrap(as_owner, booking_id, "x" * 2001)
+    assert long.status_code == 422, long.text
+    assert model.requests == []
+
+
+async def test_spoken_product_names_match_the_catalog(db: AsyncSession) -> None:
+    items = (
+        await db.scalars(
+            select(Item).where(Item.business_id == BIZ, Item.kind == "product").order_by(Item.id)
+        )
+    ).all()
+
+    def matched(spoken: str) -> str | None:
+        item = match_product(spoken, items)
+        return item.id if item is not None else None
+
+    assert matched("the paw and nose balm") == BALM
+    assert matched("Paw & Nose Balms") == BALM
+    assert matched(COOPER_SAID) == BALM
+    assert matched("balm") == BALM
+    assert matched("detangling spray") == "it_spray"
+    assert matched("a bag of treats") is None
+    assert matched("the") is None
+    assert matched("") is None
+
+
+async def test_the_e2e_stand_in_wraps_up_a_visit_through_the_gemini_adapter(
+    as_owner: httpx.AsyncClient, chat: None, db: AsyncSession, tmp_path: Path
+) -> None:
+    booking_id, client_id = await visit(db)
+    with model_stand_in(tmp_path / "model", {}) as running:
+        gemini = GeminiModel(
+            project=PROJECT,
+            location=get_settings().assistant_location,
+            models=get_settings().assistant_models,
+            api_base=running.url,
+        )
+        app.dependency_overrides[get_language_model] = lambda: gemini
+        res = await wrap(as_owner, booking_id)
+    assert res.status_code == 201, res.text
+    steps = res.json()["items"][2]["proposal"]["steps"]
+    assert [step["route"] for step in steps] == [
+        "POST /v1/notes",
+        f"POST /v1/bookings/{booking_id}/addons",
+        "POST /v1/bookings",
+        "POST /v1/messages",
+    ]
+    assert steps[1]["body"] == {"item_id": BALM, "quantity": 1}
+    assert steps[3]["body"]["client_id"] == client_id
+    assert "next visit: Bath & Tidy on" in steps[3]["body"]["body"]

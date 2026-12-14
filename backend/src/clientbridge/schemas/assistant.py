@@ -114,6 +114,13 @@ class TurnIn(BaseModel):
         return self
 
 
+class WrapUpIn(BaseModel):
+    booking_id: str = Field(min_length=1, max_length=64, description="The checked-in visit")
+    transcript: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=QUESTION_CHARS)
+    ] = Field(description="What the member said about the visit, as their phone transcribed it")
+
+
 class ConversationSummary(Mirror):
     mirrors = Conversation
 

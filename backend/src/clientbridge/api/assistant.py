@@ -23,6 +23,7 @@ from clientbridge.schemas.assistant import (
     TurnEvent,
     TurnEvents,
     TurnIn,
+    WrapUpIn,
 )
 from clientbridge.services.assistant import AssistantService, Chat, tool_registry
 from clientbridge.services.proposals import RouteCaller, get_route_caller
@@ -112,6 +113,16 @@ async def take_turn(conversation_id: str, body: TurnIn, service: AssistantDep) -
 @router.post("/conversations/{conversation_id}/stop", status_code=204)
 async def stop_turn(conversation_id: str, service: AssistantDep) -> None:
     await service.stop(conversation_id)
+
+
+@router.post(
+    "/wrap-up",
+    response_model=ConversationOut,
+    status_code=201,
+    dependencies=[Depends(assistant_turn_rate_limit)],
+)
+async def wrap_up(body: WrapUpIn, service: AssistantDep) -> ConversationOut:
+    return await service.wrap_up(body)
 
 
 @router.get("/spend", response_model=SpendOut)

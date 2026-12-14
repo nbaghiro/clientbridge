@@ -1,4 +1,4 @@
-"""The assistant's tools: every /v1 route labelled, the reads, finding tools and linking records."""
+"""The assistant: its tools, the chat that uses them and wrap-ups of a visit."""
 
 import asyncio
 import json
@@ -13,10 +13,11 @@ from functools import cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlencode
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, field_validator
 from sqlalchemy import and_, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,8 +25,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from clientbridge.core import clock
 from clientbridge.core.config import get_settings
 from clientbridge.core.db import Sessions, transaction
-from clientbridge.core.deps import Principal, assert_role, is_manager
-from clientbridge.core.errors import AppError, Conflict, Forbidden, NotFound
+from clientbridge.core.deps import Principal, assert_can_act_as, assert_role, is_manager
+from clientbridge.core.errors import AppError, Conflict, Forbidden, NotFound, Unprocessable
 from clientbridge.core.ids import PREFIXES, new_id
 from clientbridge.core.locale import currency_for, format_day_and_time, format_money, locale_for
 from clientbridge.core.scoping import scoped, scoped_delete, scoped_update
@@ -61,10 +62,11 @@ from clientbridge.integrations.turns import TurnState
 from clientbridge.models.assistant import Conversation, Proposal, ProposalSubject
 from clientbridge.models.billing import Invoice
 from clientbridge.models.business import Business, Plan, Staff, User
-from clientbridge.models.clients import Client, Note
+from clientbridge.models.catalog import Item
+from clientbridge.models.clients import Client, Note, Subject
 from clientbridge.models.messaging import Thread
 from clientbridge.models.payments import Payment
-from clientbridge.models.scheduling import Booking
+from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.schemas.assistant import (
     AnswerItem,
     BookingsQuery,
@@ -94,7 +96,11 @@ from clientbridge.schemas.assistant import (
     TurnEvent,
     TurnIn,
     TurnStatus,
+    WrapUpIn,
 )
+from clientbridge.schemas.bookings import AddonAdd, BookingCreate
+from clientbridge.schemas.messaging import MessageSend
+from clientbridge.schemas.notes import NoteCreate
 from clientbridge.schemas.proposals import ProposalOut, ProposalStep
 from clientbridge.services.billing import BillingService
 from clientbridge.services.bookings import BookingService, local_day
@@ -102,6 +108,7 @@ from clientbridge.services.catalog import CatalogService
 from clientbridge.services.clients import ClientService
 from clientbridge.services.messaging import MessageService
 from clientbridge.services.plans import serving
+from clientbridge.services.playbooks import unsupported
 from clientbridge.services.proposals import (
     CONVERSATION_RETENTION,
     ProposalService,
@@ -132,6 +139,8 @@ PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 TOOLS_FILE = PROMPTS / "tools.md"
 CHAT_FILE = PROMPTS / "chat.md"
 SUMMARY_FILE = PROMPTS / "summary.md"
+WRAP_UP_FILE = PROMPTS / "wrap_up.md"
+WRAP_UP_MESSAGE_FILE = PROMPTS / "wrap_up_message.md"
 MAX_ROUNDS = 10
 TURN_SECONDS = 45.0
 # longer than a turn's 45 seconds, so a lock outlives only a turn whose process died
@@ -145,6 +154,37 @@ SUMMARY_CHARS = 320_000
 KEPT_QUESTIONS = 6
 LISTED_CONVERSATIONS = 50
 TITLE_CHARS = 120
+WRAP_UP_TOKENS = 1024
+# days past the one asked for that a full calendar may push the next visit
+REBOOK_SEARCH_DAYS = 14
+MESSAGE_CHARS = 1000
+WRAP_UP_SUMMARY_CHARS = 300
+NOTE_CHARS = 4000
+WRAP_UP_SCHEMA: JsonObject = {
+    "type": "object",
+    "properties": {
+        "note": {"type": "string", "description": "the visit note; empty if nothing to note"},
+        "products": {
+            "type": "array",
+            "description": "products to add to the visit's bill, as the member named them",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "quantity": {"type": "integer", "description": "at least 1"},
+                },
+                "required": ["name", "quantity"],
+            },
+        },
+        "rebook_days": {
+            "type": "integer",
+            "description": "days after this visit for the next one; 0 when not asked",
+        },
+        "tell_client": {"type": "boolean", "description": "the member asked to tell the client"},
+        "summary": {"type": "string", "description": "one sentence on what was prepared"},
+    },
+    "required": ["note", "products", "rebook_days", "tell_client", "summary"],
+}
 
 # Every /v1 route the assistant may call, with its tool name; a change runs only once approved.
 ROUTE_TOOLS: dict[str, tuple[ToolLabel, str]] = {
@@ -238,6 +278,7 @@ EXCLUDED_ROUTES = frozenset(
         "DELETE /v1/assistant/conversations/{conversation_id}",
         "POST /v1/assistant/conversations/{conversation_id}/stop",
         "POST /v1/assistant/conversations/{conversation_id}/turns",
+        "POST /v1/assistant/wrap-up",
         "GET /v1/assistant/spend",
         "GET /v1/bookings/{booking_id}/receipt",
         "GET /v1/bookings/{booking_id}/reminder",
@@ -408,9 +449,12 @@ _STOP_POLL_SECONDS = 0.5
 _SHORT_RESULT_CHARS = 160
 _SPOKEN = frozenset({"question", "model", "results", "resume"})
 _TURN_STATUS = TypeAdapter[TurnStatus](TurnStatus)
+_SPOKEN_WORD = re.compile(r"[^\W_]+")
+_PARENTHESISED = re.compile(r"\([^)]*\)")
 _RECORD_ID = re.compile(rf"\b(?:{'|'.join(sorted(set(PREFIXES.values())))})_[0-9A-Za-z]+\b")
 # a running turn's task, kept so it isn't collected while its stream has gone
 _RUNNING: set[asyncio.Task[None]] = set()
+_UNVISITED = frozenset({"canceled", "no_show"})
 
 
 async def offered_businesses(db: AsyncSession, user_id: str) -> list[str]:
@@ -1216,6 +1260,34 @@ class _Gone(Exception):
     pass
 
 
+class _Product(BaseModel):
+    name: str
+    quantity: int = Field(ge=1, le=99)
+
+
+class _WrapUp(BaseModel):
+    """The model's reading of a wrap-up; code turns it into steps and checks each part."""
+
+    note: str
+    products: list[_Product]
+    rebook_days: int = Field(ge=0, le=365)
+    tell_client: bool
+    summary: str = Field(min_length=1)
+
+    @field_validator("note", "summary", mode="before")
+    @classmethod
+    def _stripped(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+@dataclass(frozen=True)
+class _Visit:
+    booking: Booking
+    service: Item
+    client: Client
+    subject: str | None
+
+
 class AssistantService:
     """The chat: a person's conversations and the loop that answers them, one turn at a time."""
 
@@ -1380,6 +1452,268 @@ class AssistantService:
         _RUNNING.add(task)
         task.add_done_callback(_RUNNING.discard)
         return _drained(queue)
+
+    async def wrap_up(self, data: WrapUpIn) -> ConversationOut:
+        """What a member said after a checked-in visit, as one card in a new conversation."""
+        business = await assert_assistant_on(self.db, self.biz)
+        if self.chat.model is None:
+            raise ModelUnavailable("no language model is configured")
+        visit = await self._checked_in(data.booking_id)
+        locale = locale_for(business=business)
+        deadline = time.monotonic() + TURN_SECONDS
+        draft = await self._read_wrap_up(business, data.transcript, deadline)
+        products = await self._products(draft.products)
+        tz = zone(business.timezone)
+        next_visit = (
+            await self._next_visit(visit, draft.rebook_days, tz) if draft.rebook_days else None
+        )
+        booking = visit.booking
+        facts = [
+            f"business: {business.name}",
+            f"client: {visit.client.name}",
+            f"visit: {visit.service.name} on "
+            f"{format_day_and_time(locale, booking.starts_at, business.timezone)}",
+        ]
+        if visit.subject is not None:
+            facts.append(f"visit for: {visit.subject}")
+        facts += [
+            f"added to the visit: {item.name}" + (f", {quantity} of them" if quantity > 1 else "")
+            for item, quantity in products
+        ]
+        if next_visit is not None:
+            facts.append(
+                f"next visit: {visit.service.name} on "
+                f"{format_day_and_time(locale, next_visit, business.timezone)}"
+            )
+        message = (
+            await self._wrap_up_message(business, facts, data.transcript, deadline)
+            if draft.tell_client
+            else None
+        )
+        steps: list[ProposalStep] = []
+        if draft.note:
+            note = NoteCreate(
+                parent_type="booking", parent_id=booking.id, body=draft.note[:NOTE_CHARS]
+            )
+            steps.append(ProposalStep(route="POST /v1/notes", body=_body(note)))
+        steps += [
+            ProposalStep(
+                route=f"POST /v1/bookings/{booking.id}/addons",
+                body=_body(AddonAdd(item_id=item.id, quantity=quantity)),
+            )
+            for item, quantity in products
+        ]
+        if next_visit is not None and booking.staff_id is not None:
+            rebooked = BookingCreate(
+                client_id=booking.client_id,
+                item_id=visit.service.id,
+                staff_id=booking.staff_id,
+                starts_at=next_visit,
+                subject_id=booking.subject_id,
+                # the wrap-up's own text tells the client, so they don't get two
+                notify=message is None,
+            )
+            steps.append(ProposalStep(route="POST /v1/bookings", body=_body(rebooked)))
+        if message is not None:
+            sent = MessageSend(client_id=booking.client_id, body=message)
+            steps.append(ProposalStep(route="POST /v1/messages", body=_body(sent)))
+        if not steps:
+            raise Unprocessable("the wrap-up asked for nothing to do", code="wrap_up_empty")
+        return await self._wrapped(visit, data.transcript, draft.summary, steps, locale, business)
+
+    async def _checked_in(self, booking_id: str) -> _Visit:
+        """The visit, once checked in, for owners, admins and the member doing it."""
+        booking = await self.db.scalar(
+            scoped(Booking, self.biz, soft_delete=True).where(Booking.id == booking_id)
+        )
+        if booking is None:
+            raise NotFound("booking not found")
+        assert_can_act_as(self.principal, booking.staff_id)
+        if booking.checked_in_at is None or booking.status in _UNVISITED:
+            raise Conflict(
+                "a visit is wrapped up once it's checked in", code="visit_not_checked_in"
+            )
+        service = await self.db.scalar(
+            scoped(Item, self.biz)
+            .join(Slot, Slot.item_id == Item.id)
+            .where(Slot.id == booking.slot_id)
+        )
+        client = await self.db.scalar(
+            scoped(Client, self.biz, soft_delete=True).where(Client.id == booking.client_id)
+        )
+        if service is None or client is None:
+            raise NotFound("booking not found")
+        subject = (
+            await self.db.scalar(
+                scoped(Subject, self.biz, soft_delete=True)
+                .with_only_columns(Subject.name)
+                .where(Subject.id == booking.subject_id)
+            )
+            if booking.subject_id is not None
+            else None
+        )
+        return _Visit(booking=booking, service=service, client=client, subject=subject)
+
+    async def _read_wrap_up(self, business: Business, transcript: str, deadline: float) -> _WrapUp:
+        """The model's reading of the transcript, from at most two tries that fit the schema."""
+        for attempt in range(2):
+            generated = await self._fast(
+                business, wrap_up_prompt(), transcript, deadline, WRAP_UP_SCHEMA
+            )
+            try:
+                return _WrapUp.model_validate_json(generated.text)
+            except ValidationError:
+                _log.warning(
+                    "wrap-up reading was not valid", extra={"business": self.biz, "try": attempt}
+                )
+        raise ModelUnavailable("the wrap-up could not be read")
+
+    async def _wrap_up_message(
+        self, business: Business, facts: Sequence[str], transcript: str, deadline: float
+    ) -> str | None:
+        """The text to the client, whose figures and dates all come from the facts or the member."""
+        content = "\n".join(
+            ["facts:", *(f"- {fact}" for fact in facts), "", "what the member said:", transcript]
+        )
+        known = [*facts, transcript]
+        for attempt in range(2):
+            draft = (
+                await self._fast(business, wrap_up_message_prompt(), content, deadline)
+            ).text.strip()
+            wrong = unsupported(draft, known)
+            if draft and not wrong and len(draft) <= MESSAGE_CHARS:
+                return draft
+            _log.warning(
+                "wrap-up message failed its facts check",
+                extra={"business": self.biz, "try": attempt, "unsupported": wrong[:5]},
+            )
+        return None
+
+    async def _fast(
+        self,
+        business: Business,
+        system: str,
+        content: str,
+        deadline: float,
+        output_schema: JsonObject | None = None,
+    ) -> Generated:
+        model = self.chat.model
+        if model is None:
+            raise ModelUnavailable("no language model is configured")
+        await assert_spend_left(self.chat.spend, self.biz, business.plan)
+        # no transaction stays open while the model writes
+        await self.db.commit()
+        generated = await model.generate(
+            Generation(
+                tier="fast",
+                system=system,
+                turns=(Turn(role="user", parts=(Text(content),)),),
+                output_schema=output_schema,
+                max_tokens=WRAP_UP_TOKENS,
+                deadline=deadline,
+            )
+        )
+        await record_spend(self.chat.spend, self.biz, generated.usage)
+        return generated
+
+    async def _products(self, asked: Sequence[_Product]) -> list[tuple[Item, int]]:
+        """Each product named, matched to the catalog; a name that matches none is refused."""
+        named = [product for product in asked if product.name.strip()]
+        if not named:
+            return []
+        catalog = await self.db.scalars(
+            scoped(Item, self.biz)
+            .where(Item.kind == "product", Item.active.is_(True))
+            .order_by(Item.name, Item.id)
+        )
+        items = catalog.all()
+        found: list[tuple[Item, int]] = []
+        for product in named:
+            item = match_product(product.name, items)
+            if item is None:
+                raise Unprocessable(
+                    f"no catalog product matches {product.name[:100]!r}",
+                    code="wrap_up_unknown_item",
+                )
+            found.append((item, product.quantity))
+        return found
+
+    async def _next_visit(self, visit: _Visit, days: int, tz: ZoneInfo) -> datetime:
+        """The open time nearest the visit's time of day, on the day asked for or soon after."""
+        booking = visit.booking
+        if booking.staff_id is None or visit.service.kind != "service":
+            raise Conflict("this visit can't be booked again", code="wrap_up_no_open_time")
+        local = booking.starts_at.astimezone(tz)
+        wanted = local.date() + timedelta(days=days)
+        bookings = BookingService(self.db, self.principal, self.chat.gateway)
+        now = clock.now()
+        for offset in range(REBOOK_SEARCH_DAYS + 1):
+            day = wanted + timedelta(days=offset)
+            opens = await bookings.open_times(visit.service.id, day, booking.staff_id)
+            starts = [start for _, _, start in opens if start > now]
+            if starts:
+                target = datetime.combine(day, local.timetz().replace(tzinfo=None), tzinfo=tz)
+                return min(starts, key=lambda start: (abs(start - target), start))
+        raise Conflict("no open time near the day asked for", code="wrap_up_no_open_time")
+
+    async def _wrapped(
+        self,
+        visit: _Visit,
+        transcript: str,
+        summary: str,
+        steps: Sequence[ProposalStep],
+        locale: str,
+        business: Business,
+    ) -> ConversationOut:
+        """A new conversation holding the transcript and its card, as if asked in the chat."""
+        booking = visit.booking
+        conversation_id = new_id("conversation")
+        proposal_id = new_id("proposal")
+        linked: JsonObject = {
+            "type": "booking",
+            "id": booking.id,
+            "client": visit.client.name,
+            "starts": format_day_and_time(locale, booking.starts_at, business.timezone),
+        }
+        turns: list[Json] = [
+            {
+                "kind": "question",
+                "text": transcript,
+                "at": clock.now().isoformat(),
+                "record": {"type": "booking", "id": booking.id},
+                "linked": linked,
+            },
+            {
+                "kind": "model",
+                "parts": [{"text": summary[:WRAP_UP_SUMMARY_CHARS], "provider": None}],
+                "proposal": proposal_id,
+                "pending": [],
+            },
+            {"kind": "done", "status": "awaiting_approval"},
+        ]
+        async with transaction(self.db):
+            self.db.add(
+                Conversation(
+                    id=conversation_id,
+                    business_id=self.biz,
+                    user_id=self.principal.user_id,
+                    turns=turns,
+                )
+            )
+            await self.db.flush()
+            self.db.add(
+                Proposal(
+                    id=proposal_id,
+                    business_id=self.biz,
+                    subject_type="booking",
+                    subject_id=booking.id,
+                    conversation_id=conversation_id,
+                    status="open",
+                    steps=[step.model_dump() for step in steps],
+                )
+            )
+            await self.db.flush()
+        return await self.get(conversation_id)
 
     async def _own(self, conversation_id: str) -> Conversation:
         conversation = await self.db.scalar(
@@ -1750,6 +2084,46 @@ def chat_prompt() -> str:
 @cache
 def summary_prompt() -> str:
     return SUMMARY_FILE.read_text().strip()
+
+
+@cache
+def wrap_up_prompt() -> str:
+    return WRAP_UP_FILE.read_text().strip()
+
+
+@cache
+def wrap_up_message_prompt() -> str:
+    return WRAP_UP_MESSAGE_FILE.read_text().strip()
+
+
+def match_product(spoken: str, items: Sequence[Item]) -> Item | None:
+    """The product a spoken name means: the longest name inside it, else the one name holding it."""
+    said = _spoken_words(spoken)
+    if not said:
+        return None
+    named = [(item, _spoken_words(_PARENTHESISED.sub(" ", item.name))) for item in items]
+    inside = [(len(words), item) for item, words in named if words and _within(words, said)]
+    if inside:
+        longest = max(length for length, _ in inside)
+        best = [item for length, item in inside if length == longest]
+        return best[0] if len(best) == 1 else None
+    holding = [item for item, words in named if _within(said, words)]
+    return holding[0] if len(holding) == 1 else None
+
+
+def _spoken_words(text: str) -> list[str]:
+    """Lowercase words with "&" read as "and" and a plural s dropped, as speech names things."""
+    words = _SPOKEN_WORD.findall(text.casefold().replace("&", " and "))
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words]
+
+
+def _within(part: Sequence[str], whole: Sequence[str]) -> bool:
+    size = len(part)
+    return any(list(whole[i : i + size]) == list(part) for i in range(len(whole) - size + 1))
+
+
+def _body(model: BaseModel) -> dict[str, object]:
+    return model.model_dump(mode="json", exclude_unset=True)
 
 
 def system_text(context: JsonObject, memories: JsonObject, entries: Sequence[JsonObject]) -> str:
