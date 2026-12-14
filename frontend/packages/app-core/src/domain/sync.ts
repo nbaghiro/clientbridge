@@ -140,23 +140,27 @@ export function useSyncStatus(): SyncStatus {
     return useSyncExternalStore(subscribe, () => db.currentStatus);
 }
 
+// the browser's network events; React Native has none, so its devices report a lost network through sync
+interface Network {
+    addEventListener?: (type: "online" | "offline", listener: () => void) => void;
+    removeEventListener?: (type: "online" | "offline", listener: () => void) => void;
+    navigator?: { onLine?: boolean };
+}
+
+const network = globalThis as Network;
+
 function subscribeNetwork(changed: () => void): () => void {
-    if (typeof globalThis.addEventListener !== "function") return () => undefined;
-    globalThis.addEventListener("online", changed);
-    globalThis.addEventListener("offline", changed);
+    network.addEventListener?.("online", changed);
+    network.addEventListener?.("offline", changed);
     return () => {
-        globalThis.removeEventListener("online", changed);
-        globalThis.removeEventListener("offline", changed);
+        network.removeEventListener?.("online", changed);
+        network.removeEventListener?.("offline", changed);
     };
 }
 
-// a browser knows its network is gone at once, a sync stream may not; React Native has no onLine
+// a browser knows its network is gone at once, while an open sync stream can hang on unnoticed
 function networkDown(): boolean {
-    return (
-        typeof navigator !== "undefined" &&
-        typeof navigator.onLine === "boolean" &&
-        !navigator.onLine
-    );
+    return network.navigator?.onLine === false;
 }
 
 /** Whether a request can reach the server now: sync is connected and the device has a network. */

@@ -53,15 +53,17 @@ test("key pages read every text from the en-XA catalog", async ({ page }) => {
 
 test("the assistant's review drawer, chat with a change card and settings read every text from the en-XA catalog", async ({
     page,
-    context,
+    browser,
     request,
 }) => {
     test.setTimeout(360_000);
-    // the business is opened in English on the default build; the session cookie serves both ports
-    const english = await context.newPage();
-    await english.goto(`http://localhost:${String(runPort("WEB_E2E_PORT"))}/signup`);
-    const business = await assistantBusiness(english, request);
-    const client = await newClient(english);
+    // the business is opened in English on the default build, then the en-XA build signs in to it
+    const english = await browser.newContext({
+        baseURL: `http://localhost:${String(runPort("WEB_E2E_PORT"))}`,
+    });
+    const setup = await english.newPage();
+    const business = await assistantBusiness(setup, request);
+    const client = await newClient(setup);
     const thread = await clientTexts(request, business, client, "Is Saturday still free?");
     const proposal = await prepared(business.id, thread);
     await runPlaybooks(business.id);
@@ -89,6 +91,9 @@ test("the assistant's review drawer, chat with a change card and settings read e
 
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("lang", "en-XA");
+    await page.fill('input[type="email"]', business.account.email);
+    await page.fill('input[type="password"]', business.account.password);
+    await page.locator('button[type="submit"]').first().click();
     await expect(page).toHaveURL(/\/today$/, { timeout: 60_000 });
     await page
         .locator("main section button")
