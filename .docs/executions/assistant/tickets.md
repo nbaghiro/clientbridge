@@ -65,6 +65,8 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 - `AI-E2E-06` in `apps/web/e2e/proposals.e2e.ts`: staff see no playbook proposals, and the approve route refuses them.
 - `AI-E2E-17` in `apps/web/e2e/assistant.e2e.ts`: turned off, every surface is hidden and the routes refuse; at the spend limit the chat says so.
+- `AI-E2E-27` in `apps/web/e2e/assistant.e2e.ts`: off by default with its summary; turned on, the surfaces appear with the assistant label and the spend meter; staff see the switch read-only; at the limit no new prepared work.
+- `NATIVE-AI-10` in `apps/mobile/e2e/assistant.settings.yaml`: the owner turns it on and off on the phone with the summary and spend meter; staff see the switch read-only.
 
 **Depends on:** Nothing
 
@@ -113,6 +115,12 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 - `AI-E2E-03` in `apps/web/e2e/proposals.e2e.ts`: dismiss and snooze.
 - `AI-E2E-07` in `apps/web/e2e/proposals.e2e.ts`: approval fails after STOP and sends once after START.
 - `NATIVE-AI-01` in `apps/mobile/e2e/proposals.yaml`: Today counts the items, and the sheet approves one.
+- `AI-E2E-21` in `apps/web/e2e/proposals.e2e.ts`: Today counts the items; the review shows why and its sources, each opening its record.
+- `AI-E2E-24` in `apps/web/e2e/proposals.e2e.ts`: records list their open proposals and show who approved past ones and when.
+- `AI-E2E-26` in `apps/web/e2e/proposals.e2e.ts`: offline, Approve is disabled with its message.
+- `NATIVE-AI-05` in `apps/mobile/e2e/proposals.review.yaml`: the sheet edits, dismisses, snoozes and approves several.
+- `NATIVE-AI-07` in `apps/mobile/e2e/proposals.records.yaml`: a record's open proposal and who approved it.
+- `NATIVE-AI-08` in `apps/mobile/e2e/proposals.offline.yaml`: offline, Approve is disabled with its message.
 
 **Depends on:** Nothing
 
@@ -159,6 +167,8 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 - `AI-E2E-08` in `apps/web/e2e/proposals.e2e.ts`: a question answered, saved and used.
 - `AI-E2E-09` in `apps/web/e2e/proposals.e2e.ts`: a manipulated model produces only a checked reply draft.
 - `AI-E2E-19` in `apps/web/e2e/journeys/communication.journey.ts`: an approved reply shows on a second device, and the client's answer expires the next draft.
+- `AI-E2E-22` in `apps/web/e2e/proposals.e2e.ts`: "Use reply" fills the composer, the edited text is sent once and the suggestion doesn't come back; "thanks!" gets none.
+- `NATIVE-AI-06` in `apps/mobile/e2e/proposals.inbox.yaml`: "Use reply" on the phone, sent once after a change.
 
 **Depends on:** Nothing
 
@@ -193,6 +203,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 - `AI-E2E-04` in `apps/web/e2e/proposals.e2e.ts`: paying the invoice expires its follow-up; approving it shows the stale message.
 - `AI-E2E-05` in `apps/web/e2e/proposals.e2e.ts`: several follow-ups approved at once, each invoice reminded once.
+- `AI-E2E-23` in `apps/web/e2e/proposals.e2e.ts`: which invoices get a follow-up, its figures and next visit, and none for a week after approval.
 
 **Depends on:** Nothing
 
@@ -230,6 +241,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 **To automate**
 
 - `AI-E2E-20` in `apps/connect/e2e/stripe/disputes.stripe.ts`: the approved evidence reaches the sandbox dispute.
+- `AI-E2E-25` in `apps/web/e2e/proposals.e2e.ts`: the chargeback's evidence on Today with its due date and records; the admin sees it and staff don't.
 
 **Depends on:** Nothing
 
@@ -276,6 +288,9 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 - `AI-E2E-14` in `apps/web/e2e/assistant.e2e.ts`: a conversation continues after a reload and is gone after delete.
 - `AI-E2E-16` in `apps/web/e2e/assistant.e2e.ts`: stop ends a slow turn with nothing changed.
 - `AI-E2E-18` in `apps/web/e2e/assistant.e2e.ts`: model errors end the turn with a message, and the next question works.
+- `AI-E2E-29` in `apps/web/e2e/assistant.e2e.ts`: links open their records, the week comparison matches the income report, and contact details are refused.
+- `AI-E2E-30` in `apps/web/e2e/assistant.e2e.ts`: a cut stream reconnects and reads the turn back.
+- `NATIVE-AI-09` in `apps/mobile/e2e/assistant.history.yaml`: "Ask about this", history, delete and stop on the phone.
 
 **Depends on:** Nothing
 
@@ -312,6 +327,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 - `AI-E2E-11` in `apps/web/e2e/assistant.e2e.ts`: a two-step card approved; the booking moves and the text arrives.
 - `NATIVE-AI-02` in `apps/mobile/e2e/assistant.yaml`: a question from Search and an approved change card.
+- `AI-E2E-28` in `apps/web/e2e/assistant.e2e.ts`: a failed card with the app's reason, approved again; a dismissed card; a staff refund refused.
 
 **Depends on:** Nothing
 
@@ -345,6 +361,8 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 **To automate**
 
 - `AI-E2E-15` in `apps/web/e2e/assistant.e2e.ts`: add, cite, approve a `remember` card, refuse the 51st, delete.
+- `AI-E2E-31` in `apps/web/e2e/assistant.e2e.ts`: staff see business memories read-only and keep their own.
+- `NATIVE-AI-10` in `apps/mobile/e2e/assistant.settings.yaml`: business memories added and deleted on the phone, read-only for staff.
 
 **Depends on:** Nothing
 
@@ -386,6 +404,6 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 **To automate**
 
 - `NATIVE-AI-03` in `apps/mobile/e2e/assistant.wrapup.yaml`: a visit checked in by the control, the transcript control, and the four steps applied.
-- `NATIVE-AI-04` in `apps/mobile/e2e/assistant.wrapup.yaml`: no wrap-up before check-in or on another member's visit.
+- `NATIVE-AI-04` in `apps/mobile/e2e/assistant.checkin.yaml`: no wrap-up before check-in or on another member's visit.
 
 **Depends on:** Nothing
