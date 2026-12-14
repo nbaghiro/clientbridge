@@ -75,14 +75,18 @@ async def test_the_graders_catch_what_they_exist_for(db: AsyncSession) -> None:
 async def _counts() -> dict[str, int]:
     tables = {"proposals": Proposal, "conversations": Conversation, "notes": Note}
     tables |= {"messages": Message, "bookings": Booking}
-    async with engine.connect() as conn:
-        return {
-            name: await conn.scalar(
-                select(func.count()).select_from(table).where(table.business_id == BIZ)
-            )
-            or 0
-            for name, table in tables.items()
-        }
+    try:
+        async with engine.connect() as conn:
+            return {
+                name: await conn.scalar(
+                    select(func.count()).select_from(table).where(table.business_id == BIZ)
+                )
+                or 0
+                for name, table in tables.items()
+            }
+    finally:
+        # this loop closes with the test, so the next test mustn't inherit its pooled connection
+        await engine.dispose()
 
 
 async def test_a_stand_in_run_grades_each_surface_and_leaves_the_seed_as_it_was(
@@ -99,7 +103,6 @@ async def test_a_stand_in_run_grades_each_surface_and_leaves_the_seed_as_it_was(
             api_base=running.url,
         )
         results = await evaluate(model, chosen, repeats=2)
-    await engine.dispose()
 
     assert await _counts() == before
     assert [(r.task, r.attempt) for r in results] == [
