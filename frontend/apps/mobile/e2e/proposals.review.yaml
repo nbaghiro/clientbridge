@@ -112,7 +112,8 @@ onFlowComplete:
 - tapOn: ${output.pattern(output.draftText)}
 - eraseText: 600
 # erasing stops where the tap left the cursor, so what is left is tapped again with the keyboard put away
-- evalScript: ${output.draftTail = ".*" + output.pattern(output.draftText.slice(-12))}
+# whatever is left is some ending of the draft, so the field is matched against every ending
+- evalScript: ${output.draftTail = "(" + output.draftText.split("").map((c, i) => output.pattern(output.draftText.slice(i))).join("|") + ")"}
 - repeat:
       while:
           visible: ${output.draftTail}

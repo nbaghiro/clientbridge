@@ -165,6 +165,7 @@ onFlowComplete:
           NAME: "Tobias"
 - tapOn: "Setup"
 - assertNotVisible: "Business"
+- tapOn: "Back|Go back|Navigate up"
 - tapOn: "Today"
 - tapOn: "Search"
 - extendedWaitUntil:
