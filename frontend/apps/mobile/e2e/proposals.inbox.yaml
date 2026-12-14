@@ -1,0 +1,93 @@
+appId: ${APP_ID}
+name: NATIVE-AI-06 A thread's suggested reply goes into the composer with Use reply; sent after a change, the changed text reaches the client once and the suggestion is gone for good
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: texting-number
+          PAYLOAD: ${output.ai.business}
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Ines Valcourt"
+          KEY: client
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${"--to " + output.ai.business + " " + output.client.phone + " Is there parking near you?"}
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          PREPARE: "1"
+          UNTIL: "output.state.proposals.filter(p => p.status === 'open' && p.client_id === output.client.id).length === 1"
+- evalScript: ${output.reply = output.state.proposals.filter(p => p.client_id === output.client.id)[0]}
+- evalScript: ${output.text = output.draft(output.reply)}
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- tapOn:
+      id: "tab-inbox"
+- extendedWaitUntil:
+      visible: ".*Ines Valcourt.*"
+      timeout: 60000
+- tapOn: ".*Ines Valcourt.*"
+- extendedWaitUntil:
+      visible: "Suggested reply"
+      timeout: 60000
+- assertVisible: ${output.pattern(output.text)}
+- assertVisible: "Is there parking near you\\?"
+- takeScreenshot: inbox-suggested
+- tapOn: "Use reply"
+# the composer's count shows it holds the whole draft
+- extendedWaitUntil:
+      visible: ${output.text.length + " characters · .*"}
+      timeout: 10000
+- tapOn: "Confirmed"
+- assertNotVisible: ${output.text.length + " characters · .*"}
+- takeScreenshot: inbox-changed
+- tapOn: "Send"
+- extendedWaitUntil:
+      notVisible: "Suggested reply"
+      timeout: 60000
+- extendedWaitUntil:
+      visible: ${output.pattern(output.text) + " .+"}
+      timeout: 60000
+- takeScreenshot: inbox-sent
+
+# the changed draft went out once, the draft alone never did, and sending by hand expired the proposal
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.messages.filter(m => m.client_id === output.client.id && m.direction === 'out').length === 1"
+- evalScript: ${output.sent = output.state.messages.filter(m => m.client_id === output.client.id && m.direction === "out")[0].body}
+- assertTrue: ${output.sent.indexOf(output.text) === 0 && output.sent.length > output.text.length}
+- assertTrue: ${output.state.proposals.filter(p => p.client_id === output.client.id).length === 0}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.client.phone}
+          WORDS: ${output.words(output.text)}
+- assertTrue: ${output.texts === 1}
+# the next playbook run finds the business's reply and prepares nothing new
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: playbooks
+          PAYLOAD: ${output.ai.business}
+- runScript: helpers/assistant-state.js
+- assertTrue: ${output.state.proposals.filter(p => p.client_id === output.client.id).length === 0}
+- assertNotVisible: "Suggested reply"

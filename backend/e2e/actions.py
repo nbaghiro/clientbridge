@@ -919,14 +919,18 @@ def client_photo_main(argv: list[str]) -> None:
     print(json.dumps(asyncio.run(client_photo(args.client_id, args.file_id, args.upload_url))))
 
 
-async def text_in(phone: str, words: str) -> None:
-    """A text from phone to the fixture business's number, signed as Twilio signs it."""
+async def text_in(phone: str, words: str, business_id: str | None = None) -> None:
+    """A text from phone to the fixture's or a case business's number, signed as Twilio signs it."""
+    if business_id is not None:
+        _run_namespace(business_id)
     async with SessionLocal() as db:
         number = await db.scalar(
-            select(Business.sms_number).where(Business.id == run_id(FIXTURE_BUSINESS))
+            select(Business.sms_number).where(
+                Business.id == (business_id or run_id(FIXTURE_BUSINESS))
+            )
         )
     if number is None:
-        raise RuntimeError("the fixture business has no texting number")
+        raise RuntimeError("the business has no texting number")
     settings = get_settings()
     form = [
         ("From", phone),
@@ -947,8 +951,9 @@ def text_in_main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(prog="python -m e2e.actions text-in")
     parser.add_argument("phone")
     parser.add_argument("words")
+    parser.add_argument("--to", help="a business the case opened, rather than the fixture's")
     args = parser.parse_args(argv)
-    asyncio.run(text_in(args.phone, args.words))
+    asyncio.run(text_in(args.phone, args.words, args.to))
 
 
 def _run_namespace(*ids: str) -> str:
@@ -1401,6 +1406,101 @@ async def invoice_overdue_main(argv: list[str]) -> None:
         await engine.dispose()
 
 
+# open playbook work the apps list on Today: not snoozed, and its subject unchanged since
+_ON_TODAY = """
+SELECT count(*) AS n FROM proposals p
+WHERE p.business_id = :business AND p.status = 'open' AND p.conversation_id IS NULL
+  AND (p.snoozed_until IS NULL OR p.snoozed_until <= now())
+  AND NOT EXISTS (
+      SELECT 1 FROM messages m WHERE p.subject_type = 'thread' AND m.thread_id = p.subject_id
+      AND m.created_at > p.created_at)
+  AND NOT EXISTS (
+      SELECT 1 FROM invoices i WHERE p.subject_type = 'invoice' AND i.id = p.subject_id
+      AND i.updated_at > p.created_at)
+"""
+
+
+def _decoded(rows: list[Row], *columns: str) -> list[Row]:
+    return [
+        {key: json.loads(v) if key in columns and isinstance(v, str) else v for key, v in r.items()}
+        for r in rows
+    ]
+
+
+async def assistant_state(business_id: str) -> Row:
+    """The assistant's work in a case's business, read as another device would."""
+    _run_namespace(business_id)
+    params: dict[str, object] = {"business": business_id}
+    [business] = await _rows(
+        "SELECT id, assistant_enabled, sms_number FROM businesses WHERE id = :business", params
+    )
+    [today] = await _rows(_ON_TODAY, params)
+    proposals = await _rows(
+        "SELECT p.id, p.status, p.subject_type, p.subject_id, p.conversation_id, p.decided_by, "
+        "p.snoozed_until, p.steps::text AS steps, "
+        "COALESCE(t.client_id, i.client_id) AS client_id FROM proposals p "
+        "LEFT JOIN threads t ON p.subject_type = 'thread' AND t.id = p.subject_id "
+        "LEFT JOIN invoices i ON p.subject_type = 'invoice' AND i.id = p.subject_id "
+        "WHERE p.business_id = :business ORDER BY p.created_at, p.id",
+        params,
+    )
+    conversations = await _rows(
+        "SELECT id, user_id, turns->-1->>'status' AS status, turns->0->>'text' AS question "
+        "FROM conversations WHERE business_id = :business ORDER BY created_at, id",
+        params,
+    )
+    return {
+        "business": business,
+        "today": today["n"],
+        "proposals": _decoded(proposals, "steps"),
+        "threads": await _rows(
+            "SELECT id, client_id FROM threads WHERE business_id = :business ORDER BY id", params
+        ),
+        "messages": await _rows(
+            "SELECT t.client_id, m.direction, m.body, m.status FROM messages m "
+            "JOIN threads t ON t.id = m.thread_id WHERE m.business_id = :business "
+            "ORDER BY m.created_at, m.id",
+            params,
+        ),
+        "reminders": await _rows(
+            "SELECT entity_id FROM audits WHERE business_id = :business "
+            "AND action = 'invoice.remind' ORDER BY created_at, id",
+            params,
+        ),
+        "memories": await _rows(
+            "SELECT id, parent_type, parent_id, body FROM notes WHERE business_id = :business "
+            "AND parent_type IN ('business', 'user') ORDER BY created_at, id",
+            params,
+        ),
+        "conversations": conversations,
+        "bookings": await _rows(
+            "SELECT id, client_id, staff_id, starts_at, status, checked_in_at FROM bookings "
+            "WHERE business_id = :business AND deleted_at IS NULL ORDER BY starts_at, id",
+            params,
+        ),
+        "addons": await _rows(
+            "SELECT booking_id, item_id, quantity FROM addons WHERE business_id = :business "
+            "ORDER BY created_at, id",
+            params,
+        ),
+        "visit_notes": await _rows(
+            "SELECT parent_id, body FROM notes WHERE business_id = :business "
+            "AND parent_type = 'booking' ORDER BY created_at, id",
+            params,
+        ),
+    }
+
+
+async def assistant_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions assistant")
+    parser.add_argument("business_id")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await assistant_state(args.business_id)))
+    finally:
+        await engine.dispose()
+
+
 def model_fault_main(argv: list[str]) -> None:
     """Queue a model stand-in fault for the calls whose request holds the case's token."""
     parser = argparse.ArgumentParser(prog="python -m e2e.actions model-fault")
@@ -1693,6 +1793,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "model-fault": model_fault_main,
     "playbooks": lambda argv: asyncio.run(playbooks_main(argv)),
     "invoice-overdue": lambda argv: asyncio.run(invoice_overdue_main(argv)),
+    "assistant": lambda argv: asyncio.run(assistant_main(argv)),
 }
 
 

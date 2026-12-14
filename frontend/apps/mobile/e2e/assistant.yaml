@@ -1,0 +1,105 @@
+appId: ${APP_ID}
+name: NATIVE-AI-02 A question asked from Search answers in the full-screen chat from today's bookings, and a change card that moves a visit and texts the client, once approved, moves the visit and the text arrives
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: texting-number
+          PAYLOAD: ${output.ai.business}
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Lucan Ferreira"
+          KEY: today
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Mireille Okafor"
+          KEY: tomorrow
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: book
+          CLIENT: ${output.today.id}
+          WHEN: today
+          KEY: todayVisit
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: book
+          CLIENT: ${output.tomorrow.id}
+          WHEN: tomorrow
+          KEY: tomorrowVisit
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- tapOn: "Search"
+- inputText: "Who is booked today?"
+- extendedWaitUntil:
+      visible: ".*Ask the assistant.*"
+      timeout: 30000
+- tapOn: ".*Ask the assistant.*"
+- extendedWaitUntil:
+      visible: "Assistant"
+      timeout: 30000
+- assertVisible: "Who is booked today\\?"
+- extendedWaitUntil:
+      visible: "Today you have Lucan Ferreira at .+\\."
+      timeout: 90000
+- assertVisible: ".*Looked at bookings.*"
+- assertVisible: ".*Written by the assistant.*"
+- assertNotVisible: ".*Mireille Okafor.*"
+- takeScreenshot: chat-answer
+
+# a change comes back as a card, and only approving it changes the visit and texts the client
+- tapOn: "Ask about your business, or ask for a change.*"
+- inputText: "Move tomorrow's visit to the first open time and text the client"
+- tapOn: "Ask"
+- extendedWaitUntil:
+      visible: "Change to approve"
+      timeout: 90000
+- assertVisible: "Move the visit to .+"
+- assertVisible: ".*Text Mireille Okafor.*"
+- takeScreenshot: chat-card
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => p.conversation_id !== null && p.status === 'open').length === 1"
+- evalScript: ${output.card = output.state.proposals.filter(p => p.conversation_id !== null)[0]}
+- evalScript: ${output.moveTo = output.card.steps.filter(s => s.route === "PATCH /v1/bookings/" + output.tomorrowVisit.id)[0].body.starts_at}
+- evalScript: ${output.text = output.draft(output.card)}
+- assertTrue: ${output.card.steps.length === 2}
+- assertTrue: ${Date.parse(output.state.bookings.filter(b => b.id === output.tomorrowVisit.id)[0].starts_at) === Date.parse(output.tomorrowVisit.starts_at)}
+- assertTrue: ${output.state.messages.filter(m => m.client_id === output.tomorrow.id && m.direction === "out").length === 0}
+- tapOn: "Approve"
+- extendedWaitUntil:
+      visible: "Done\\. The visit moved and the client has the text\\."
+      timeout: 90000
+- takeScreenshot: chat-approved
+
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => p.id === output.card.id && p.status === 'approved').length === 1"
+- assertTrue: ${Date.parse(output.state.bookings.filter(b => b.id === output.tomorrowVisit.id)[0].starts_at) === Date.parse(output.moveTo)}
+- assertTrue: ${output.state.messages.filter(m => m.client_id === output.tomorrow.id && m.direction === "out" && m.body === output.text).length === 1}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.tomorrow.phone}
+          WORDS: "Your visit is now"
+- assertTrue: ${output.texts === 1}

@@ -1,0 +1,214 @@
+appId: ${APP_ID}
+name: NATIVE-AI-05 The review sheet sends an edited reply as edited, dismisses one and snoozes another until its time under Snoozed, and approves two follow-ups at once, reminding each invoice once
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: texting-number
+          PAYLOAD: ${output.ai.business}
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Cora Lindqvist"
+          KEY: edited
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Dov Achterberg"
+          KEY: dismissed
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Elif Marchand"
+          KEY: snoozed
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Farah Quintero"
+          KEY: owing
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: invoice
+          CLIENT: ${output.owing.id}
+          KEY: firstInvoice
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: invoice
+          CLIENT: ${output.owing.id}
+          KEY: secondInvoice
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: invoice-overdue
+          PAYLOAD: ${output.firstInvoice.id + " 10"}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: invoice-overdue
+          PAYLOAD: ${output.secondInvoice.id + " 10"}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${"--to " + output.ai.business + " " + output.edited.phone + " Can I bring my own brush?"}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${"--to " + output.ai.business + " " + output.dismissed.phone + " Do you trim nails too?"}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${"--to " + output.ai.business + " " + output.snoozed.phone + " Are you open on Monday?"}
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          PREPARE: "1"
+          UNTIL: "output.state.proposals.filter(p => p.status === 'open').length === 5"
+- evalScript: ${output.ofClient = (client) => output.state.proposals.filter(p => p.client_id === client.id)[0]}
+- evalScript: ${output.ofSubject = (id) => output.state.proposals.filter(p => p.subject_id === id)[0]}
+- evalScript: ${output.editing = output.ofClient(output.edited)}
+- evalScript: ${output.dismissing = output.ofClient(output.dismissed)}
+- evalScript: ${output.snoozing = output.ofClient(output.snoozed)}
+- evalScript: ${output.draftText = output.draft(output.editing)}
+- evalScript: ${output.editedText = "Yes, bring it along and we will use it. See you soon."}
+- assertTrue: ${output.ofSubject(output.firstInvoice.id).steps[0].route === "POST /v1/invoices/" + output.firstInvoice.id + "/remind"}
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- scrollUntilVisible:
+      element: "5 prepared by the assistant"
+      direction: DOWN
+      timeout: 60000
+- takeScreenshot: review-today
+
+# an edited reply is sent as edited
+- scrollUntilVisible:
+      element: ".*Reply prepared for Cora Lindqvist.*"
+      direction: DOWN
+- tapOn: ".*Reply prepared for Cora Lindqvist.*"
+- extendedWaitUntil:
+      visible: "Prepared by the assistant"
+      timeout: 30000
+- tapOn: ${output.pattern(output.draftText)}
+- eraseText: 600
+- inputText: ${output.editedText}
+# the sheet's title puts the keyboard away, which covers the sheet's buttons on Android
+- tapOn:
+      text: "Reply prepared for Cora Lindqvist"
+      index: 0
+- assertVisible: ${output.pattern(output.editedText)}
+- takeScreenshot: review-edited
+- tapOn: "Approve"
+- extendedWaitUntil:
+      notVisible: "Prepared by the assistant"
+      timeout: 60000
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => p.id === output.editing.id && p.status === 'approved').length === 1"
+- assertTrue: ${output.draft(output.ofClient(output.edited)) === output.editedText}
+- assertTrue: ${output.state.messages.filter(m => m.client_id === output.edited.id && m.direction === "out" && m.body === output.editedText).length === 1}
+- assertTrue: ${output.state.messages.filter(m => m.client_id === output.edited.id && m.body === output.draftText).length === 0}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.edited.phone}
+          WORDS: ${output.editedText}
+- assertTrue: ${output.texts === 1}
+
+# a dismissed reply leaves Today and sends nothing
+- scrollUntilVisible:
+      element: ".*Reply prepared for Dov Achterberg.*"
+      direction: DOWN
+- tapOn: ".*Reply prepared for Dov Achterberg.*"
+- extendedWaitUntil:
+      visible: "Prepared by the assistant"
+      timeout: 30000
+- tapOn: "Dismiss"
+- extendedWaitUntil:
+      notVisible: "Prepared by the assistant"
+      timeout: 60000
+- extendedWaitUntil:
+      notVisible: ".*Reply prepared for Dov Achterberg.*"
+      timeout: 60000
+
+# a snoozed reply waits under Snoozed with the time it comes back
+- scrollUntilVisible:
+      element: ".*Reply prepared for Elif Marchand.*"
+      direction: DOWN
+- tapOn: ".*Reply prepared for Elif Marchand.*"
+- extendedWaitUntil:
+      visible: "Prepared by the assistant"
+      timeout: 30000
+- tapOn: "Snooze"
+- extendedWaitUntil:
+      visible: "Tomorrow, .*"
+      timeout: 10000
+- copyTextFrom: "Tomorrow, .*"
+- evalScript: ${output.until = maestro.copiedText.replace("Tomorrow, ", "")}
+- tapOn: "Tomorrow, .*"
+- extendedWaitUntil:
+      notVisible: "Prepared by the assistant"
+      timeout: 60000
+- scrollUntilVisible:
+      element: ${"Snoozed until " + output.pattern(output.until)}
+      direction: DOWN
+      timeout: 60000
+- assertVisible: ".*Reply prepared for Elif Marchand.*"
+- takeScreenshot: review-snoozed
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => (p.id === output.dismissing.id && p.status === 'dismissed') || (p.id === output.snoozing.id && p.snoozed_until !== null)).length === 2"
+- assertTrue: ${output.ofClient(output.dismissed).decided_by === output.ai.owner.userId}
+- assertTrue: ${output.ofClient(output.snoozed).status === "open"}
+- assertTrue: ${output.state.messages.filter(m => m.direction === "out" && (m.client_id === output.dismissed.id || m.client_id === output.snoozed.id)).length === 0}
+- assertTrue: ${output.state.today === 2}
+
+# two follow-ups approved at once remind each invoice once
+- scrollUntilVisible:
+      element: "2 prepared by the assistant"
+      direction: UP
+- tapOn: "Approve follow-ups"
+- extendedWaitUntil:
+      visible: '${"Follow-up prepared for invoice #" + output.firstInvoice.number + "\\..*"}'
+      timeout: 30000
+- assertVisible: '${"Follow-up prepared for invoice #" + output.secondInvoice.number + "\\..*"}'
+- tapOn: "Select all"
+- tapOn: "Approve 2 follow-ups"
+- extendedWaitUntil:
+      visible: "2 reminders sent\\."
+      timeout: 60000
+- takeScreenshot: review-follow-ups
+- runFlow: helpers/close-sheet.yaml
+- extendedWaitUntil:
+      notVisible: ".* prepared by the assistant"
+      timeout: 60000
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.reminders.length === 2"
+- assertTrue: ${output.state.reminders.filter(r => r.entity_id === output.firstInvoice.id).length === 1}
+- assertTrue: ${output.state.reminders.filter(r => r.entity_id === output.secondInvoice.id).length === 1}
+- assertTrue: ${output.ofSubject(output.firstInvoice.id).status === "approved" && output.ofSubject(output.secondInvoice.id).status === "approved"}
+- assertTrue: ${output.state.today === 0}

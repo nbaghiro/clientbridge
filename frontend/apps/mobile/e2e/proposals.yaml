@@ -1,0 +1,96 @@
+appId: ${APP_ID}
+name: NATIVE-AI-01 Today counts the replies the assistant prepared, and the review sheet approves one, which reaches the client word for word once and leaves Today
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: texting-number
+          PAYLOAD: ${output.ai.business}
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Aurelie Fenwick"
+          KEY: first
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Bastian Ilunga"
+          KEY: second
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${"--to " + output.ai.business + " " + output.first.phone + " Can I bring my own shampoo next time?"}
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${"--to " + output.ai.business + " " + output.second.phone + " Do you have room on Saturday?"}
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          PREPARE: "1"
+          UNTIL: "output.state.proposals.filter(p => p.status === 'open' && p.subject_type === 'thread').length === 2"
+- evalScript: ${output.reply = output.state.proposals.filter(p => p.client_id === output.first.id)[0]}
+- evalScript: ${output.text = output.draft(output.reply)}
+- assertTrue: ${output.reply.steps.length === 1 && output.reply.steps[0].route === "POST /v1/messages"}
+- assertTrue: ${output.state.today === 2}
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- scrollUntilVisible:
+      element: "2 prepared by the assistant"
+      direction: DOWN
+      timeout: 60000
+- assertVisible: ".*Reply prepared for Aurelie Fenwick.*"
+- assertVisible: ".*Reply prepared for Bastian Ilunga.*"
+- takeScreenshot: prepared-today
+- tapOn: ".*Reply prepared for Aurelie Fenwick.*"
+- extendedWaitUntil:
+      visible: "Prepared by the assistant"
+      timeout: 30000
+- assertVisible: "Aurelie Fenwick texted .* and hasn.t had a reply yet\\."
+- assertVisible: ${output.pattern(output.text)}
+- assertVisible: ".*Texts with the client.*"
+- takeScreenshot: prepared-review
+- tapOn: "Approve"
+- extendedWaitUntil:
+      notVisible: "Prepared by the assistant"
+      timeout: 60000
+- extendedWaitUntil:
+      visible: "1 prepared by the assistant"
+      timeout: 60000
+- assertNotVisible: ".*Reply prepared for Aurelie Fenwick.*"
+- assertVisible: ".*Reply prepared for Bastian Ilunga.*"
+- takeScreenshot: prepared-approved
+
+# the server ran the app's own message route once, as the owner, and the client got that text once
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => p.id === output.reply.id && p.status === 'approved').length === 1"
+- evalScript: ${output.approved = output.state.proposals.filter(p => p.id === output.reply.id)[0]}
+- assertTrue: ${output.approved.decided_by === output.ai.owner.userId}
+- assertTrue: ${output.approved.steps[0].result.status === 200}
+- assertTrue: ${output.state.messages.filter(m => m.client_id === output.first.id && m.direction === "out" && m.body === output.text).length === 1}
+- assertTrue: ${output.state.today === 1}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.first.phone}
+          WORDS: ${output.words(output.text)}
+- assertTrue: ${output.texts === 1}

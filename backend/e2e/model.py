@@ -24,8 +24,7 @@ LOCATION = "northamerica-northeast1"
 FACTS = "facts:"
 INVENTED_AMOUNT = "$4,321.09"
 
-# amount adds a figure the request never gave; call answers with the named tool call instead;
-# answer replies with the case's own JSON, such as a decision the templates never make
+# amount invents a figure, call answers with a tool call, answer with the case's own JSON
 Fault = Literal["amount", "call", "answer", "429", "500", "slow"]
 FAULTS: tuple[Fault, ...] = ("amount", "call", "answer", "429", "500", "slow")
 type Round = JsonObject

@@ -1,0 +1,115 @@
+appId: ${APP_ID}
+name: NATIVE-AI-09 Ask about this on a client's record answers about that client; the conversation is listed in Past conversations beside a newer one, reopens and is gone once deleted; Stop ends a slow answer with nothing changed
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Noor Castellanos"
+          KEY: client
+- evalScript: ${output.token = "case" + String(Date.now()) + String(Math.floor(Math.random() * 1000))}
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- tapOn: "Clients"
+- extendedWaitUntil:
+      visible: ".*Noor Castellanos.*"
+      timeout: 60000
+- tapOn: ".*Noor Castellanos.*"
+- extendedWaitUntil:
+      visible: "Ask about this"
+      timeout: 60000
+- tapOn: "Ask about this"
+- extendedWaitUntil:
+      visible: "When was this client last in\\?"
+      timeout: 30000
+- takeScreenshot: chat-record
+- tapOn: "When was this client last in\\?"
+- extendedWaitUntil:
+      visible: "I opened Noor Castellanos.s record\\. Their visits are listed there\\."
+      timeout: 90000
+- assertVisible: ".*Opened a record.*"
+- takeScreenshot: chat-record-answer
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.conversations.length === 1 && output.state.conversations[0].status === 'answered'"
+- assertTrue: ${output.state.conversations[0].question === "When was this client last in?"}
+- assertTrue: ${output.state.conversations[0].user_id === output.ai.owner.userId}
+
+# the conversation is listed beside a newer one, reopens, and once deleted is gone from the list and the server
+- tapOn: "New conversation"
+- tapOn: "Ask about this record.*|Ask about your business, or ask for a change.*"
+- inputText: "What do you remember?"
+- tapOn: "Ask"
+- extendedWaitUntil:
+      visible: "Here is what I remember: nothing yet"
+      timeout: 90000
+- assertNotVisible: "I opened Noor Castellanos.s record\\..*"
+- tapOn: "Past conversations"
+- extendedWaitUntil:
+      visible: ".*When was this client last in\\?.*"
+      timeout: 30000
+- assertVisible: ".*What do you remember\\?.*"
+- takeScreenshot: chat-history
+- tapOn: ".*When was this client last in\\?.*"
+- extendedWaitUntil:
+      visible: "I opened Noor Castellanos.s record\\. Their visits are listed there\\."
+      timeout: 30000
+- assertNotVisible: "Here is what I remember: .*"
+- tapOn: "Past conversations"
+- extendedWaitUntil:
+      visible: "Delete When was this client last in\\?"
+      timeout: 30000
+- tapOn: "Delete When was this client last in\\?"
+- extendedWaitUntil:
+      notVisible: "Delete When was this client last in\\?"
+      timeout: 30000
+- assertVisible: "Delete What do you remember\\?"
+- takeScreenshot: chat-history-deleted
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.conversations.length === 1"
+- assertTrue: ${output.state.conversations[0].question === "What do you remember?"}
+- runFlow: helpers/close-sheet.yaml
+
+# Stop ends a slow answer, and nothing is changed or answered after it
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: model-fault
+          PAYLOAD: ${output.token + " slow --seconds 45"}
+- tapOn: "New conversation"
+- tapOn: "Ask about this record.*|Ask about your business, or ask for a change.*"
+- inputText: ${"Summarise this month for me? " + output.token}
+- tapOn: "Ask"
+- extendedWaitUntil:
+      visible: "Stop"
+      timeout: 30000
+- tapOn: "Stop"
+- extendedWaitUntil:
+      visible: "Stopped\\. Nothing was changed\\."
+      timeout: 90000
+- extendedWaitUntil:
+      visible: "Ask"
+      timeout: 90000
+- assertNotVisible: "Here is my answer to: .*"
+- takeScreenshot: chat-stopped
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.conversations.length === 2 && output.state.conversations[1].status === 'stopped'"
+- assertTrue: ${output.state.proposals.length === 0}

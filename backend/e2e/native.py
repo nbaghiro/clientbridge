@@ -482,7 +482,13 @@ def run_native(
         ).stdout
 
     def text_in(body: bytes) -> None:
-        e2e_action("text-in", body.decode().split(" ", 1))
+        # "--to <business> <phone> <words>" texts a business the flow opened, not the fixture
+        words = body.decode()
+        to: list[str] = []
+        if words.startswith("--to "):
+            _, business, words = words.split(" ", 2)
+            to = ["--to", business]
+        e2e_action("text-in", [*words.split(" ", 1), *to])
 
     def text_fault(body: bytes) -> None:
         phone, fault = body.decode().split()
@@ -554,6 +560,10 @@ def run_native(
                 "/check-in": lambda body: e2e_action("check-in", [body.decode()]),
                 "/model-fault": lambda body: e2e_action("model-fault", shlex.split(body.decode())),
                 "/playbooks": lambda body: e2e_action("playbooks", shlex.split(body.decode())),
+                "/invoice-overdue": lambda body: e2e_action(
+                    "invoice-overdue", body.decode().split()
+                ),
+                "/assistant": lambda body: e2e_action("assistant", [body.decode()]),
             },
             stack.directory / "control.log",
         ) as control,
