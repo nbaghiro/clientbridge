@@ -813,8 +813,13 @@ test("AI-E2E-25 dispute evidence waits on Today with the bank's date, lists the 
     await expect(
         page.getByRole("dialog").getByText(client.name, { exact: true }).first(),
     ).toBeVisible({ timeout: 60_000 });
+    // the sheet holds a copy for narrow screens too, hidden at this width
     await expect(
-        page.getByRole("dialog").getByText("Pickup by 6 pm.", { exact: true }).first(),
+        page
+            .getByRole("dialog")
+            .getByText("Pickup by 6 pm.", { exact: true })
+            .filter({ visible: true })
+            .first(),
     ).toBeVisible();
     await openSource(page, title, p.sources.texts, { path: "/inbox", open: client.id });
     await expect(page.getByRole("heading", { name: client.name, exact: true })).toBeVisible({
