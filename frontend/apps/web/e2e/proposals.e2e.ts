@@ -469,10 +469,10 @@ test("AI-E2E-21 Today counts prepared work, and each review says why and opens t
     await expect(reply.getByRole("button", { name: p.sources.texts, exact: true })).toBeVisible();
     await reply.getByRole("button", { name: client.name, exact: true }).click();
     await expect(reply).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/clients\\?open=${client.id}$`));
     await expect(page.getByRole("complementary", { name: client.name, exact: true })).toBeVisible({
         timeout: 60_000,
     });
+    await expect(page).toHaveURL(/\/clients$/);
 
     const owed = formatMoney(1000, CAD);
     const followUp = await reviewFromToday(page, p.followUpTitle(invoice.number));
@@ -493,10 +493,10 @@ test("AI-E2E-21 Today counts prepared work, and each review says why and opens t
         .getByRole("button", { name: p.sources.invoice(invoice.number), exact: true })
         .click();
     await expect(followUp).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/payments/invoices\\?open=${invoice.id}$`));
     await expect(
         page.getByRole("dialog").getByText(invoice.client.name, { exact: true }).first(),
     ).toBeVisible({ timeout: 60_000 });
+    await expect(page).toHaveURL(/\/payments\/invoices$/);
 });
 
 test("AI-E2E-22 Use reply fills the composer, the edited text is sent once, and a thank-you gets no suggestion", async ({
@@ -731,7 +731,8 @@ test("AI-E2E-25 dispute evidence waits on Today with the bank's date, lists the 
 }) => {
     test.setTimeout(480_000);
     const business = await assistantBusiness(page, request);
-    const booked = await bookedClient(page, business, 1);
+    // yesterday's visit, so it has started and can be completed
+    const booked = await bookedClient(page, business, -1);
     const client = booked.client;
     await checkedInAndOut(page, booked.bookingId);
     const invoice = await invoicedVisit(page, booked.bookingId, client);

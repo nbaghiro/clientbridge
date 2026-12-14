@@ -56,8 +56,11 @@ onFlowComplete:
       element: "2 prepared by the assistant"
       direction: DOWN
       timeout: 60000
+- scrollUntilVisible:
+      element: ".*Reply prepared for Bastian Ilunga.*"
+      direction: DOWN
+      timeout: 30000
 - assertVisible: ".*Reply prepared for Aurelie Fenwick.*"
-- assertVisible: ".*Reply prepared for Bastian Ilunga.*"
 - takeScreenshot: prepared-today
 - tapOn: ".*Reply prepared for Aurelie Fenwick.*"
 - extendedWaitUntil:

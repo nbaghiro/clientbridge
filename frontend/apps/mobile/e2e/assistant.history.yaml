@@ -64,7 +64,8 @@ onFlowComplete:
       timeout: 30000
 - assertVisible: ".*What do you remember\\?.*"
 - takeScreenshot: chat-history
-- tapOn: ".*When was this client last in\\?.*"
+# the full title, since the row's Delete button is named after it too
+- tapOn: "When was this client last in\\?"
 - extendedWaitUntil:
       visible: "I opened Noor Castellanos.s record\\. Their visits are listed there\\."
       timeout: 30000

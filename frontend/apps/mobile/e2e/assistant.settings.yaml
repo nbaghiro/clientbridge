@@ -1,5 +1,5 @@
 appId: ${APP_ID}
-name: NATIVE-AI-10 The owner turns the assistant on after its summary, sees the month's spend and the Ask row in Search, and adds and deletes a business memory; an admin sees the switch read-only and staff read the business memories without changing them; turned off, the Ask row is gone
+name: NATIVE-AI-10 The owner turns the assistant on after its summary, sees the month's spend and the Ask row in Search, and adds and deletes a business memory; an admin sees the switch read-only and staff only read them; off, the Ask row is gone
 tags:
     - lane
 onFlowComplete:

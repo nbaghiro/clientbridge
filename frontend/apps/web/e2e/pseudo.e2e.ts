@@ -59,7 +59,7 @@ test("the assistant's review drawer, chat with a change card and settings read e
     test.setTimeout(360_000);
     // the business is opened in English on the default build; the session cookie serves both ports
     const english = await context.newPage();
-    await english.goto(`http://localhost:${String(runPort("WEB_E2E_PORT"))}/`);
+    await english.goto(`http://localhost:${String(runPort("WEB_E2E_PORT"))}/signup`);
     const business = await assistantBusiness(english, request);
     const client = await newClient(english);
     const thread = await clientTexts(request, business, client, "Is Saturday still free?");

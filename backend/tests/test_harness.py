@@ -860,10 +860,11 @@ def test_every_case_in_a_lanes_files_is_registered_for_that_lane() -> None:
 
 
 def test_every_mobile_flow_name_is_a_valid_artifact_path() -> None:
-    # Maestro names a debug folder after each flow, and upload-artifact refuses these characters
+    # each flow names a debug folder, so it fits a file name and upload-artifact's characters
     flows = (functional.ROOT / "frontend" / "apps" / "mobile" / "e2e").rglob("*.yaml")
     names = [re.findall(r"^name: (.*)$", path.read_text(), re.MULTILINE) for path in flows]
     assert not [name for found in names for name in found if set(name) & set('":<>|*?')]
+    assert not [name for found in names for name in found if len(name.encode()) > 255]
 
 
 def test_every_sync_case_is_written_once_and_each_project_is_configured() -> None:

@@ -142,6 +142,13 @@ def _text(content: JsonObject) -> str:
     return "".join(str(part["text"]) for part in _parts(content) if "text" in part)
 
 
+def _latest(content: JsonObject) -> str:
+    """The newest question in a user turn, which also holds questions a failed turn left."""
+    texts = [str(part["text"]) for part in _parts(content) if "text" in part]
+    starts = [i for i, text in enumerate(texts) if not text.startswith(_OPENED_FROM)]
+    return "".join(texts[starts[-1] :] if starts else texts)
+
+
 def signature(name: str) -> str:
     """What the stand-in signs a call with; Gemini refuses a history that drops it."""
     return base64.b64encode(_SIGNED + name.encode()).decode()
@@ -334,7 +341,7 @@ def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) 
         for index, content in enumerate(contents)
         if content.get("role") == "user" and _text(content)
     ]
-    question = _text(contents[asked[-1]]) if asked else ""
+    question = _latest(contents[asked[-1]]) if asked else ""
     later = contents[asked[-1] + 1 :] if asked else contents
     facts = _facts(question)
     draft = (f"Thanks for your message. {' '.join(facts)}" if facts else question) + invented

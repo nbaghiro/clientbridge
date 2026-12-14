@@ -798,6 +798,15 @@ async def test_a_script_reads_the_memories_the_record_and_last_week(
     assert answered.text == f"cl_9 from {last} to {last + timedelta(days=6)}"
 
 
+async def test_a_user_turn_holding_a_failed_turns_question_answers_the_newest(
+    stand_in: ModelStandIn,
+) -> None:
+    model = _stand_in_model(stand_in)
+    merged = Turn(role="user", parts=(Text("Who owes me money?"), Text("What is on tomorrow?")))
+    answered = await model.generate(_chat(merged))
+    assert answered.text == "Here is my answer to: What is on tomorrow?"
+
+
 async def test_a_tool_read_twice_answers_under_a_numbered_name(stand_in: ModelStandIn) -> None:
     model = _stand_in_model(stand_in)
     question = _user("Two invoice reads please")

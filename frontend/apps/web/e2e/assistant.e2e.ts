@@ -14,6 +14,7 @@ import {
     conversationsOf,
     faultsTaken,
     joinMember,
+    openPalette,
     memoriesOf,
     pattern,
     queueModelFault,
@@ -87,7 +88,7 @@ function weeks(): { lastStart: string; lastEnd: string; beforeStart: string; bef
 function memoryGroup(chat: Locator, title: string): Locator {
     return chat
         .locator("section")
-        .filter({ has: chat.getByRole("heading", { name: title, exact: true }) })
+        .filter({ has: chat.page().getByRole("heading", { name: title, exact: true }) })
         .last();
 }
 
@@ -212,7 +213,10 @@ test("AI-E2E-13 Ask about this on a client's record asks with that record and li
     });
     await chat.getByRole("button", { name: client.name, exact: true }).click();
     await expect(chat).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/clients\\?open=${client.id}$`));
+    await expect(page.getByRole("complementary", { name: client.name, exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
+    await expect(page).toHaveURL(/\/clients$/);
 });
 
 test("AI-E2E-14 a conversation is still there after a reload and is gone once deleted", async ({
@@ -362,10 +366,8 @@ test("AI-E2E-17 turned off, every assistant surface hides and its routes refuse;
     await expect(
         todayPanel(page).getByText(p.replyTitle(client.name), { exact: true }),
     ).toHaveCount(0);
-    await page.keyboard.press("ControlOrMeta+k");
+    const palette = await openPalette(page);
     await page.keyboard.type("Which invoices are still open?");
-    const palette = page.getByRole("dialog");
-    await expect(palette.getByText(strings.search.jumpTo)).toBeVisible();
     await expect(palette.getByRole("button").filter({ hasText: a.askTitle })).toHaveCount(0);
     await page.keyboard.press("Escape");
     for (const [path, body] of [
@@ -449,7 +451,7 @@ test("AI-E2E-27 the owner turns the assistant on in settings, its surfaces appea
     ).toBeVisible({ timeout: 60_000 });
 
     const client = await newClient(page);
-    const chat = await askFromPalette(page, "Who is booked today?");
+    const chat = await askFromPalette(page, "What should I prepare for tomorrow?");
     await turnEnded(chat);
     await expect(chat.getByText(a.chat.writtenByAssistant, { exact: true }).first()).toBeVisible();
     await page.keyboard.press("Escape");
@@ -642,7 +644,10 @@ test("AI-E2E-29 a comparison of two weeks matches the income report, and a phone
     expect(JSON.stringify(conversation?.turns)).not.toContain(client.phone);
     await about.getByRole("button", { name: client.name, exact: true }).click();
     await expect(about).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/clients\\?open=${client.id}$`));
+    await expect(page.getByRole("complementary", { name: client.name, exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
+    await expect(page).toHaveURL(/\/clients$/);
 });
 
 test("AI-E2E-30 a dropped answer stream reconnects to the finished answer without asking twice", async ({

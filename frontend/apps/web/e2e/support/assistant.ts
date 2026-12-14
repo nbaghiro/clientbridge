@@ -111,6 +111,11 @@ async function setAssistant(page: Page, businessId: string, on: boolean): Promis
     expect(await assistantEnabled(businessId)).toBe(on);
     await page.reload();
     await expect(page).toHaveURL(/\/today$/, { timeout: 60_000 });
+    await expect(
+        page
+            .locator("aside")
+            .getByRole("link", { name: strings.navigation.businessMenu, exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
 }
 
 export async function assistantEnabled(businessId: string): Promise<boolean | undefined> {
@@ -205,11 +210,19 @@ export function chatDrawer(page: Page): Locator {
     return page.getByRole("dialog", { name: a.title, exact: true });
 }
 
+/** Opens ⌘K, pressing again if the shell was still loading and missed the key. */
+export async function openPalette(page: Page): Promise<Locator> {
+    const palette = page.getByRole("dialog");
+    await expect(async () => {
+        await page.keyboard.press("ControlOrMeta+k");
+        await expect(palette.getByText(strings.search.jumpTo)).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 60_000 });
+    return palette;
+}
+
 /** Asks from ⌘K, which opens the chat with the question asked. */
 export async function askFromPalette(page: Page, question: string): Promise<Locator> {
-    await page.keyboard.press("ControlOrMeta+k");
-    const palette = page.getByRole("dialog");
-    await expect(palette.getByText(strings.search.jumpTo)).toBeVisible();
+    const palette = await openPalette(page);
     await page.keyboard.type(question);
     await palette
         .getByRole("button")

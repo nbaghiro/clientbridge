@@ -1,4 +1,4 @@
-// Reads what the assistant prepared and changed in the flow's business (output.ai.business) from the lane's read-only SQL into output.state: proposals with their steps and drafts, threads, messages, reminders, memories, conversations, bookings, add-ons and visit notes, and today, the count Today lists. With UNTIL, a condition on output.state, it reads again for up to 90 seconds until the condition holds, running the business's playbooks between reads when PREPARE is set. output.draft(proposal) is a proposal's text, output.pattern(text) a pattern that matches the text exactly and output.words(text) its opening run of plain ASCII, which Mailpit's search matches as sent.
+// Reads what the assistant prepared and changed in the flow's business (output.ai.business) from the lane's read-only SQL into output.state: proposals with their steps and drafts, threads, messages, reminders, memories, conversations, bookings, add-ons and visit notes, and today, the count Today lists. With UNTIL, a condition on output.state, it reads again for up to 90 seconds until the condition holds, running the business's playbooks between reads when PREPARE is set. output.draft(proposal) is a proposal's text, output.pattern(text) a pattern that matches the text exactly and output.words(text) its opening run of plain ASCII, at most 60 characters, which Mailpit's search matches as sent.
 if (typeof CONTROL_URL === "undefined")
     throw new Error("CONTROL_URL is not set: run the flows through the native lane");
 output.draft = function (proposal) {
@@ -15,7 +15,8 @@ output.pattern = function (text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 };
 output.words = function (text) {
-    return text.replace(/[^\x20-\x7e][\s\S]*$/, "");
+    // Mailpit's snippet holds only the start of a text, so a long one is matched by its opening
+    return text.replace(/[^\x20-\x7e][\s\S]*$/, "").slice(0, 60);
 };
 function read() {
     var sent = http.post(CONTROL_URL + "/assistant", { body: output.ai.business });

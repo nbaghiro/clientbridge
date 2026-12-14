@@ -37,7 +37,7 @@ import {
     postInboundSms,
 } from "../support/messaging";
 import { assistantBusiness, runPlaybooks } from "../support/assistant";
-import { browserSession, freshPhone, textsSince, textsTo } from "../support/auth";
+import { freshPhone, textsSince, textsTo } from "../support/auth";
 import {
     approveIn,
     clientTexts,
@@ -496,9 +496,7 @@ test("AI-E2E-19 a reply approved on the web shows on a second device, and the cl
     const device = await browser.newContext({ baseURL: new URL(page.url()).origin });
     try {
         const second = await device.newPage();
-        await browserSession(second, business.account.email, business.account.password);
-        await second.goto("/today");
-        await expect(second).toHaveURL(/\/today$/, { timeout: 60_000 });
+        await signIn(second, business.account);
         const conversation = await openInboxThread(second, client);
         await expect(conversation.getByText("Can I add a nail trim on Friday?")).toBeVisible();
 
