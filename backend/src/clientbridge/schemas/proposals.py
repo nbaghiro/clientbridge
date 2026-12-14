@@ -9,7 +9,8 @@ from clientbridge.models.assistant import Proposal, ProposalStatus, ProposalSubj
 ProposalSource = Literal["reply", "follow_up", "dispute_evidence", "chat"]
 
 APPROVE_MANY_LIMIT = 50
-StepText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+# the longest text a step's route takes, dispute evidence; each route still checks its own field
+StepText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)]
 
 
 class ProposalStep(BaseModel):

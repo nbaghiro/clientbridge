@@ -1,14 +1,17 @@
 """Changes the assistant prepared, run through the app's own routes once a person approves them."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import cache
 from typing import Protocol
 
 import httpx
 from fastapi import Request
 from sqlalchemy import and_, delete, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.routing import compile_path
 from starlette.types import ASGIApp
 
 from clientbridge.core import clock
@@ -22,10 +25,8 @@ from clientbridge.integrations.locks import Locks
 from clientbridge.models.assistant import Conversation, Proposal, ProposalSubject
 from clientbridge.models.billing import Invoice
 from clientbridge.models.business import Business
-from clientbridge.models.clients import Client
 from clientbridge.models.messaging import Message
 from clientbridge.models.payments import Payment
-from clientbridge.models.scheduling import Booking
 from clientbridge.schemas.proposals import (
     ApprovalOut,
     ProposalOut,
@@ -52,7 +53,16 @@ LONGEST_SNOOZE = timedelta(days=30)
 _STEP_SECONDS = 60.0
 _STEP_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 _OWN_ROUTES = ("/v1/proposals", "/v1/assistant")
-_CLIENT_ROUTES = ("POST /v1/messages", "/remind", "/send")
+# these routes' bodies take notify, which tells the client unless a step turns it off
+NOTIFYING_ROUTES = frozenset(
+    {
+        "POST /v1/bookings",
+        "PATCH /v1/bookings/{booking_id}",
+        "POST /v1/classes/{slot_id}/roster",
+        "POST /v1/programs/{program_id}/enrolments",
+        "POST /v1/payments/{payment_id}/refund",
+    }
+)
 _FORWARDED = ("cookie", "x-session-token", "origin", "x-business-id", "x-expected-user")
 
 
@@ -217,8 +227,38 @@ def _ran(steps: Sequence[ProposalStep]) -> bool:
     return any(step.result is not None for step in steps)
 
 
-def _contacts_client(step: ProposalStep) -> bool:
-    return step.route.startswith(_CLIENT_ROUTES[0]) or step.route.endswith(_CLIENT_ROUTES[1:])
+@cache
+def _route_labels() -> tuple[tuple[str, str, re.Pattern[str], str], ...]:
+    from clientbridge.services.assistant import ROUTE_TOOLS  # assistant imports this module
+
+    return tuple(
+        (template, template.partition(" ")[0], compile_path(template.partition(" ")[2])[0], label)
+        for template, (label, _) in ROUTE_TOOLS.items()
+    )
+
+
+def _template(step: ProposalStep) -> tuple[str, str] | None:
+    """The registry route a step calls, with its label."""
+    method, _, path = step.route.partition(" ")
+    for template, verb, pattern, label in _route_labels():
+        if verb == method and pattern.fullmatch(path):
+            return template, label
+    return None
+
+
+def contacts_client(step: ProposalStep) -> bool:
+    found = _template(step)
+    if found is None:
+        return False
+    template, label = found
+    return label == "outbound" or (
+        template in NOTIFYING_ROUTES and step.body.get("notify") is not False
+    )
+
+
+def run_order(steps: Sequence[ProposalStep]) -> list[int]:
+    """Steps that contact a client run last, so an earlier failure never leaves one sent alone."""
+    return sorted(range(len(steps)), key=lambda i: contacts_client(steps[i]))
 
 
 def _route(step: ProposalStep) -> tuple[str, str] | None:
@@ -441,9 +481,7 @@ class ProposalService:
 
     async def _run(self, proposal: Proposal, caller: RouteCaller) -> None:
         proposal_id, steps = proposal.id, _steps(proposal)
-        # a step that contacts a client runs last, so an earlier failure never leaves it sent alone
-        order = sorted(range(len(steps)), key=lambda i: _contacts_client(steps[i]))
-        for index in order:
+        for index in run_order(steps):
             step = steps[index]
             if _succeeded(step):
                 continue
@@ -498,9 +536,10 @@ class ProposalService:
         return None
 
     async def _stale(self, proposal: Proposal) -> bool:
-        """The subject changed, or is gone, since the proposal was made."""
+        """A playbook's subject changed, or is gone, since the proposal was made."""
         subject_id, made = proposal.subject_id, proposal.created_at
-        if proposal.subject_type is None or subject_id is None:
+        # a chat or wrap-up card's own steps check their record when they run
+        if proposal.conversation_id is not None or subject_id is None:
             return False
         if proposal.subject_type == "thread":
             newer = await self.db.scalar(
@@ -510,21 +549,20 @@ class ProposalService:
                 .limit(1)
             )
             return newer is not None
-        changed = {
-            "invoice": scoped(Invoice, self.biz)
-            .with_only_columns(Invoice.updated_at)
-            .where(Invoice.id == subject_id),
-            "payment": scoped(Payment, self.biz)
-            .with_only_columns(Payment.updated_at)
-            .where(Payment.id == subject_id),
-            "booking": scoped(Booking, self.biz, soft_delete=True)
-            .with_only_columns(Booking.updated_at)
-            .where(Booking.id == subject_id),
-            "client": scoped(Client, self.biz, soft_delete=True)
-            .with_only_columns(Client.updated_at)
-            .where(Client.id == subject_id),
-        }[proposal.subject_type]
-        updated_at = await self.db.scalar(changed)
+        if proposal.subject_type == "invoice":
+            updated_at = await self.db.scalar(
+                scoped(Invoice, self.biz)
+                .with_only_columns(Invoice.updated_at)
+                .where(Invoice.id == subject_id)
+            )
+        elif proposal.subject_type == "payment":
+            updated_at = await self.db.scalar(
+                scoped(Payment, self.biz)
+                .with_only_columns(Payment.updated_at)
+                .where(Payment.id == subject_id)
+            )
+        else:
+            return False
         return updated_at is None or updated_at > made
 
 

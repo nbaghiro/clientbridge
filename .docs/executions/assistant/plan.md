@@ -27,7 +27,7 @@ A proposal is one change, or a few related changes, waiting for a person. It hol
 - **Where it came from:** a proposal with a conversation came from the chat or a wrap-up; otherwise the subject's type names the playbook (a thread is a reply, an invoice a follow-up, a payment dispute evidence).
 - **Why it was suggested and what it shows:** from the subject's row in the replica (the invoice's amount and due date, the client's last message) and from each step's route and body. The reason is a catalog message per playbook, formatted through `format.ts`.
 - **Expiry:** from `created_at` and the playbook: replies after 3 days, follow-ups after 7, dispute evidence at its due date.
-- **Stale:** the subject changed after `created_at` (a newer message in the thread, the invoice's or payment's `updated_at`).
+- **Stale:** a playbook proposal's subject changed after `created_at` (a newer message in the thread, the invoice's or payment's `updated_at`). Chat and wrap-up cards rely on each step's own route when it runs.
 - **Failed:** an open proposal with a step whose result is an error.
 - **Snoozed:** `snoozed_until` is in the future.
 

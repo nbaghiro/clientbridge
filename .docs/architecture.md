@@ -1123,8 +1123,10 @@ server:
 - **Source:** a proposal with a `conversation_id` came from the chat or a wrap-up. Otherwise the subject
   names the playbook: a thread is a reply, an invoice a follow-up and a payment dispute evidence.
 - **Expiry:** replies after 3 days, follow-ups after 7 and dispute evidence at the dispute's due date.
-- **Stale:** the subject changed after the proposal was made (a newer message in the thread, or a newer
-  `updated_at` on the invoice or payment), or the subject is gone.
+- **Stale:** for a playbook proposal, the subject changed after it was made (a newer message in the
+  thread, or a newer `updated_at` on the invoice or payment), or the subject is gone. A chat or wrap-up
+  card is never stale: its steps check their records through their own routes when they run, so a visit
+  completed before its wrap-up is approved still takes the wrap-up.
 - **Failed:** an open proposal with a step whose result is an error.
 - **Snoozed:** `snoozed_until` is in the future, up to 30 days ahead.
 
@@ -1144,8 +1146,9 @@ three parts, so no database transaction or lock is held while a route runs:
    (`AppRouteCaller`, built from `request.app`). It forwards the person's session cookie or token,
    `Origin`, `X-Business-Id` and `X-Expected-User` as received, with an `Idempotency-Key` of
    `{proposal_id}:{step}`, so the step gets the route's validation, plan check, role gate, `run_command`
-   audit and post-commit sends. Steps that contact a client (`POST /v1/messages`, `*/remind`, `*/send`)
-   run last.
+   audit and post-commit sends. Steps that contact a client run last: a route labelled `outbound` in
+   `ROUTE_TOOLS`, or one of `NOTIFYING_ROUTES` (a booking, move, roster, enrolment or refund) unless the
+   step sets `notify` to false.
 3. **Record.** Each step's result is saved in its own transaction. When every step has succeeded, the
    proposal becomes `approved` with `decided_by`. A failed step leaves it open with each step's result, and
    approving again skips the finished steps. Once a step has run, the draft can't be edited.

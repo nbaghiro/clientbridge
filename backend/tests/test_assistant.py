@@ -1074,6 +1074,41 @@ async def test_a_wrap_up_is_one_card_whose_steps_apply_once_approved(
     assert steps[3]["body"]["body"] in [text.body for text in texts]
 
 
+async def test_a_wrap_up_still_applies_after_the_visit_is_completed(
+    as_owner: httpx.AsyncClient,
+    chat: None,
+    model: FakeLanguageModel,
+    db: AsyncSession,
+    sms: FakeSmsSender,
+) -> None:
+    booking_id, _ = await visit(db)
+    model.queue(reading(), says("Rufus did great today. See you soon!"))
+    res = await wrap(as_owner, booking_id)
+    assert res.status_code == 201, res.text
+    proposal_id = res.json()["items"][2]["proposal"]["id"]
+    completed = await as_owner.patch(
+        f"/v1/bookings/{booking_id}",
+        json={"status": "completed", "notify": False},
+        headers={"Idempotency-Key": uuid4().hex},
+    )
+    assert completed.status_code == 200, completed.text
+    made = await db.scalar(select(Proposal.created_at).where(Proposal.id == proposal_id))
+    assert made is not None
+    await db.execute(
+        update(Booking)
+        .where(Booking.id == booking_id)
+        .values(updated_at=made + timedelta(minutes=1))
+    )
+
+    card = await as_owner.get(f"/v1/proposals/{proposal_id}")
+    assert card.json()["stale"] is False
+    approved = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    assert await db.scalar(select(Note.id).where(Note.parent_id == booking_id)) is not None
+    assert [sent.body for sent in sms.sent] == ["Rufus did great today. See you soon!"]
+
+
 async def test_a_repeated_wrap_up_returns_its_first_conversation_and_card(
     as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
 ) -> None:

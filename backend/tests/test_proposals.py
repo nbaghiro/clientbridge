@@ -23,12 +23,16 @@ from clientbridge.models.messaging import Message
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Audit
 from clientbridge.models.scheduling import Booking
+from clientbridge.schemas.proposals import ProposalStep
+from clientbridge.services.assistant import ROUTE_TOOLS, tool_registry
 from clientbridge.services.consents import record_text_reply
 from clientbridge.services.messaging import open_thread
 from clientbridge.services.proposals import (
+    NOTIFYING_ROUTES,
     Called,
     RouteCaller,
     get_route_caller,
+    run_order,
     run_prune_proposals,
 )
 from tests.conftest import (
@@ -36,6 +40,7 @@ from tests.conftest import (
     OWNER_USER,
     STAFF_USER,
     FakeIdentityProvider,
+    FakePaymentGateway,
     FakeSmsSender,
     session_token,
 )
@@ -684,6 +689,75 @@ async def test_answering_a_question_saves_it_as_the_steps_text_and_approves(
     assert (
         await as_owner.post(f"/v1/proposals/{proposal_id}/answer", json=long)
     ).status_code == 422
+
+
+def test_every_step_that_contacts_a_client_runs_after_the_other_changes() -> None:
+    def step(template: str, body: dict[str, object]) -> ProposalStep:
+        method, _, path = template.partition(" ")
+        filled = "/".join("x1" if part.startswith("{") else part for part in path.split("/"))
+        return ProposalStep(route=f"{method} {filled}", body=body)
+
+    outbound = [route for route, (label, _) in ROUTE_TOOLS.items() if label == "outbound"]
+    changes = [route for route, (label, _) in ROUTE_TOOLS.items() if label in ("write", "money")]
+    quiet = [step(route, {"notify": False}) for route in changes]
+    contacting = [step(route, {}) for route in [*outbound, *sorted(NOTIFYING_ROUTES)]]
+    order = run_order([*contacting, *quiet])
+    assert order == [*range(len(contacting), len(contacting) + len(quiet)), *range(len(contacting))]
+
+
+def test_the_routes_that_notify_are_those_whose_body_takes_notify() -> None:
+    tools = tool_registry(app.router).tools.values()
+    taking = {
+        tool.route
+        for tool in tools
+        if tool.route is not None and tool.body is not None and "notify" in tool.body.model_fields
+    }
+    assert taking == NOTIFYING_ROUTES
+
+
+async def test_a_failed_change_leaves_a_resent_signature_request_unsent(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    client_id = await new_client(db)
+    resend: Step = {"route": "POST /v1/signatures/sig_missing/resend", "body": {}}
+    move: Step = {"route": "PATCH /v1/bookings/bk_missing", "body": {"notify": False}}
+    proposal_id = await propose(db, [resend, move, note(client_id)])
+    out = (await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})).json()
+    assert out["failed"] is True
+    assert [path for _, path, _ in caller.calls] == ["/v1/bookings/bk_missing"]
+    assert out["steps"][0]["result"] is None
+
+
+async def test_a_long_dispute_evidence_draft_can_be_edited_before_it_is_sent(
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    caller: RecordingCaller,
+    gateway: FakePaymentGateway,
+) -> None:
+    await enable_payments(db)
+    invoice_id = await sent_invoice(db)
+    payment_id = await card_pay(as_owner, db, invoice_id)
+    await db.execute(
+        update(Payment)
+        .where(Payment.id == payment_id)
+        .values(dispute_status="needs_response", dispute_respond_by=clock.now() + timedelta(days=5))
+    )
+    evidence: Step = {
+        "route": f"POST /v1/payments/{payment_id}/dispute-evidence",
+        "body": {"body": "The client booked and attended the visit."},
+    }
+    proposal_id = await propose(db, [evidence], subject=("payment", payment_id))
+    edited = "The client booked, attended and signed for the visit. " * 300
+    assert 4000 < len(edited.strip()) <= 20000
+    too_long = {"edits": [{"step": 0, "text": "x" * 20001}]}
+    long_res = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json=too_long)
+    assert long_res.status_code == 422, long_res.text
+    edit = {"edits": [{"step": 0, "text": edited}]}
+    res = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json=edit)
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "approved"
+    [(_, sent)] = gateway.evidence.values()
+    assert sent.summary == edited.strip()
 
 
 async def test_a_step_outside_the_v1_routes_or_on_the_assistant_never_runs(
