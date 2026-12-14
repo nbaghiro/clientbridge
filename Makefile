@@ -1,4 +1,4 @@
-.PHONY: infra-bootstrap infra-providers infra-mobile help up down images up-app logs-sync logs-auth install stripe-listen stripe-setup dev-api worker dev-web dev-connect dev-site dev-mobile build build-apps build-site test-site test-web test-connect test-mobile test-staging-smoke lighthouse-site migrate revision seed seed-core gen-api gen-sync-schema gen-themes gen-messages gen-strings gen-zones gen-taxes codegen-check test test-backend test-frontend test-contract test-auth test-sandbox lint lint-backend lint-frontend lint-infra test-infra typecheck format format-check format-check-backend format-check-frontend format-check-infra precommit hooks check gen-waitlist-email preview-emails configure-demo-admin admin-identity dev-admin playbooks
+.PHONY: infra-bootstrap infra-providers infra-mobile help up down images up-app logs-sync logs-auth install stripe-listen stripe-setup dev-api worker dev-web dev-connect dev-site dev-mobile build build-apps build-site test-site test-web test-connect test-mobile test-staging-smoke lighthouse-site migrate revision seed seed-core gen-api gen-sync-schema gen-themes gen-messages gen-strings gen-zones gen-taxes codegen-check test test-backend test-frontend test-contract test-auth test-sandbox lint lint-backend lint-frontend lint-infra test-infra typecheck format format-check format-check-backend format-check-frontend format-check-infra precommit hooks check gen-waitlist-email preview-emails configure-demo-admin admin-identity dev-admin playbooks eval-assistant
 .DEFAULT_GOAL := help
 
 help:
@@ -45,6 +45,7 @@ help:
 	@echo "seed             replace the demo businesses' rows; other tenants are kept"
 	@echo "seed-core        the same with only the core businesses that tests and CI run against"
 	@echo "playbooks        prepare the assistant's replies, follow-ups and dispute evidence now (BUSINESS=… for one)"
+	@echo "eval-assistant   the assistant's 40 tasks against the configured model, 3 runs each (ONLY=, MODEL=, REPEATS=, STAND_IN=1)"
 	@echo "gen-api          regenerate the frontend api-client from the backend OpenAPI"
 	@echo "gen-sync-schema  regenerate the PowerSync client schema from models + sync streams"
 	@echo "gen-themes       regenerate themes.ts from the theme source, packages/tokens/src/themes.css"
@@ -211,6 +212,11 @@ seed-core:
 
 playbooks:
 	cd backend && uv run python -m scripts.playbooks $(if $(BUSINESS),--business $(BUSINESS))
+
+# Calls the real model and costs money, so it stays out of the gate; the report goes to .scratchpad/evals.
+eval-assistant:
+	cd backend && uv run python -m scripts.eval_assistant $(if $(ONLY),--only $(ONLY)) \
+		$(if $(MODEL),--model $(MODEL)) $(if $(REPEATS),--repeats $(REPEATS)) $(if $(STAND_IN),--stand-in)
 
 gen-api:
 	cd backend && uv run python -m scripts.export_openapi > ../frontend/packages/api-client/openapi.json
