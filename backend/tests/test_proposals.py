@@ -39,7 +39,15 @@ from tests.conftest import (
     FakeSmsSender,
     session_token,
 )
-from tests.helpers import STRIPE, card_pay, enable_payments, new_client, replied_stop, sent_invoice
+from tests.helpers import (
+    STRIPE,
+    card_pay,
+    enable_payments,
+    new_client,
+    replied_stop,
+    sent_invoice,
+    settle,
+)
 from tests.helpers import key as retry_key
 
 type Step = dict[str, object]
@@ -482,6 +490,35 @@ async def test_recording_a_payment_expires_the_invoices_follow_up(
     )
     assert paid.status_code == 201, paid.text
     assert await stored(db, proposal_id) is None
+
+
+async def test_a_client_paying_by_link_expires_the_invoices_follow_up(
+    api: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    await enable_payments(db)
+    proposal_id, invoice_id = await follow_up(db)
+    payment_id = await card_pay(api, db, invoice_id)
+    assert await stored(db, proposal_id) is not None
+    await settle(api, db, payment_id)
+    assert await stored(db, proposal_id) is None
+
+
+async def test_a_proposal_expired_while_its_step_runs_is_refused_cleanly(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    client_id = await new_client(db)
+    thread = await open_thread(db, BIZ, client_id)
+    proposal_id = await propose(db, [note(client_id)], subject=("thread", thread.id))
+
+    async def by_hand() -> None:
+        sent = await as_owner.post("/v1/messages", json={"client_id": client_id, "body": "Done"})
+        assert sent.status_code == 200, sent.text
+
+    caller.during = by_hand
+    res = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})
+    refused(res, 404, "proposal_stale")
+    assert await stored(db, proposal_id) is None
+    assert len(caller.calls) == 1
 
 
 async def test_closing_a_dispute_expires_its_evidence_proposal(

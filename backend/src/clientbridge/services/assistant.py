@@ -301,9 +301,11 @@ _PRIVATE_KEYS = frozenset(
         "strokes",
         "custom_fields",
         "stripe_customer_id",
+        "t4a",
     }
 )
 _PRIVATE_PARTS = ("phone", "email", "address", "token", "secret")
+_PRIVATE_INPUTS = frozenset({"phone", "email", "address", "file", "image", "signature"})
 _FORMATS = {
     "date": "a date as YYYY-MM-DD",
     "date-time": "an ISO 8601 date and time with its offset",
@@ -784,6 +786,9 @@ class AssistantTools:
         if _BEFORE in tool.query_params and _BEFORE not in query:
             query[_BEFORE] = clock.now().isoformat()
         target = f"{path}?{urlencode(query)}" if query else path
+        # the route opens its own session, so this one holds no transaction across the call
+        if self.db.in_transaction() and not self.db.info.get("atomic"):
+            await self.db.commit()
         called = await self.caller.call("GET", target, {}, "")
         if called.status >= 400:
             error = called.body.get("error")
@@ -975,11 +980,15 @@ def is_private(key: str) -> bool:
 def _json(value: object, *, redact: bool = True) -> Json:
     """A value as JSON for the model, without private fields and with a client's words marked."""
     if isinstance(value, dict):
+        hidden = _private_answers(value) if redact else frozenset[str]()
         out: JsonObject = {
             str(key): _json(item, redact=redact)
             for key, item in value.items()
             if not (redact and is_private(str(key)))
         }
+        answers = out.get("answers")
+        if hidden and isinstance(answers, dict):
+            out["answers"] = {k: v for k, v in answers.items() if k not in hidden}
         if redact and (out.get("direction") == "in" or "answers" in out):
             out["written_by"] = "client"
         return out
@@ -988,6 +997,18 @@ def _json(value: object, *, redact: bool = True) -> Json:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
+
+
+def _private_answers(value: Mapping[object, object]) -> frozenset[str]:
+    """Answers to contact, address, file and signature questions, keyed by field id or name."""
+    fields = value.get("fields")
+    if not isinstance(fields, list) or not isinstance(value.get("answers"), dict):
+        return frozenset()
+    hidden: set[str] = set()
+    for field in fields:
+        if isinstance(field, dict) and field.get("input") in _PRIVATE_INPUTS:
+            hidden.update(str(field[key]) for key in ("id", "name") if key in field)
+    return frozenset(hidden)
 
 
 def _object(value: object, *, redact: bool = True) -> JsonObject:

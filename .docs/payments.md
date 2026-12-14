@@ -407,8 +407,9 @@ applies to our direct charges through the platform's Connect dispute settings. I
 already submitted, since the default `intended_submission_method` is `prefer_manual` and our route submits
 straight away. A dispute nobody answered could still get Stripe's own response at the deadline, so an
 administrator turns auto-respond off for connected accounts in each environment's Dashboard (Connect,
-Disputes). The per-account override in the Accounts API is a preview feature, so we don't set it from
-code.
+Disputes). The per-account override in the Accounts API is a preview feature, and the platform setting
+has no API, so we neither set it from code nor read it back. It is one of the `DASHBOARD_STEPS` that
+`stripe_setup.py` prints, and the go-live check below lists it for production.
 
 Ordinary refunds leave the original Stripe and application fees in place. Refunds we start for our own
 reasons ask Stripe to return the application fee (`refund_application_fee`): an online order paid after it
@@ -869,7 +870,7 @@ Staging uses a Stripe sandbox and production the live platform account, both on 
 - A platform endpoint (`connect=false`) at the same URL for `customer.subscription.created`, `.updated` and `.deleted`. Its secret is `STRIPE_PLATFORM_WEBHOOK_SECRET`.
 - The plan products, prices and Billing Portal configuration that `stripe_setup.py` plans (see [Local sandbox setup](#local-sandbox-setup)); the configuration id is `STRIPE_PORTAL_CONFIGURATION`.
 - Payment method domains for `app.D`, `book.D`, `pay.D` and `shop.D`, so Apple Pay, Google Pay and Link show in Elements there. We use direct charges, and Stripe requires the domain to be registered on the connected account that runs the charge (`Stripe-Account` header), not on the platform. When `BASE_DOMAIN` is set, the API registers and enables the four domains on a business's account each time its owner opens the embedded onboarding session (`POST /v1/connect/session`), after the session is issued and committed and outside the business lock (`register_payment_domains` in `integrations/stripe.py`). This covers live accounts with no Dashboard step. Registration is best effort: a failure is logged, onboarding carries on, and the next onboarding session tries again. For accounts that existed before, such as the sandbox demo accounts, `stripe_setup.py --payment-domains D` plans the same registration on each demo account and `--apply` performs it; it refuses live mode like the rest of the script. Check Apple Pay on `book.` in staging after the first deploy.
-- The Dashboard-only settings `stripe_setup.py` prints (`DASHBOARD_STEPS`): Connect profile and branding, payment methods for connected accounts, Terminal, Connect and Billing emails, Smart Retries and Stripe Tax.
+- The Dashboard-only settings `stripe_setup.py` prints (`DASHBOARD_STEPS`): Connect profile and branding, payment methods for connected accounts, Terminal, Connect and Billing emails, Smart Retries, Stripe Tax and Smart Disputes auto-respond turned off.
 - `STRIPE_SECRET_KEY` (a restricted key if every call the adapter makes is covered, otherwise the secret key) and the publishable key in the stack's `stripePublishableKey`. Production refuses to start with a test key, and staging with a live one.
 
 For staging, `stripe_setup.py` creates all of the endpoints and billing objects. It runs only with `ENV=dev` and a test-mode Stripe CLI profile, so run it from a local checkout against the staging sandbox's CLI profile, with the staging app URL for the portal's return link. `make infra-providers ENV=staging` runs the same step (see [first deploy](operations.md#first-deploy)).
@@ -892,8 +893,9 @@ The webhook route picks the signing secret by the event's shape: thin events use
 Use `DASHBOARD_STEPS` in `backend/scripts/stripe_setup.py` as the maintained checklist: Connect profile
 and questionnaire; platform public details and statement descriptor; Connect branding; connected-account
 payment methods; Terminal/Tap to Pay enablement and device entitlements; sandbox API version; Connect
-payment/payout email settings; platform Billing emails and Smart Retries; and the platform's Stripe Tax
-address and registrations. Enabling an embedded component does not perform those platform setup steps.
+payment/payout email settings; platform Billing emails and Smart Retries; the platform's Stripe Tax
+address and registrations; and Smart Disputes auto-respond turned off for connected accounts. Enabling
+an embedded component does not perform those platform setup steps.
 
 The business's sales taxes are calculated by our tax service. Stripe automatic tax is used for
 Clientbridge plan subscriptions; these are separate tax flows. After changing plan price lookup keys,
@@ -916,6 +918,8 @@ has failed in the sandbox at least once.
   staff-typed card payments ask Stripe for cards only, whatever it offers.
 - The Connect, thin and platform endpoints list the events above at `2026-09-30.endive`, and their recent
   deliveries show no failures.
+- Smart Disputes auto-respond is off for connected accounts (Settings > Connect > Disputes). With it on,
+  Stripe submits its own evidence at the deadline for a dispute nobody answered.
 
 ## Testing and QA
 

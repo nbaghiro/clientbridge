@@ -435,7 +435,7 @@ class ProposalService:
         return proposal
 
     async def _run(self, proposal: Proposal, caller: RouteCaller) -> None:
-        steps = _steps(proposal)
+        proposal_id, steps = proposal.id, _steps(proposal)
         # a step that contacts a client runs last, so an earlier failure never leaves it sent alone
         order = sorted(range(len(steps)), key=lambda i: _contacts_client(steps[i]))
         for index in order:
@@ -444,24 +444,27 @@ class ProposalService:
                 continue
             route = _route(step)
             result = (
-                _result(await caller.call(*route, step.body, f"{proposal.id}:{index}"))
+                _result(await caller.call(*route, step.body, f"{proposal_id}:{index}"))
                 if route is not None
                 else {"status": 422, "error": "step_refused"}
             )
             steps[index] = step.model_copy(update={"result": result})
+            # a hand-sent reply or a settled payment may have expired it while the step ran
             async with transaction(self.db):
-                proposal.steps = [each.model_dump() for each in steps]
+                current = await self._fresh(proposal_id)
+                current.steps = [each.model_dump() for each in steps]
                 await self.db.flush()
             if not _succeeded(steps[index]):
                 return
 
         async def decide(cmd: Command) -> ProposalOut:
-            proposal.status = "approved"
-            proposal.decided_by = self.principal.user_id
-            proposal.snoozed_until = None
+            current = await self._fresh(proposal_id)
+            current.status = "approved"
+            current.decided_by = self.principal.user_id
+            current.snoozed_until = None
             await self.db.flush()
-            cmd.record("proposal.approve", entity_type="proposal", entity_id=proposal.id)
-            return await self.out(proposal)
+            cmd.record("proposal.approve", entity_type="proposal", entity_id=current.id)
+            return await self.out(current)
 
         await run_command(
             self.db,

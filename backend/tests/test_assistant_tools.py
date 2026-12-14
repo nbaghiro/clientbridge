@@ -19,6 +19,7 @@ from clientbridge.models.assistant import Conversation, Proposal
 from clientbridge.models.business import Staff
 from clientbridge.models.catalog import Item
 from clientbridge.models.clients import Note
+from clientbridge.models.documents import FormResponse
 from clientbridge.models.messaging import Message
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Audit
@@ -43,7 +44,7 @@ from clientbridge.services.assistant import (
     v1_routes,
 )
 from clientbridge.services.messaging import open_thread
-from clientbridge.services.proposals import AppRouteCaller
+from clientbridge.services.proposals import AppRouteCaller, Called
 from tests.conftest import (
     BIZ,
     OWNER_USER,
@@ -299,6 +300,101 @@ async def test_service_reads_leave_out_contact_details_and_mark_a_clients_words(
         assert not any(is_private(key) for key in _keys(outcome.content))
     team = await owner.run("read_team", {}, conversation)
     assert not team.refused and not any(is_private(key) for key in _keys(team.content))
+
+
+async def test_the_report_summary_leaves_out_each_persons_pay(
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    owner: AssistantTools,
+    identities: FakeIdentityProvider,
+) -> None:
+    conversation = await _conversation(db, OWNER_USER)
+    period: JsonObject = {"start": "2026-01-01", "end": "2026-10-13"}
+    token = await session_token(identities, db, OWNER_USER)
+    headers = {"X-Session-Token": token, "X-Business-Id": BIZ}
+    query = {key: str(value) for key, value in period.items()}
+    direct = await api.get("/v1/reports/summary", params=query, headers=headers)
+    assert direct.status_code == 200 and direct.json()["t4a"], direct.text
+    outcome = await owner.run("read_report_summary", period, conversation)
+    assert not outcome.refused, outcome.content
+    assert "t4a" not in outcome.content and "income" in outcome.content
+    assert "staff_id" not in set(_keys(outcome.content))
+
+
+async def test_a_form_response_leaves_out_contact_address_and_file_answers(
+    db: AsyncSession, owner: AssistantTools
+) -> None:
+    conversation = await _conversation(db, OWNER_USER)
+    inputs = {"cell": "phone", "reach": "email", "home": "address", "scan": "file", "goal": "text"}
+    fields: list[Json] = [
+        {
+            "id": f"fld_{name}",
+            "input": kind,
+            "name": name,
+            "label": name.title(),
+            "help": None,
+            "required": False,
+            "options": [],
+            "position": position,
+        }
+        for position, (name, kind) in enumerate(inputs.items())
+    ]
+    answers: dict[str, object] = {
+        "cell": "+1 604 555 0142",
+        "reach": "wren@example.com",
+        "home": "12 Alder Lane, Victoria",
+        "scan": "fil_private",
+        "goal": "Less back pain",
+    }
+    response = FormResponse(
+        id=new_id("form_response"),
+        business_id=BIZ,
+        form_id="frm_satisfaction",
+        client_id=await new_client(db),
+        token=new_id("form_response"),
+        status="submitted",
+        submitted_at=clock.now(),
+        definition={
+            "provenance": "issued",
+            "name": "Intake",
+            "require_signature": False,
+            "fields": fields,
+        },
+        answers=answers,
+    )
+    db.add(response)
+    await db.flush()
+    outcome = await owner.run("read_form_response", {"response_id": response.id}, conversation)
+    assert not outcome.refused, outcome.content
+    assert outcome.content["answers"] == {"goal": "Less back pain"}
+    shown = json.dumps(outcome.content)
+    assert not any(str(value) in shown for key, value in answers.items() if key != "goal")
+
+
+class _Recording:
+    def __init__(self, db: AsyncSession, inner: AppRouteCaller) -> None:
+        self.db = db
+        self.inner = inner
+        self.open_transactions: list[bool] = []
+
+    async def call(
+        self, method: str, path: str, body: dict[str, object], idempotency_key: str
+    ) -> Called:
+        self.open_transactions.append(bool(self.db.info.get("atomic")) or self.db.in_transaction())
+        return await self.inner.call(method, path, body, idempotency_key)
+
+
+async def test_no_transaction_is_open_while_a_route_read_runs(
+    db: AsyncSession, owner: AssistantTools
+) -> None:
+    conversation = await _conversation(db, OWNER_USER)
+    assert isinstance(owner.caller, AppRouteCaller)
+    recording = _Recording(db, owner.caller)
+    owner.caller = recording
+    assert not (await owner.run("read_clients", {}, conversation)).refused
+    assert db.in_transaction()
+    assert not (await owner.run("read_team", {}, conversation)).refused
+    assert recording.open_transactions == [False]
 
 
 async def test_a_clients_text_is_marked_as_theirs(db: AsyncSession, owner: AssistantTools) -> None:

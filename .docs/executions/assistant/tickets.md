@@ -199,7 +199,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 ### Dispute evidence (CB-75)
 
 **Covers:** the dispute playbook, the evidence review, `POST /v1/payments/{payment_id}/dispute-evidence`
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (CB-71); on staging, a card payment disputed with Stripe's dispute test card. The seeded chargeback (`pay_1006`) has no Stripe payment behind it, so it can be reviewed but not submitted.
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (CB-71); on staging, a card payment disputed with Stripe's dispute test card, and Smart Disputes auto-respond off for connected accounts in the sandbox Dashboard (Settings > Connect > Disputes). The seeded chargeback (`pay_1006`) has no Stripe payment behind it, so it can be reviewed but not submitted.
 
 **Where to test**
 
@@ -218,6 +218,10 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
    **Expect:** the admin can approve it; staff never see it.
 
 **Done when:** an owner can answer a chargeback from one review, with evidence built from the business's own records.
+
+**Before production**
+
+- Smart Disputes auto-respond off for connected accounts in the live Dashboard (Settings > Connect > Disputes), so Stripe never submits evidence the owner didn't approve.
 
 **Automated by**
 

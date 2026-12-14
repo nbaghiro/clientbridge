@@ -2992,8 +2992,10 @@ async def _settle_payment(
         return None
 
     await _sync_parent(db, payment, gateway)
+    if payment.invoice_id is not None:
+        await expire_for(db, payment.business_id, "invoice", payment.invoice_id)
     if payment.booking_id is not None and payment.kind == "deposit":
-        await _settle_booking_deposit(db, gateway, payment.booking_id)
+        await _settle_booking_deposit(db, gateway, payment.business_id, payment.booking_id)
     gift_card_id = await _settle_entitlement(db, payment)
     return _Settled(payment.id, gift_card_id)
 
@@ -3145,13 +3147,14 @@ async def _settle_entitlement(db: AsyncSession, payment: Payment) -> str | None:
 
 
 async def _settle_booking_deposit(
-    db: AsyncSession, gateway: PaymentGateway, booking_id: str
+    db: AsyncSession, gateway: PaymentGateway, business_id: str, booking_id: str
 ) -> None:
     from clientbridge.services import bookings  # deferred: booking imports this module
 
     invoice_id = await bookings.settle_deposit(db, gateway, booking_id)
     if invoice_id is not None:
         await sync_invoice(db, invoice_id, gateway)
+        await expire_for(db, business_id, "invoice", invoice_id)
 
 
 async def _reverse_booking_deposit(db: AsyncSession, booking_id: str, key: str) -> list[str]:
