@@ -58,7 +58,6 @@ test("key pages read every text from the en-XA catalog", async ({ page }) => {
 
 test("the assistant's review drawer, chat with a change card and settings read every text from the en-XA catalog", async ({
     page,
-    context,
     browser,
     request,
 }) => {
@@ -73,11 +72,14 @@ test("the assistant's review drawer, chat with a change card and settings read e
     await expect(
         signup.getByRole("heading", { name: strings.auth.verifyDone, exact: true }),
     ).toBeVisible({ timeout: 30_000 });
-    await context.addCookies(await english.cookies());
     await english.close();
 
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("lang", "en-XA");
+    await page.fill('input[type="email"]', account.email);
+    await page.fill('input[type="password"]', account.password);
+    await page.locator('button[type="submit"]').first().click();
+    await expect(page.locator('input[type="password"]')).toHaveCount(0, { timeout: 60_000 });
     const name = `${demoPerson(randomUUID())} Studio`;
     const opened = await page.request.post(`${apiUrl()}/v1/onboarding`, {
         headers: writeHeaders(page),

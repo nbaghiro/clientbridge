@@ -55,7 +55,8 @@ import { FILL } from "../lib/layout";
 const s = strings.messaging;
 
 export function Inbox() {
-    const segments = visibleInboxSegments(useRole());
+    const role = useRole();
+    const segments = visibleInboxSegments(role);
     const [params, setParams] = useSearchParams();
     const segment: InboxSegmentKey =
         segments.find((x) => x.key === params.get("segment"))?.key ?? "messages";
@@ -79,7 +80,8 @@ export function Inbox() {
                 ) : null}
             </PageHeader>
             <div className="mt-6">
-                {segment === "messages" || area === undefined ? (
+                {/* until the role loads, a managers' segment looks hidden and Messages would take its link */}
+                {role === null ? null : segment === "messages" || area === undefined ? (
                     <Messages inbox={inbox} picked={open} onPick={setPicked} wide={wide} />
                 ) : segment === "reviews" ? (
                     <Reviews />
