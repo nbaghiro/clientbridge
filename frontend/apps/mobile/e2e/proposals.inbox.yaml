@@ -49,6 +49,8 @@ onFlowComplete:
       visible: "Suggested reply"
       timeout: 60000
 - assertVisible: ${output.pattern(output.text)}
+# the suggestion sits at the end of the thread, under the message it answers
+- assertVisible: "Is there parking near you\\?"
 - takeScreenshot: inbox-suggested
 - tapOn: "Use reply"
 # the composer's count shows it holds the whole draft
@@ -65,7 +67,6 @@ onFlowComplete:
 - extendedWaitUntil:
       visible: ${output.pattern(output.text) + " .+"}
       timeout: 60000
-# on a short screen the suggestion leaves no room for the thread, so its text is checked once it's gone
 - assertVisible: "Is there parking near you\\?"
 - takeScreenshot: inbox-sent
 

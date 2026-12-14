@@ -122,7 +122,10 @@ onFlowComplete:
           - tapOn:
                 text: "Reply prepared for Cora Lindqvist"
                 index: 0
-          - tapOn: ${output.draftTail}
+          # the last erase can still be landing when the loop checks, so the tail may be gone by now
+          - tapOn:
+                text: ${output.draftTail}
+                optional: true
           - eraseText: 600
 - assertNotVisible: ${output.draftTail}
 - inputText: ${output.editedText}

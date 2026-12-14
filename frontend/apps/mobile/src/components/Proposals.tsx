@@ -95,6 +95,7 @@ function ProposalSheet({ proposal, onClose }: { proposal: Proposal; onClose: () 
                         <>
                             <Button
                                 grow
+                                style={styles.approve}
                                 busy={review.busy}
                                 disabled={!review.canApprove}
                                 onPress={review.approve}
@@ -342,18 +343,20 @@ export function RecordProposals({ scope }: { scope: RecordScope }) {
     );
 }
 
-/** Above a thread's composer: the prepared reply, which can be put in the composer or reviewed. */
-export function SuggestedReply({
-    threadId,
-    onUse,
-}: {
-    threadId: string;
-    onUse: (text: string) => void;
-}) {
-    const reply = useProposals({ kind: "thread", id: threadId }).open.find(
+export function useSuggestedReply(threadId: string): Proposal | undefined {
+    return useProposals({ kind: "thread", id: threadId }).open.find(
         (x) => x.kind === "reply" || x.kind === "question",
     );
-    if (reply === undefined) return null;
+}
+
+/** At the end of a thread: the prepared reply, which can be put in the composer or reviewed. */
+export function SuggestedReply({
+    reply,
+    onUse,
+}: {
+    reply: Proposal;
+    onUse: (text: string) => void;
+}) {
     const draft = reply.draft;
     return (
         <View style={styles.suggested}>
@@ -393,6 +396,8 @@ export function SuggestedReply({
 
 const styles = StyleSheet.create({
     flex: { flex: 1 },
+    // grow alone starts from no width, so on a small phone Approve was squeezed beside the others
+    approve: { flexBasis: "auto" },
     choices: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     sources: { marginTop: 18 },
     head: {
@@ -419,7 +424,6 @@ const styles = StyleSheet.create({
         padding: 12,
         borderRadius: theme.radius,
         backgroundColor: c.accentWeak,
-        marginBottom: 8,
     },
     body: {
         color: c.muted,

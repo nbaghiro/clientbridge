@@ -194,14 +194,16 @@ onFlowComplete:
           NAME: "Quill"
 - tapOn: "Setup"
 - tapOn: "Business"
+# on, the memories below let the summary scroll the switch off a small screen, so centre its hint
 - scrollUntilVisible:
-      element: "Nothing is sent or changed until a person on the team approves it\\."
+      element: "You can turn it off at any time\\..*"
       direction: DOWN
       centerElement: true
       timeout: 60000
 - tapOn:
       text: "Turn on the assistant"
       rightOf: "Turn on the assistant"
+      checked: true
 - runScript:
       file: helpers/assistant-state.js
       env:
