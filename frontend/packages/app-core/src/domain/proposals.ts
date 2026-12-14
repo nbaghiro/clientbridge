@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 
 import { type ApiLike, failureMessage } from "../api";
 import {
@@ -482,15 +482,23 @@ function proposalStatus(p: Proposal): string | null {
     return null;
 }
 
-/** The shared card's props for a proposal; each app adds the editor and the actions. */
-export function changeCard(p: Proposal): ChangeCardProps {
+/** Whether a card can still be decided; a failed run stays open, so Approve can be pressed again. */
+export function isLive(p: Proposal): boolean {
+    return p.status === "open" && !p.stale;
+}
+
+/** The shared card's props for a proposal; while its editor shows, the draft step's words are left out. */
+export function changeCard(p: Proposal, view: { editing?: boolean } = {}): ChangeCardProps {
+    const hideDraft = view.editing === true && p.kind !== "question" && p.draftStep !== null;
     return {
         title: p.title,
         label: strings.proposals.writtenByAssistant,
         detail: p.reason ?? undefined,
         status: proposalStatus(p) ?? undefined,
         intent: p.intent,
-        steps: p.steps,
+        steps: hideDraft
+            ? p.steps.map((step, i) => (i === p.draftStep ? { ...step, text: null } : step))
+            : p.steps,
     };
 }
 
@@ -551,16 +559,26 @@ export function useStepNames(): StepNames {
     }, [rows]);
 }
 
-/** The prepared work for Today, a thread or a record, rechecked each minute for expiry and snooze. */
+/** Whether the assistant shows: each app provides it once from useAssistant; off until it does. */
+export const AssistantAvailableContext = createContext(false);
+
+export function useAssistantAvailable(): boolean {
+    return useContext(AssistantAvailableContext);
+}
+
+const NOTHING: readonly Proposal[] = [];
+
+/** The prepared work for Today, a thread or a record, rechecked each minute; none while the assistant is off. */
 export function useProposals(scope: ProposalScope): ProposalList {
+    const available = useAssistantAvailable();
     const zone = useBusinessZone();
     const now = useNow();
     const names = useStepNames();
     const query = useQuery<ProposalRow>(PROPOSALS_SQL);
     const rows = query.data;
     const all = useMemo(
-        () => rows.map((r) => buildProposal(r, names, now, zone)),
-        [rows, names, now, zone],
+        () => (available ? rows.map((r) => buildProposal(r, names, now, zone)) : NOTHING),
+        [available, rows, names, now, zone],
     );
     return { ...listProposals(all, scope), isLoading: query.isLoading };
 }
@@ -624,7 +642,7 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
     const current = text ?? original;
     const isQuestion = proposal?.kind === "question";
     const edited = current.trim() !== original.trim();
-    const live = proposal !== null && proposal.status === "open" && !proposal.stale;
+    const live = proposal !== null && isLive(proposal);
     const note = offline ? s.offline : proposal?.stale === true ? s.statusStale : null;
     const id = proposal?.id ?? "";
     const send = (call: () => Promise<ProposalOut>, next: ProposalReview["outcome"]): void => {

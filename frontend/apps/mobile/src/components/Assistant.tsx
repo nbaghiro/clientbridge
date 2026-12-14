@@ -1,9 +1,12 @@
 import {
+    AssistantAvailableContext,
     type Proposal,
     type RecordLink,
     changeCard,
+    isLive,
     strings,
     useAssistant,
+    useAssistantAvailable,
     useAssistantSettings,
     useChat,
     useConversations,
@@ -31,7 +34,7 @@ import {
 import { type RouteProp, useNavigation, useRoute } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -46,11 +49,21 @@ const a = strings.assistant;
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
+/** Mounted once around the app: whether the assistant's surfaces and prepared work show. */
+export function AssistantAvailability({ children }: { children: ReactNode }) {
+    const assistant = useAssistant(api);
+    return (
+        <AssistantAvailableContext.Provider value={assistant.available}>
+            {children}
+        </AssistantAvailableContext.Provider>
+    );
+}
+
 /** The Search row that asks the assistant, or opens the chat when nothing is typed yet. */
 export function AskRow({ q }: { q: string }) {
-    const assistant = useAssistant(api);
+    const available = useAssistantAvailable();
     const nav = useNavigation<Nav>();
-    if (!assistant.available) return null;
+    if (!available) return null;
     const question = q.trim();
     return (
         <Panel flush style={styles.card}>
@@ -71,9 +84,9 @@ export function AskRow({ q }: { q: string }) {
 
 /** "Ask about this" on a record: leaves the record and opens the chat about it. */
 export function AskAbout({ record, onLeave }: { record: RecordLink; onLeave: () => void }) {
-    const assistant = useAssistant(api);
+    const available = useAssistantAvailable();
     const nav = useNavigation<Nav>();
-    if (!assistant.available) return null;
+    if (!available) return null;
     return (
         <Button
             size="sm"
@@ -109,17 +122,13 @@ function ChatCard({
     onDismiss: () => void;
 }) {
     const [text, setText] = useState(proposal.draft ?? "");
-    const card = changeCard(proposal);
-    const editing = proposal.draftStep !== null && proposal.status === "open";
-    const steps = editing
-        ? card.steps.map((step, i) => (i === proposal.draftStep ? { ...step, text: null } : step))
-        : card.steps;
+    const live = isLive(proposal);
+    const editing = live && proposal.draftStep !== null;
     return (
         <ChangeCard
-            {...card}
-            steps={steps}
+            {...changeCard(proposal, { editing })}
             actions={
-                proposal.status === "open" ? (
+                live ? (
                     <>
                         <Button
                             grow
@@ -743,8 +752,7 @@ function useDictation(transcript: string, setTranscript: (text: string) => void)
 
 /** "Wrap up by voice" on a checked-in visit, for its member and managers. */
 export function WrapUpButton({ bookingId, onOpen }: { bookingId: string; onOpen: () => void }) {
-    const assistant = useAssistant(api);
-    const wrap = useWrapUp(api, bookingId, useViewer(), assistant.available);
+    const wrap = useWrapUp(api, bookingId, useViewer(), useAssistantAvailable());
     if (!wrap.offered) return null;
     return (
         <Button variant="outline" icon="mic" full onPress={onOpen}>
@@ -755,8 +763,7 @@ export function WrapUpButton({ bookingId, onOpen }: { bookingId: string; onOpen:
 
 /** The recorder: the phone transcribes, the person corrects the text, and it becomes one card to approve. */
 export function WrapUpSheet({ bookingId, onClose }: { bookingId: string; onClose: () => void }) {
-    const assistant = useAssistant(api);
-    const wrap = useWrapUp(api, bookingId, useViewer(), assistant.available);
+    const wrap = useWrapUp(api, bookingId, useViewer(), useAssistantAvailable());
     const dictation = useDictation(wrap.transcript, wrap.setTranscript);
     const review = wrap.review;
     useEffect(() => {
@@ -804,10 +811,7 @@ export function WrapUpSheet({ bookingId, onClose }: { bookingId: string; onClose
                 </View>
             ) : (
                 <ChangeCard
-                    {...changeCard(card)}
-                    steps={changeCard(card).steps.map((step, i) =>
-                        review.canEdit && i === card.draftStep ? { ...step, text: null } : step,
-                    )}
+                    {...changeCard(card, { editing: review.canEdit })}
                     actions={
                         card.status === "open" ? (
                             <>

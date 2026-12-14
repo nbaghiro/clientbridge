@@ -29,7 +29,7 @@ import {
     useMemories,
     useWrapUp,
 } from "./assistant";
-import type { ProposalOut } from "./proposals";
+import { type ProposalOut, isLive } from "./proposals";
 
 let connected = true;
 let rows: Record<string, unknown[]> = {};
@@ -576,8 +576,73 @@ describe("the chat", () => {
             expect.objectContaining({ body: JSON.stringify({ proposal_id: "prp_1" }) }),
         );
         const decided = result.current.entries.find((e) => e.kind === "card");
-        expect(decided?.kind === "card" && decided.resumed).toBe(true);
         expect(decided?.kind === "card" ? decided.proposal.status : null).toBe("approved");
+    });
+
+    it("keeps a failed card open to approve again, and tells the model each new outcome once", async () => {
+        const outcomes = [
+            proposal({ failed: true }),
+            proposal({ failed: true }),
+            proposal({ status: "approved" }),
+        ];
+        const post = vi
+            .fn()
+            .mockImplementation((path: string) =>
+                Promise.resolve(
+                    path === "/v1/proposals/prp_1/approve" ? outcomes.shift() : { id: "cnv_1" },
+                ),
+            );
+        const answered = (text: string) =>
+            ok(
+                body([
+                    sse({ type: "text", text }),
+                    sse({ type: "done", conversation_id: "cnv_1", status: "answered" }),
+                ]),
+            );
+        const stream = streams(
+            ok(
+                body([
+                    sse({ type: "proposal", proposal: proposal() }),
+                    sse({ type: "done", conversation_id: "cnv_1", status: "awaiting_approval" }),
+                ]),
+            ),
+            answered("The text didn't send."),
+            answered("Sent on the second try."),
+        );
+        const api = { post, get: vi.fn() } as unknown as ApiLike;
+        const { result } = renderHook(() => useChat(api, stream, { conversationId: "cnv_1" }));
+        const card = () => {
+            const entry = result.current.entries.find((e) => e.kind === "card");
+            return entry?.kind === "card" ? entry.proposal : null;
+        };
+        const approve = async (resumes: number) => {
+            act(() => {
+                result.current.approve("prp_1");
+            });
+            await waitFor(() => {
+                expect(result.current.cardBusy).toBeNull();
+                expect(result.current.running).toBe(false);
+                expect(stream).toHaveBeenCalledTimes(resumes + 1);
+            });
+        };
+        act(() => {
+            result.current.ask("Text Ann that Rex moved");
+        });
+        await waitFor(() => {
+            expect(card()).not.toBeNull();
+            expect(result.current.running).toBe(false);
+        });
+        await approve(1);
+        const failed = card();
+        expect(failed === null ? null : isLive(failed)).toBe(true);
+        await approve(1);
+        await approve(2);
+        expect(stream).toHaveBeenLastCalledWith(
+            "/v1/assistant/conversations/cnv_1/turns",
+            expect.objectContaining({ body: JSON.stringify({ proposal_id: "prp_1" }) }),
+        );
+        expect(card()?.status).toBe("approved");
+        expect(result.current.entries.at(-1)).toMatchObject({ text: "Sent on the second try." });
     });
 
     it("asks the server to stop a running turn without cutting the stream", async () => {

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import ANY
 from uuid import uuid4
 
 import httpx
@@ -328,6 +329,43 @@ async def test_a_change_waits_for_approval_and_the_resume_continues_with_its_res
     assert [item["kind"] for item in out["items"]] == ["question", "proposal", "answer"]
     assert out["items"][1]["proposal"]["status"] == "approved"
 
+    again = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"proposal_id": proposal["id"]}
+    )
+    refused(again, 409, "proposal_resumed")
+
+
+async def test_a_failed_card_approved_again_sends_its_new_outcome_once(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    memory: JsonObject = {"text": "Close early on Fridays", "scope": "business"}
+    model.queue(calls("remember", memory), says("It didn't save."), says("Saved this time."))
+    events = await ask(as_owner, conversation, "Remember we close early on Fridays")
+    proposal = events[0]["proposal"]
+    assert isinstance(proposal, dict)
+    row = await db.get(Proposal, proposal["id"])
+    assert row is not None
+    row.steps = [{**row.steps[0], "result": {"status": 409, "error": "note_conflict"}}]
+    await db.flush()
+
+    await ask(as_owner, conversation, proposal_id=proposal["id"])
+    assert results(model.requests[1])[0].content["status"] == "failed"
+    again = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"proposal_id": proposal["id"]}
+    )
+    refused(again, 409, "proposal_resumed")
+
+    approved = await as_owner.post(f"/v1/proposals/{proposal['id']}/approve", json={})
+    assert approved.status_code == 200 and approved.json()["status"] == "approved"
+    events = await ask(as_owner, conversation, proposal_id=proposal["id"])
+    assert done(events) == "answered"
+    sent = model.requests[2].turns[-1].parts[-1]
+    assert isinstance(sent, Text)
+    assert json.loads(sent.text) == {
+        "proposal_id": proposal["id"],
+        "status": "approved",
+        "steps": [{"route": "POST /v1/notes", "result": ANY}],
+    }
     again = await as_owner.post(
         f"/v1/assistant/conversations/{conversation}/turns", json={"proposal_id": proposal["id"]}
     )

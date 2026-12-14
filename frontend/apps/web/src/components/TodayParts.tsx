@@ -345,7 +345,7 @@ export function SchedulePanel({
 
 export function AttentionPanel({
     title,
-    items: all,
+    items,
     actions,
     loading,
     empty,
@@ -358,7 +358,6 @@ export function AttentionPanel({
 }) {
     const openLink = useOpenLink();
     const assistant = useAssistantShell();
-    const items = assistant.available ? all : all.filter((a) => a.proposalId === null);
     const prepared = items.filter((a) => a.proposalId !== null).length;
     return (
         <Panel

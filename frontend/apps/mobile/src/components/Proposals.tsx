@@ -3,6 +3,7 @@ import {
     changeCard,
     strings,
     useApproveMany,
+    useAssistantAvailable,
     useProposalReview,
     useProposals,
 } from "@clientbridge/app-core";
@@ -52,8 +53,9 @@ export function openProposal(proposal: Proposal): void {
 /** Mounted once beside the task host: the review sheet a row opened, kept current from the replica. */
 export function ProposalHost() {
     const opened = useSyncExternalStore(subscribe, () => shown);
+    const available = useAssistantAvailable();
     const list = useProposals(TODAY);
-    if (opened === null) return null;
+    if (opened === null || !available) return null;
     // a proposal that went stale leaves the lists; the sheet keeps it, and approving says why it can't run
     const live =
         [...list.open, ...list.snoozed, ...list.approved].find((x) => x.id === opened.id) ?? opened;
@@ -77,10 +79,7 @@ function ProposalSheet({ proposal, onClose }: { proposal: Proposal; onClose: () 
     }, [review.outcome, onClose]);
     const question = proposal.kind === "question";
     const editing = review.canEdit && !question;
-    const card = changeCard(proposal);
-    const steps = editing
-        ? card.steps.map((step, i) => (i === proposal.draftStep ? { ...step, text: null } : step))
-        : card.steps;
+    const card = changeCard(proposal, { editing });
     const live = proposal.status === "open";
     return (
         <Modal open onClose={onClose} size="xl">
@@ -91,7 +90,6 @@ function ProposalSheet({ proposal, onClose }: { proposal: Proposal; onClose: () 
             />
             <ChangeCard
                 {...card}
-                steps={steps}
                 actions={
                     live ? (
                         <>

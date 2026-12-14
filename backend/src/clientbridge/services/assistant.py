@@ -1783,8 +1783,6 @@ class AssistantService:
         )
         if proposal is None:
             raise NotFound("proposal not found", code="proposal_not_found")
-        if any(e.get("kind") == "resume" and e.get("proposal_id") == proposal_id for e in entries):
-            raise Conflict("this card's outcome was already sent", code="proposal_resumed")
         steps = [ProposalStep.model_validate(step) for step in proposal.steps]
         results: list[Json] = [
             {"route": step.route, "result": _json(step.result)} for step in steps
@@ -1798,6 +1796,14 @@ class AssistantService:
             content = {"status": "failed", "steps": results}
         else:
             raise Conflict("the card is still waiting for a decision", code="proposal_open")
+        # a failed card can be approved again, so its later success is a new outcome to send
+        if any(
+            e.get("kind") == "resume"
+            and e.get("proposal_id") == proposal_id
+            and _schema(e.get("content")).get("status") == content["status"]
+            for e in entries
+        ):
+            raise Conflict("this card's outcome was already sent", code="proposal_resumed")
         return {"kind": "resume", "proposal_id": proposal_id, "content": content}
 
     async def _setting(self, business: Business) -> _Setting:

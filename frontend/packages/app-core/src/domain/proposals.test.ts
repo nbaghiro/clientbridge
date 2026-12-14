@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 import { act, renderHook } from "@testing-library/react";
+import { type ReactNode, createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ApiLike } from "../api";
 import { formatMonthDay, formatWeekdayTime, parseTimestamp } from "../datetime";
 import { strings } from "../strings";
 import {
+    AssistantAvailableContext,
     type Proposal,
     type ProposalOut,
     type ProposalRow,
@@ -15,6 +17,7 @@ import {
     changeCard,
     changeSteps,
     chatProposal,
+    isLive,
     listProposals,
     parseSteps,
     runFailure,
@@ -32,6 +35,11 @@ const NAMES = {
 };
 
 let connected = true;
+
+const assistant =
+    (available: boolean) =>
+    ({ children }: { children: ReactNode }) =>
+        createElement(AssistantAvailableContext.Provider, { value: available }, children);
 let replicaRows: ProposalRow[] = [];
 
 vi.mock("../hooks", async (importOriginal) => ({
@@ -297,10 +305,22 @@ describe("listing proposals", () => {
         expect(listProposals(all, { kind: "client", id: "cl_other" }).line).toBeNull();
     });
 
-    it("reads the replica through useProposals", () => {
+    it("reads the replica through useProposals while the assistant is on", () => {
         replicaRows = [row(), row({ ...followUp })];
-        const { result } = renderHook(() => useProposals({ kind: "today" }));
+        const { result } = renderHook(() => useProposals({ kind: "today" }), {
+            wrapper: assistant(true),
+        });
         expect(result.current.open.map((p) => p.kind)).toEqual(["reply", "follow_up"]);
+        replicaRows = [];
+    });
+
+    it("shows no prepared work while the assistant is off, though the replica still has it", () => {
+        replicaRows = [row(), row({ ...followUp, status: "approved" }), row({ id: "prp_later" })];
+        for (const wrapper of [assistant(false), undefined]) {
+            const { result } = renderHook(() => useProposals({ kind: "today" }), { wrapper });
+            expect(result.current).toMatchObject({ open: [], snoozed: [], approved: [] });
+            expect(result.current.line).toBeNull();
+        }
         replicaRows = [];
     });
 });
@@ -367,6 +387,31 @@ describe("steps", () => {
         expect(changeCard(chatProposal(out({ status: "approved" }), NAMES, ZONE)).status).toBe(
             strings.proposals.statusApproved,
         );
+    });
+
+    it("leaves the draft's words out of its step while the editor shows", () => {
+        const p = build();
+        expect(p.draftStep).toBe(0);
+        expect(changeCard(p).steps[0]?.text).toBe(p.draft);
+        expect(changeCard(p, { editing: true }).steps[0]?.text).toBeNull();
+        const question = build({
+            steps: JSON.stringify([
+                {
+                    route: "POST /v1/messages",
+                    body: { client_id: "cl_ann", body: "" },
+                    question: "Which day suits?",
+                    result: null,
+                },
+            ]),
+        });
+        expect(changeCard(question, { editing: true }).steps).toEqual(question.steps);
+    });
+
+    it("keeps a failed card live to approve again, but not a stale or decided one", () => {
+        const failed = chatProposal(out({ failed: true }), NAMES, ZONE);
+        expect(isLive(failed)).toBe(true);
+        expect(isLive({ ...failed, stale: true })).toBe(false);
+        expect(isLive(chatProposal(out({ status: "approved" }), NAMES, ZONE))).toBe(false);
     });
 
     it("explains a run that left a step refused", () => {

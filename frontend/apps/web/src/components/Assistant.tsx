@@ -2,8 +2,10 @@ import {
     type Proposal,
     type RecordLink,
     type ShellTarget,
+    AssistantAvailableContext,
     changeCard,
     chatSuggestions,
+    isLive,
     strings,
     useAssistant,
     useAssistantSettings,
@@ -63,7 +65,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     );
     return (
         <AssistantContext.Provider value={shell}>
-            {children}
+            <AssistantAvailableContext.Provider value={assistant.available}>
+                {children}
+            </AssistantAvailableContext.Provider>
             {chat !== null && assistant.available ? (
                 <ChatDrawer
                     key={chat.key}
@@ -135,30 +139,15 @@ function ToolLine({
 }
 
 /** A change the chat prepared: its steps, an editor for its words, and approve or dismiss. */
-function ChatCard({
-    proposal,
-    resumed,
-    chat,
-}: {
-    proposal: Proposal;
-    resumed: boolean;
-    chat: Chat;
-}) {
+function ChatCard({ proposal, chat }: { proposal: Proposal; chat: Chat }) {
     const [editing, setEditing] = useState(false);
     const [text, setText] = useState(proposal.draft ?? "");
-    const live = proposal.status === "open" && !proposal.stale && !resumed;
+    const live = isLive(proposal);
     const editable = live && proposal.draftStep !== null;
     const busy = chat.cardBusy === proposal.id;
-    const steps =
-        editing && editable
-            ? proposal.steps.map((step, i) =>
-                  i === proposal.draftStep ? { ...step, text: null } : step,
-              )
-            : proposal.steps;
     return (
         <ChangeCard
-            {...changeCard(proposal)}
-            steps={steps}
+            {...changeCard(proposal, { editing: editing && editable })}
             actions={
                 live ? (
                     <>
@@ -266,14 +255,7 @@ function Conversation({
                     case "tool":
                         return <ToolLine key={entry.key} entry={entry} onOpen={onOpen} />;
                     case "card":
-                        return (
-                            <ChatCard
-                                key={entry.key}
-                                proposal={entry.proposal}
-                                resumed={entry.resumed}
-                                chat={chat}
-                            />
-                        );
+                        return <ChatCard key={entry.key} proposal={entry.proposal} chat={chat} />;
                     case "notice":
                         return (
                             <Notice

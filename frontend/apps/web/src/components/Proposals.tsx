@@ -1,5 +1,4 @@
 import {
-    type ChangeStep,
     type Proposal,
     changeCard,
     strings,
@@ -32,12 +31,6 @@ const TODAY = { kind: "today" } as const;
 interface RecordScope {
     kind: "client" | "booking" | "invoice" | "payment" | "thread";
     id: string;
-}
-
-/** The steps with the draft's words left out while its editor stands in for them. */
-function stepsWithEditor(p: Proposal, editing: boolean): ChangeStep[] {
-    if (!editing || p.kind === "question" || p.draftStep === null) return p.steps;
-    return p.steps.map((step, i) => (i === p.draftStep ? { ...step, text: null } : step));
 }
 
 /** Snooze's choices, tomorrow morning or next week, under one button. */
@@ -116,7 +109,7 @@ export function ProposalDrawer({
     }
     const question = proposal.kind === "question";
     const showEditor = review.canEdit && (question || editing);
-    const card = changeCard(proposal);
+    const card = changeCard(proposal, { editing: showEditor });
     return (
         <Modal flow framed={false} size="lg" onClose={onClose}>
             <DetailView
@@ -167,7 +160,7 @@ export function ProposalDrawer({
                     </>
                 }
             >
-                <ChangeCard {...card} steps={stepsWithEditor(proposal, showEditor)}>
+                <ChangeCard {...card}>
                     {showEditor ? (
                         <TextField
                             label={question ? s.answerLabel : s.draftLabel}
@@ -268,7 +261,7 @@ export function PreparedExtras() {
     const [batch, setBatch] = useState(false);
     const [showSnoozed, setShowSnoozed] = useState(false);
     const followUps = list.open.filter((p) => p.kind === "follow_up" && !p.started);
-    if (!shell.available || (followUps.length < 2 && list.snoozed.length === 0)) return null;
+    if (followUps.length < 2 && list.snoozed.length === 0) return null;
     return (
         <div className="border-t border-line-soft">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
@@ -340,7 +333,7 @@ export function SuggestedReply({
 }) {
     const shell = useAssistantShell();
     const prepared = useProposals({ kind: "thread", id: threadId }).open[0];
-    if (!shell.available || prepared === undefined) return null;
+    if (prepared === undefined) return null;
     const question = prepared.kind === "question";
     const draft = prepared.draft;
     return (
@@ -386,7 +379,7 @@ export function SuggestedReply({
 export function RecordProposals({ scope }: { scope: RecordScope }) {
     const shell = useAssistantShell();
     const list = useProposals(scope);
-    if (!shell.available || (list.open.length === 0 && list.approved.length === 0)) return null;
+    if (list.open.length === 0 && list.approved.length === 0) return null;
     return (
         <DetailSection title={list.line ?? s.approvedTitle}>
             <div className="divide-y divide-line-soft rounded-md border border-line">

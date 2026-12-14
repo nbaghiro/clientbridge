@@ -322,7 +322,8 @@ export async function* turnEvents(body: ReadableStream<Uint8Array>): AsyncGenera
 
 type RawEntry =
     | { kind: "question"; key: string; text: string }
-    | { kind: "answer"; key: string; text: string }
+    // closed once its turn is done, so a later turn's words start a new answer
+    | { kind: "answer"; key: string; text: string; closed?: boolean }
     | {
           kind: "tool";
           key: string;
@@ -345,7 +346,7 @@ type ChatEntry =
           detail: string | null;
           link: ProposalLink | null;
       }
-    | { kind: "card"; key: string; proposal: Proposal; resumed: boolean }
+    | { kind: "card"; key: string; proposal: Proposal }
     | { kind: "notice"; key: string; text: string; intent: Intent };
 
 /** Adds one event to the conversation shown: text joins the answer, a tool or card takes its place. */
@@ -353,7 +354,7 @@ export function applyEvent(list: readonly RawEntry[], event: TurnEvent): RawEntr
     switch (event.type) {
         case "text": {
             const last = list.at(-1);
-            if (last?.kind === "answer")
+            if (last?.kind === "answer" && last.closed !== true)
                 return [...list.slice(0, -1), { ...last, text: last.text + event.text }];
             return [...list, { kind: "answer", key: `a${String(list.length)}`, text: event.text }];
         }
@@ -383,13 +384,15 @@ export function applyEvent(list: readonly RawEntry[], event: TurnEvent): RawEntr
         }
         case "proposal":
             return withCard(list, event.proposal);
-        case "done":
+        case "done": {
+            const closed = list.map((e) => (e.kind === "answer" ? { ...e, closed: true } : e));
             return turnNotice(event.status) === null
-                ? [...list]
+                ? closed
                 : [
-                      ...list,
+                      ...closed,
                       { kind: "notice", key: `n${String(list.length)}`, status: event.status },
                   ];
+        }
     }
 }
 
@@ -408,7 +411,7 @@ export function entriesFrom(conversation: ConversationOut): RawEntry[] {
             case "question":
                 return { kind: "question", key: `q${String(i)}`, text: item.text };
             case "answer":
-                return { kind: "answer", key: `a${String(i)}`, text: item.text };
+                return { kind: "answer", key: `a${String(i)}`, text: item.text, closed: true };
             case "tool":
                 return {
                     kind: "tool",
@@ -506,19 +509,19 @@ export function recordLink(record: RecordLink, names: StepNames): ProposalLink {
     };
 }
 
-function viewEntries(
-    list: readonly RawEntry[],
-    names: StepNames,
-    zone: string,
-    resumed: ReadonlySet<string>,
-): ChatEntry[] {
+function viewEntries(list: readonly RawEntry[], names: StepNames, zone: string): ChatEntry[] {
     const t = strings.assistant;
     return list.map((e): ChatEntry => {
         switch (e.kind) {
             case "question":
                 return { ...e };
             case "answer":
-                return { ...e, label: t.chat.writtenByAssistant };
+                return {
+                    kind: "answer",
+                    key: e.key,
+                    text: e.text,
+                    label: t.chat.writtenByAssistant,
+                };
             case "tool":
                 return {
                     kind: "tool",
@@ -538,7 +541,6 @@ function viewEntries(
                     kind: "card",
                     key: e.key,
                     proposal: chatProposal(e.out, names, zone),
-                    resumed: resumed.has(e.out.id),
                 };
             case "notice":
                 return {
@@ -644,7 +646,8 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
     const [stopping, setStopping] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [cardBusy, setCardBusy] = useState<string | null>(null);
-    const [resumed, setResumed] = useState<ReadonlySet<string>>(new Set());
+    // each outcome a card reached, sent once; a failed run that succeeds on a retry is sent again
+    const resumed = useRef(new Set<string>());
     const busy = useRef(false);
     const controller = useRef<AbortController | null>(null);
     useEffect(
@@ -724,11 +727,6 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
             });
     };
 
-    const resume = (proposalId: string): void => {
-        setResumed((now) => new Set(now).add(proposalId));
-        go({ proposal_id: proposalId });
-    };
-
     const decide = (proposalId: string, call: () => Promise<ProposalOut>): void => {
         if (offline || cardBusy !== null || busy.current) return;
         setCardBusy(proposalId);
@@ -736,8 +734,11 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
         call()
             .then((out) => {
                 setRaw((list) => withCard(list, out));
-                const settled = out.status !== "open" || out.failed;
-                if (settled && !resumed.has(proposalId)) resume(proposalId);
+                const outcome = out.status !== "open" ? out.status : out.failed ? "failed" : null;
+                const key = `${proposalId}:${String(outcome)}`;
+                if (outcome === null || resumed.current.has(key)) return;
+                resumed.current.add(key);
+                go({ proposal_id: proposalId });
             })
             .catch((failure: unknown) => {
                 setError(failureMessage(failure, strings.proposals.actionError));
@@ -747,10 +748,7 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
             });
     };
 
-    const entries = useMemo(
-        () => viewEntries(raw, names, zone, resumed),
-        [raw, names, zone, resumed],
-    );
+    const entries = useMemo(() => viewEntries(raw, names, zone), [raw, names, zone]);
     const draftOf = (proposalId: string): string | null => {
         const card = entries.find((e) => e.kind === "card" && e.proposal.id === proposalId);
         return card?.kind === "card" ? card.proposal.draft : null;
@@ -808,7 +806,7 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
             controller.current?.abort();
             choose(id);
             setRaw([]);
-            setResumed(new Set());
+            resumed.current = new Set();
             setError(null);
             busy.current = true;
             setRunning(true);
@@ -825,7 +823,7 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
             controller.current?.abort();
             choose(null);
             setRaw([]);
-            setResumed(new Set());
+            resumed.current = new Set();
             setError(null);
             setQuestion("");
         },
