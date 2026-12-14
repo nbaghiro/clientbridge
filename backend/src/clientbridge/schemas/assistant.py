@@ -1,8 +1,11 @@
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints, model_validator
 
-from clientbridge.models.assistant import ProposalSubject
+from clientbridge.core.mirrors import Mirror
+from clientbridge.models.assistant import Conversation, ProposalSubject
+from clientbridge.schemas.proposals import ProposalOut
 
 Search = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 Page = Annotated[int, Field(ge=1, le=50, description="which page of 20 rows; 1 is the first")]
@@ -13,6 +16,13 @@ Day = Annotated[
 ]
 InvoiceState = Literal["draft", "sent", "partial", "overdue", "paid", "refunded", "void"]
 MemoryScope = Literal["business", "personal"]
+TurnStatus = Literal[
+    "answered", "awaiting_approval", "stopped", "round_limit", "spend_limit", "failed"
+]
+ConversationStatus = Literal[
+    "running", "answered", "awaiting_approval", "stopped", "round_limit", "spend_limit", "failed"
+]
+QUESTION_CHARS = 2000
 
 
 class ToolArguments(BaseModel):
@@ -73,3 +83,125 @@ class Remember(ToolArguments):
         default="business",
         description="business for the whole team, personal for the person asking",
     )
+
+
+class RecordLink(BaseModel):
+    type: ProposalSubject
+    id: str = Field(min_length=1, max_length=64)
+
+
+class TurnIn(BaseModel):
+    text: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=QUESTION_CHARS)
+        ]
+        | None
+    ) = Field(default=None, description="The question; leave out when resuming after a card")
+    record: RecordLink | None = Field(
+        default=None, description="The record the chat was opened from, with the question"
+    )
+    proposal_id: str | None = Field(
+        default=None,
+        description="Resumes the turn after this conversation's card was approved or dismissed",
+    )
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> Self:
+        if (self.text is None) == (self.proposal_id is None):
+            raise ValueError("send either text or proposal_id")
+        if self.record is not None and self.text is None:
+            raise ValueError("a record goes with a question")
+        return self
+
+
+class ConversationSummary(Mirror):
+    mirrors = Conversation
+
+    id: str
+    title: str | None = Field(description="The conversation's first question")
+    status: ConversationStatus | None = Field(
+        description="How the last turn ended, running while one runs; none before the first"
+    )
+    created_at: datetime
+    updated_at: datetime
+
+
+class QuestionItem(BaseModel):
+    kind: Literal["question"] = "question"
+    text: str
+    record: RecordLink | None = None
+
+
+class AnswerItem(BaseModel):
+    kind: Literal["answer"] = "answer"
+    text: str
+
+
+class ToolItem(BaseModel):
+    kind: Literal["tool"] = "tool"
+    call_id: str
+    name: str
+    refused: bool
+    error: str | None = Field(default=None, description="The refusal's error code")
+    record: RecordLink | None = Field(default=None, description="A record the answer links to")
+
+
+class ProposalItem(BaseModel):
+    kind: Literal["proposal"] = "proposal"
+    proposal: ProposalOut
+
+
+ChatItem = Annotated[
+    QuestionItem | AnswerItem | ToolItem | ProposalItem, Field(discriminator="kind")
+]
+
+
+class ConversationOut(ConversationSummary):
+    items: list[ChatItem]
+
+
+class TextEvent(BaseModel):
+    type: Literal["text"] = "text"
+    text: str = Field(description="The next piece of the answer, to append to what came before")
+
+
+class ToolStartedEvent(BaseModel):
+    type: Literal["tool_started"] = "tool_started"
+    call_id: str
+    name: str
+
+
+class ToolFinishedEvent(BaseModel):
+    type: Literal["tool_finished"] = "tool_finished"
+    call_id: str
+    name: str
+    refused: bool
+    error: str | None = None
+    record: RecordLink | None = None
+
+
+class ProposalEvent(BaseModel):
+    type: Literal["proposal"] = "proposal"
+    proposal: ProposalOut
+
+
+class DoneEvent(BaseModel):
+    type: Literal["done"] = "done"
+    conversation_id: str
+    status: TurnStatus
+
+
+TurnEvent = Annotated[
+    TextEvent | ToolStartedEvent | ToolFinishedEvent | ProposalEvent | DoneEvent,
+    Field(discriminator="type"),
+]
+
+
+class TurnEvents(RootModel[TurnEvent]):
+    """One server-sent event of a turn; its SSE event name is its type."""
+
+
+class SpendOut(BaseModel):
+    month: str = Field(description="The UTC month counted, as YYYY-MM")
+    spent_cents: int = Field(description="US cents spent this month, rounded up")
+    limit_cents: int = Field(description="The month's limit in US cents")

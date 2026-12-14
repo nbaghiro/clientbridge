@@ -1,8 +1,12 @@
 """The assistant's tools: every /v1 route labelled, the reads, finding tools and linking records."""
 
+import asyncio
 import json
+import logging
 import re
-from collections.abc import Iterator, Mapping, Sequence
+import time
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import cache
@@ -13,46 +17,97 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, TypeAdapter, ValidationError
-from sqlalchemy import select
+from sqlalchemy import and_, literal, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
 from clientbridge.core.config import get_settings
-from clientbridge.core.db import transaction
+from clientbridge.core.db import Sessions, transaction
 from clientbridge.core.deps import Principal, assert_role, is_manager
-from clientbridge.core.errors import AppError, NotFound
-from clientbridge.core.ids import new_id
+from clientbridge.core.errors import AppError, Conflict, Forbidden, NotFound
+from clientbridge.core.ids import PREFIXES, new_id
 from clientbridge.core.locale import currency_for, format_day_and_time, format_money, locale_for
-from clientbridge.core.scoping import scoped
+from clientbridge.core.scoping import scoped, scoped_delete, scoped_update
 from clientbridge.core.zones import zone
-from clientbridge.integrations.llm import Json, JsonObject, Tool, assistant_offered
+from clientbridge.integrations.llm import (
+    MICROS_PER_CENT,
+    Chunk,
+    Generated,
+    Generation,
+    Json,
+    JsonObject,
+    LanguageModel,
+    ModelUnavailable,
+    Part,
+    SpendLimitReached,
+    SpendStore,
+    StopReason,
+    Text,
+    Tool,
+    ToolCall,
+    ToolResult,
+    Turn,
+    Usage,
+    assert_spend_left,
+    assistant_offered,
+    record_spend,
+    spend_limit_cents,
+    spend_month,
+)
+from clientbridge.integrations.locks import Locks
 from clientbridge.integrations.stripe import PaymentGateway
+from clientbridge.integrations.turns import TurnState
 from clientbridge.models.assistant import Conversation, Proposal, ProposalSubject
 from clientbridge.models.billing import Invoice
-from clientbridge.models.business import Business, Staff
-from clientbridge.models.clients import Client
+from clientbridge.models.business import Business, Plan, Staff, User
+from clientbridge.models.clients import Client, Note
 from clientbridge.models.messaging import Thread
 from clientbridge.models.payments import Payment
 from clientbridge.models.scheduling import Booking
 from clientbridge.schemas.assistant import (
+    AnswerItem,
     BookingsQuery,
     CatalogQuery,
+    ChatItem,
     ClientsQuery,
+    ConversationOut,
+    ConversationStatus,
+    ConversationSummary,
+    DoneEvent,
     InvoicesQuery,
     OpenTimesQuery,
+    ProposalEvent,
+    ProposalItem,
+    QuestionItem,
+    RecordLink,
     RecordQuery,
     Remember,
+    SpendOut,
+    TextEvent,
     ThreadsQuery,
     ToolArguments,
+    ToolFinishedEvent,
+    ToolItem,
     ToolsQuery,
+    ToolStartedEvent,
+    TurnEvent,
+    TurnIn,
+    TurnStatus,
 )
-from clientbridge.schemas.proposals import ProposalStep
+from clientbridge.schemas.proposals import ProposalOut, ProposalStep
 from clientbridge.services.billing import BillingService
 from clientbridge.services.bookings import BookingService, local_day
 from clientbridge.services.catalog import CatalogService
 from clientbridge.services.clients import ClientService
 from clientbridge.services.messaging import MessageService
-from clientbridge.services.proposals import RouteCaller
+from clientbridge.services.plans import serving
+from clientbridge.services.proposals import (
+    CONVERSATION_RETENTION,
+    ProposalService,
+    RouteCaller,
+    assert_assistant_on,
+)
 
 ToolLabel = Literal["read", "write", "outbound", "money", "excluded"]
 WRITES: frozenset[ToolLabel] = frozenset({"write", "outbound", "money"})
@@ -73,7 +128,23 @@ PORTABLE_TYPES = frozenset({"string", "integer", "number", "boolean", "object", 
 RESULT_CHARS = 8000
 PAGE_ROWS = 20
 FOUND_TOOLS = 8
-TOOLS_FILE = Path(__file__).resolve().parents[1] / "prompts" / "tools.md"
+PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
+TOOLS_FILE = PROMPTS / "tools.md"
+CHAT_FILE = PROMPTS / "chat.md"
+SUMMARY_FILE = PROMPTS / "summary.md"
+MAX_ROUNDS = 10
+TURN_SECONDS = 45.0
+# longer than a turn's 45 seconds, so a lock outlives only a turn whose process died
+TURN_LOCK_SECONDS = 60
+TURN_TOKENS = 400_000
+CHAT_TOKENS = 2048
+SUMMARY_TOKENS = 1024
+# about 40,000 and 80,000 tokens at four characters a token
+SHORTEN_CHARS = 160_000
+SUMMARY_CHARS = 320_000
+KEPT_QUESTIONS = 6
+LISTED_CONVERSATIONS = 50
+TITLE_CHARS = 120
 
 # Every /v1 route the assistant may call, with its tool name; a change runs only once approved.
 ROUTE_TOOLS: dict[str, tuple[ToolLabel, str]] = {
@@ -161,6 +232,13 @@ ROUTE_TOOLS: dict[str, tuple[ToolLabel, str]] = {
 # own, account, card-entry, pay and outside-content routes, and changes without an Idempotency-Key
 EXCLUDED_ROUTES = frozenset(
     {
+        "GET /v1/assistant/conversations",
+        "POST /v1/assistant/conversations",
+        "GET /v1/assistant/conversations/{conversation_id}",
+        "DELETE /v1/assistant/conversations/{conversation_id}",
+        "POST /v1/assistant/conversations/{conversation_id}/stop",
+        "POST /v1/assistant/conversations/{conversation_id}/turns",
+        "GET /v1/assistant/spend",
         "GET /v1/bookings/{booking_id}/receipt",
         "GET /v1/bookings/{booking_id}/reminder",
         "POST /v1/bookings/{booking_id}/check",
@@ -325,15 +403,24 @@ _NARROWED = "only part of the result fits; narrow the query or ask for the next 
 _BEFORE = "before"
 _TOOL_LINE = re.compile(r"^- ([A-Za-z0-9_.-]+): (.+)$")
 _REGISTRIES: dict[int, "ToolRegistry"] = {}
+_log = logging.getLogger(__name__)
+_STOP_POLL_SECONDS = 0.5
+_SHORT_RESULT_CHARS = 160
+_SPOKEN = frozenset({"question", "model", "results", "resume"})
+_TURN_STATUS = TypeAdapter[TurnStatus](TurnStatus)
+_RECORD_ID = re.compile(rf"\b(?:{'|'.join(sorted(set(PREFIXES.values())))})_[0-9A-Za-z]+\b")
+# a running turn's task, kept so it isn't collected while its stream has gone
+_RUNNING: set[asyncio.Task[None]] = set()
 
 
 async def offered_businesses(db: AsyncSession, user_id: str) -> list[str]:
-    """The person's businesses where the assistant is offered; the apps show it only there."""
+    """The person's live businesses where the assistant is offered; the apps show it only there."""
     if not get_settings().assistant_provider:
         return []
     memberships = await db.scalars(
         select(Staff.business_id)
-        .where(Staff.user_id == user_id, Staff.status == "active")
+        .join(Business, Business.id == Staff.business_id)
+        .where(Staff.user_id == user_id, Staff.status == "active", serving(clock.now()))
         .order_by(Staff.business_id)
     )
     return [business_id for business_id in memberships if assistant_offered(business_id)]
@@ -1103,3 +1190,778 @@ def _subject(
 
 def _refusal(error: AppError) -> JsonObject:
     return {"error": error.code, "status": error.status_code, "message": error.message}
+
+
+@dataclass(frozen=True)
+class Chat:
+    """What a turn needs besides the request's own session, each swapped for a fake in tests."""
+
+    sessions: Sessions
+    model: LanguageModel | None
+    spend: SpendStore
+    turns: TurnState
+    locks: Locks
+    registry: ToolRegistry
+    caller: RouteCaller
+    gateway: PaymentGateway
+
+
+@dataclass(frozen=True)
+class _Setting:
+    plan: Plan | None
+    context: JsonObject
+
+
+class _Gone(Exception):
+    pass
+
+
+class AssistantService:
+    """The chat: a person's conversations and the loop that answers them, one turn at a time."""
+
+    def __init__(self, db: AsyncSession, principal: Principal, chat: Chat) -> None:
+        self.db = db
+        self.principal = principal
+        self.biz = principal.business_id
+        self.chat = chat
+
+    async def create(self) -> ConversationSummary:
+        await assert_assistant_on(self.db, self.biz)
+        conversation = Conversation(
+            id=new_id("conversation"),
+            business_id=self.biz,
+            user_id=self.principal.user_id,
+            turns=[],
+        )
+        async with transaction(self.db):
+            self.db.add(conversation)
+            await self.db.flush()
+            await self.db.refresh(conversation)
+        return ConversationSummary(
+            id=conversation.id,
+            title=None,
+            status=None,
+            created_at=conversation.created_at,
+            updated_at=conversation.updated_at,
+        )
+
+    async def conversations(self) -> list[ConversationSummary]:
+        """The person's conversations from the last 30 days, the most recent first."""
+        await assert_assistant_on(self.db, self.biz)
+        rows = await self.db.execute(
+            scoped(Conversation, self.biz)
+            .with_only_columns(
+                Conversation.id,
+                Conversation.turns[0],
+                Conversation.turns[-1],
+                Conversation.created_at,
+                Conversation.updated_at,
+            )
+            .where(
+                Conversation.user_id == self.principal.user_id,
+                Conversation.updated_at > clock.now() - CONVERSATION_RETENTION,
+            )
+            .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+            .limit(LISTED_CONVERSATIONS)
+        )
+        listed: list[ConversationSummary] = []
+        for conversation_id, first, last, created_at, updated_at in rows.tuples():
+            ending = [_schema(last)] if last is not None else []
+            listed.append(
+                ConversationSummary(
+                    id=conversation_id,
+                    title=_title([_schema(first)] if first is not None else []),
+                    status=await self._status(conversation_id, ending),
+                    created_at=created_at,
+                    updated_at=updated_at,
+                )
+            )
+        return listed
+
+    async def get(self, conversation_id: str) -> ConversationOut:
+        await assert_assistant_on(self.db, self.biz)
+        conversation = await self._own(conversation_id)
+        entries = _entries(conversation.turns)
+        found = await self.db.scalars(
+            scoped(Proposal, self.biz).where(Proposal.conversation_id == conversation_id)
+        )
+        proposals = {proposal.id: proposal for proposal in found}
+        reviews = ProposalService(self.db, self.principal, self.chat.locks)
+        items: list[ChatItem] = []
+        waiting: Proposal | None = None
+        for entry in entries:
+            kind = entry.get("kind")
+            if waiting is not None and kind != "results":
+                items.append(ProposalItem(proposal=await reviews.out(waiting)))
+                waiting = None
+            if kind == "question":
+                items.append(QuestionItem(text=_text(entry), record=_link(entry.get("record"))))
+            elif kind == "model":
+                said = "".join(_text(part) for part in _parts(entry) if "text" in part)
+                if said.strip():
+                    items.append(AnswerItem(text=said))
+                waiting = proposals.get(str(entry.get("proposal")))
+            elif kind == "results":
+                items.extend(_tool_item(part) for part in _parts(entry))
+        if waiting is not None:
+            items.append(ProposalItem(proposal=await reviews.out(waiting)))
+        return ConversationOut(
+            id=conversation.id,
+            title=_title(entries),
+            status=await self._status(conversation.id, entries),
+            created_at=conversation.created_at,
+            updated_at=conversation.updated_at,
+            items=items,
+        )
+
+    async def delete(self, conversation_id: str) -> None:
+        """Deletes the conversation and its cards; a turn still running finds it gone and ends."""
+        await assert_assistant_on(self.db, self.biz)
+        await self._own(conversation_id)
+        async with transaction(self.db):
+            await self.db.execute(
+                scoped_delete(Conversation, self.biz).where(
+                    Conversation.id == conversation_id,
+                    Conversation.user_id == self.principal.user_id,
+                )
+            )
+
+    async def stop(self, conversation_id: str) -> None:
+        """Asks the running turn to stop at its next check; a proposal it started still finishes."""
+        await assert_assistant_on(self.db, self.biz)
+        await self._own(conversation_id)
+        await self.db.commit()
+        await self.chat.turns.stop(conversation_id)
+
+    async def spend(self) -> SpendOut:
+        assert_role(
+            self.principal, "owner", "admin", message="only an owner or admin can see the spend"
+        )
+        business = await self.db.get(Business, self.biz)
+        if business is None or not assistant_offered(self.biz):
+            raise Forbidden("the assistant isn't offered to this business", code="assistant_off")
+        month = spend_month(clock.now())
+        spent = await self.chat.spend.spent(self.biz, month)
+        return SpendOut(
+            month=month,
+            spent_cents=-(-spent // MICROS_PER_CENT),
+            limit_cents=spend_limit_cents(business.plan),
+        )
+
+    async def start_turn(self, conversation_id: str, data: TurnIn) -> AsyncGenerator[TurnEvent]:
+        """Checks the turn can run, then runs it apart from the request, streaming its events."""
+        business = await assert_assistant_on(self.db, self.biz)
+        if self.chat.model is None:
+            raise ModelUnavailable("no language model is configured")
+        conversation = await self._own(conversation_id)
+        entries = _entries(conversation.turns)
+        if data.text is not None:
+            opening: JsonObject = {
+                "kind": "question",
+                "text": data.text,
+                "at": clock.now().isoformat(),
+            }
+            if data.record is not None:
+                tools = AssistantTools(
+                    self.db, self.principal, self.chat.registry, self.chat.caller, self.chat.gateway
+                )
+                opening["record"] = {"type": data.record.type, "id": data.record.id}
+                opening["linked"] = await tools.record(data.record.type, data.record.id)
+        else:
+            opening = await self._resumed(conversation_id, entries, data.proposal_id or "")
+        setting = await self._setting(business)
+        # the turn runs on short sessions of its own, so the request's holds nothing meanwhile
+        await self.db.commit()
+        token = await self.chat.turns.begin(conversation_id, TURN_LOCK_SECONDS)
+        if token is None:
+            raise Conflict("a turn is already running in this conversation", code="turn_busy")
+        queue: asyncio.Queue[TurnEvent | None] = asyncio.Queue()
+        task = asyncio.create_task(self._turn(conversation_id, opening, setting, queue, token))
+        _RUNNING.add(task)
+        task.add_done_callback(_RUNNING.discard)
+        return _drained(queue)
+
+    async def _own(self, conversation_id: str) -> Conversation:
+        conversation = await self.db.scalar(
+            scoped(Conversation, self.biz).where(
+                Conversation.id == conversation_id,
+                Conversation.user_id == self.principal.user_id,
+            )
+        )
+        if conversation is None:
+            raise NotFound("conversation not found", code="conversation_not_found")
+        return conversation
+
+    async def _status(
+        self, conversation_id: str, entries: Sequence[JsonObject]
+    ) -> ConversationStatus | None:
+        """How the last turn ended; one with no ending and no running loop died with its process."""
+        if not entries:
+            return None
+        last = entries[-1]
+        if last.get("kind") == "done":
+            try:
+                return _TURN_STATUS.validate_python(last.get("status"))
+            except ValidationError:
+                return "failed"
+        return "running" if await self.chat.turns.running(conversation_id) else "failed"
+
+    async def _resumed(
+        self, conversation_id: str, entries: Sequence[JsonObject], proposal_id: str
+    ) -> JsonObject:
+        """The card's outcome, for the model to continue from once the person has decided."""
+        proposal = await self.db.scalar(
+            scoped(Proposal, self.biz).where(
+                Proposal.id == proposal_id, Proposal.conversation_id == conversation_id
+            )
+        )
+        if proposal is None:
+            raise NotFound("proposal not found", code="proposal_not_found")
+        if any(e.get("kind") == "resume" and e.get("proposal_id") == proposal_id for e in entries):
+            raise Conflict("this card's outcome was already sent", code="proposal_resumed")
+        steps = [ProposalStep.model_validate(step) for step in proposal.steps]
+        results: list[Json] = [
+            {"route": step.route, "result": _json(step.result)} for step in steps
+        ]
+        failed = any(step.result is not None and not _step_succeeded(step.result) for step in steps)
+        if proposal.status == "approved":
+            content: JsonObject = {"status": "approved", "steps": results}
+        elif proposal.status == "dismissed":
+            content = {"status": "dismissed", "note": "the person dismissed this change"}
+        elif failed:
+            content = {"status": "failed", "steps": results}
+        else:
+            raise Conflict("the card is still waiting for a decision", code="proposal_open")
+        return {"kind": "resume", "proposal_id": proposal_id, "content": content}
+
+    async def _setting(self, business: Business) -> _Setting:
+        user = await self.db.get(User, self.principal.user_id)
+        locale = locale_for(business=business)
+        now = clock.now()
+        today = clock.today(zone(business.timezone))
+        context: JsonObject = {
+            "business": {"name": business.name, "time_zone": business.timezone},
+            "person": {
+                "name": user.name if user is not None else None,
+                "role": self.principal.role,
+            },
+            "today": {
+                "date": today.isoformat(),
+                "weekday": today.strftime("%A"),
+                "now": format_day_and_time(locale, now, business.timezone),
+            },
+        }
+        return _Setting(plan=business.plan, context=context)
+
+    async def _turn(
+        self,
+        conversation_id: str,
+        opening: JsonObject,
+        setting: _Setting,
+        queue: "asyncio.Queue[TurnEvent | None]",
+        token: str,
+    ) -> None:
+        status: TurnStatus = "failed"
+        try:
+            status = await self._loop(conversation_id, opening, setting, queue.put_nowait)
+        except SpendLimitReached:
+            status = "spend_limit"
+        except ModelUnavailable as error:
+            _log.warning("assistant turn failed: %s", error.code)
+        except _Gone:
+            _log.info("assistant conversation deleted during its turn")
+        except Exception:
+            _log.exception("assistant turn failed")
+        finally:
+            try:
+                await self._append(conversation_id, [{"kind": "done", "status": status}])
+            except _Gone:
+                pass
+            except Exception:
+                _log.exception("assistant turn could not record its end")
+            await self.chat.turns.end(conversation_id, token)
+            queue.put_nowait(DoneEvent(conversation_id=conversation_id, status=status))
+            queue.put_nowait(None)
+
+    async def _loop(
+        self,
+        conversation_id: str,
+        opening: JsonObject,
+        setting: _Setting,
+        emit: Callable[[TurnEvent], None],
+    ) -> TurnStatus:
+        chat = self.chat
+        deadline = time.monotonic() + TURN_SECONDS
+        await self._append(conversation_id, [opening])
+        entries, memories = await self._history(conversation_id)
+        await self._summarise(conversation_id, entries, setting, deadline)
+        loaded: list[str] = []
+        used = 0
+        for _ in range(MAX_ROUNDS):
+            if await chat.turns.stopping(conversation_id):
+                return "stopped"
+            if time.monotonic() >= deadline or used >= TURN_TOKENS:
+                return "round_limit"
+            await assert_spend_left(chat.spend, self.biz, setting.plan)
+            request = Generation(
+                tier="chat",
+                system=system_text(setting.context, memories, entries),
+                turns=tuple(context_turns(entries)),
+                tools=self._specs(loaded),
+                max_tokens=CHAT_TOKENS,
+                deadline=deadline,
+            )
+            generated = await self._generate(conversation_id, request, emit, deadline)
+            if isinstance(generated, str):
+                return generated
+            used += generated.usage.input + generated.usage.output + generated.usage.thinking
+            calls = generated.calls
+            answer: JsonObject = {
+                "kind": "model",
+                "parts": [_part_json(p) for p in generated.parts],
+            }
+            if not calls:
+                await self._append(conversation_id, [answer])
+                entries.append(answer)
+                return _ended(generated.stop)
+            reads = [call for call in calls if not self._writes(call.name)]
+            writes = [call for call in calls if self._writes(call.name)]
+            for call in reads:
+                emit(ToolStartedEvent(call_id=call.id, name=call.name))
+            outcomes = await asyncio.gather(*(self._read(conversation_id, c) for c in reads))
+            stopped = any(outcome is None for outcome in outcomes)
+            results: list[Json] = []
+            for call, outcome in zip(reads, outcomes, strict=True):
+                finished = outcome or ToolOutcome(content={"status": "stopped"}, refused=True)
+                results.append(_result_json(call, finished))
+                loaded.extend(finished.loaded)
+                emit(_finished(call, finished))
+            proposal_id: str | None = None
+            if writes:
+                proposed = await self._propose(conversation_id, writes)
+                proposal_id = proposed.proposal_id
+                if proposal_id is None:
+                    for call in writes:
+                        results.append(_result_json(call, proposed))
+                        emit(_finished(call, proposed))
+                else:
+                    answer["proposal"] = proposal_id
+                    answer["pending"] = [call.id for call in writes]
+            saved: list[JsonObject] = [answer]
+            if results:
+                saved.append({"kind": "results", "parts": results})
+            await self._append(conversation_id, saved)
+            entries.extend(saved)
+            if proposal_id is not None:
+                emit(ProposalEvent(proposal=await self._proposal(proposal_id)))
+                return "stopped" if stopped else "awaiting_approval"
+            if stopped:
+                return "stopped"
+        return "round_limit"
+
+    async def _generate(
+        self,
+        conversation_id: str,
+        request: Generation,
+        emit: Callable[[TurnEvent], None],
+        deadline: float,
+    ) -> Generated | TurnStatus:
+        """One model call, streamed as it comes; a stop or the turn's deadline cancels it."""
+        model = self.chat.model
+        if model is None:
+            raise ModelUnavailable("no language model is configured")
+        parts: list[Part] = []
+        endings: list[Chunk] = []
+
+        async def consume() -> None:
+            async for chunk in model.stream(request):
+                for part in chunk.parts:
+                    if isinstance(part, Text) and part.text:
+                        emit(TextEvent(text=part.text))
+                parts.extend(chunk.parts)
+                if chunk.stop is not None:
+                    endings.append(chunk)
+
+        task = asyncio.create_task(consume())
+        try:
+            while not task.done():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return "round_limit"
+                await asyncio.wait({task}, timeout=min(_STOP_POLL_SECONDS, left))
+                if not task.done() and await self.chat.turns.stopping(conversation_id):
+                    return "stopped"
+        finally:
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+        task.result()
+        ending = endings[-1] if endings else None
+        usage = ending.usage if ending is not None else None
+        if usage is not None:
+            await record_spend(self.chat.spend, self.biz, usage)
+        return Generated(
+            parts=tuple(parts),
+            stop=ending.stop if ending is not None and ending.stop is not None else "other",
+            usage=usage or Usage(model=""),
+        )
+
+    def _writes(self, name: str) -> bool:
+        tool = self.chat.registry.tools.get(name)
+        return tool is not None and tool.label in WRITES
+
+    def _specs(self, loaded: Sequence[str]) -> tuple[Tool, ...]:
+        tools = self.chat.registry.core()
+        names = {tool.name for tool in tools}
+        for name in loaded:
+            tool = self.chat.registry.tools.get(name)
+            if tool is not None and name not in names:
+                tools.append(tool)
+                names.add(name)
+        return tuple(tool.spec for tool in tools)
+
+    def _tools(self, db: AsyncSession) -> AssistantTools:
+        chat = self.chat
+        return AssistantTools(db, self.principal, chat.registry, chat.caller, chat.gateway)
+
+    async def _read(self, conversation_id: str, call: ToolCall) -> ToolOutcome | None:
+        """A read on a session of its own, so the reads of one answer run side by side."""
+        if await self.chat.turns.stopping(conversation_id):
+            return None
+        async with self.chat.sessions() as db:
+            return await self._tools(db).run(call.name, call.arguments, conversation_id)
+
+    async def _propose(self, conversation_id: str, writes: Sequence[ToolCall]) -> ToolOutcome:
+        async with self.chat.sessions() as db:
+            return await self._tools(db).propose(
+                conversation_id, [(call.name, call.arguments) for call in writes]
+            )
+
+    async def _proposal(self, proposal_id: str) -> ProposalOut:
+        async with self.chat.sessions() as db:
+            proposal = await db.scalar(scoped(Proposal, self.biz).where(Proposal.id == proposal_id))
+            if proposal is None:
+                raise _Gone()
+            return await ProposalService(db, self.principal, self.chat.locks).out(proposal)
+
+    async def _append(self, conversation_id: str, entries: Sequence[JsonObject]) -> None:
+        """Adds to the conversation's turns, never rewriting them, on a short session."""
+        added: list[Json] = [*entries]
+        async with self.chat.sessions() as db, transaction(db):
+            saved = await db.execute(
+                scoped_update(Conversation, self.biz)
+                .where(Conversation.id == conversation_id)
+                .values(turns=Conversation.turns.op("||")(literal(added, JSONB)))
+                .returning(Conversation.id)
+            )
+            if saved.first() is None:
+                raise _Gone()
+
+    async def _history(self, conversation_id: str) -> tuple[list[JsonObject], JsonObject]:
+        """The conversation's turns and the memories the person may read."""
+        async with self.chat.sessions() as db:
+            turns = await db.scalar(
+                scoped(Conversation, self.biz)
+                .with_only_columns(Conversation.turns)
+                .where(Conversation.id == conversation_id)
+            )
+            if turns is None:
+                raise _Gone()
+            notes = await db.execute(
+                scoped(Note, self.biz)
+                .with_only_columns(Note.id, Note.parent_type, Note.body)
+                .where(
+                    or_(
+                        and_(Note.parent_type == "business", Note.parent_id == self.biz),
+                        and_(
+                            Note.parent_type == "user",
+                            Note.parent_id == self.principal.user_id,
+                        ),
+                    )
+                )
+                .order_by(Note.created_at, Note.id)
+            )
+            business: list[Json] = []
+            personal: list[Json] = []
+            for note_id, parent_type, body in notes.tuples():
+                (business if parent_type == "business" else personal).append(
+                    {"id": note_id, "text": body}
+                )
+        return _entries(turns), {"business": business, "personal": personal}
+
+    async def _summarise(
+        self, conversation_id: str, entries: list[JsonObject], setting: _Setting, deadline: float
+    ) -> None:
+        """Past about 80,000 tokens, turns before the last six questions become one summary."""
+        covers, earlier = _summary(entries)
+        live = entries[covers:]
+        if len(_dumped(live)) <= SUMMARY_CHARS:
+            return
+        questions = [
+            i for i, e in enumerate(entries) if i >= covers and e.get("kind") == "question"
+        ]
+        if len(questions) <= KEPT_QUESTIONS:
+            return
+        cut = questions[-KEPT_QUESTIONS]
+        older = [e for e in entries[covers:cut] if e.get("kind") in _SPOKEN]
+        model = self.chat.model
+        if model is None:
+            return
+        await assert_spend_left(self.chat.spend, self.biz, setting.plan)
+        previous = earlier.get("summary") if earlier else None
+        transcript: JsonObject = {"summary_so_far": previous, "turns": [*older]}
+        try:
+            generated = await model.generate(
+                Generation(
+                    tier="fast",
+                    system=summary_prompt(),
+                    turns=(Turn(role="user", parts=(Text(_dumped(transcript)),)),),
+                    max_tokens=SUMMARY_TOKENS,
+                    deadline=deadline,
+                )
+            )
+        except ModelUnavailable:
+            _log.warning("assistant could not summarise a conversation")
+            return
+        await record_spend(self.chat.spend, self.biz, generated.usage)
+        kept = earlier.get("records") if earlier else None
+        records = {*_RECORD_ID.findall(_dumped(older)), *(_strings(kept))}
+        summary: JsonObject = {
+            "kind": "summary",
+            "text": generated.text,
+            "records": sorted(records),
+            "covers": cut,
+        }
+        await self._append(conversation_id, [summary])
+        entries.append(summary)
+
+
+async def _drained(queue: "asyncio.Queue[TurnEvent | None]") -> AsyncGenerator[TurnEvent]:
+    while (event := await queue.get()) is not None:
+        yield event
+
+
+@cache
+def chat_prompt() -> str:
+    return CHAT_FILE.read_text().strip()
+
+
+@cache
+def summary_prompt() -> str:
+    return SUMMARY_FILE.read_text().strip()
+
+
+def system_text(context: JsonObject, memories: JsonObject, entries: Sequence[JsonObject]) -> str:
+    """The prompt, then what changes least: the business and person, memories, the summary."""
+    _, earlier = _summary(entries)
+    described: JsonObject = {**context, "memories": memories}
+    if earlier is not None:
+        described["earlier"] = {
+            "summary": earlier.get("text"),
+            "records": earlier.get("records", []),
+        }
+    return f"{chat_prompt()}\n\n{json.dumps(described, ensure_ascii=False, indent=1)}"
+
+
+def context_turns(entries: Sequence[JsonObject]) -> list[Turn]:
+    """The turns the model reads: those after the summary, older tool results cut past 40,000."""
+    covers, _ = _summary(entries)
+    live = [entry for entry in entries[covers:] if entry.get("kind") in _SPOKEN]
+    if len(_dumped(live)) <= SHORTEN_CHARS:
+        return _rendered(live, 0)
+    asked = [i for i, entry in enumerate(live) if entry.get("kind") == "question"]
+    return _rendered(live, asked[-1] if asked else 0)
+
+
+def _rendered(live: Sequence[JsonObject], shorten_before: int) -> list[Turn]:
+    turns: list[Turn] = []
+    pending: list[tuple[str, str]] = []
+    pending_for: str | None = None
+    for index, entry in enumerate(live):
+        kind = entry.get("kind")
+        if kind == "question":
+            if pending:
+                waiting: JsonObject = {"status": "awaiting_approval", "proposal_id": pending_for}
+                turns.append(_results_turn(pending, waiting))
+                pending = []
+            parts: list[Part] = [Text(_text(entry))]
+            linked = entry.get("linked")
+            if isinstance(linked, dict):
+                parts.append(Text(json.dumps({"opened_from": linked}, ensure_ascii=False)))
+            turns.append(Turn(role="user", parts=tuple(parts)))
+        elif kind == "model":
+            spoken = _parts(entry)
+            turns.append(Turn(role="model", parts=tuple(_part(p) for p in spoken)))
+            waiting_ids = set(_strings(entry.get("pending")))
+            pending = [
+                (call.id, call.name)
+                for p in spoken
+                if isinstance(call := _part(p), ToolCall) and call.id in waiting_ids
+            ]
+            pending_for = _str(entry.get("proposal"))
+        elif kind == "results":
+            turns.append(
+                Turn(
+                    role="user",
+                    parts=tuple(
+                        ToolResult(
+                            call_id=_str(p.get("call_id")) or "",
+                            name=_str(p.get("name")) or "",
+                            content=_shortened(_schema(p.get("content")))
+                            if index < shorten_before
+                            else _schema(p.get("content")),
+                        )
+                        for p in _parts(entry)
+                    ),
+                )
+            )
+        elif kind == "resume":
+            content = _schema(entry.get("content"))
+            if pending and entry.get("proposal_id") == pending_for:
+                turns.append(_results_turn(pending, content))
+                pending = []
+            else:
+                said = {"proposal_id": entry.get("proposal_id"), **content}
+                turns.append(Turn(role="user", parts=(Text(json.dumps(said)),)))
+    return _merged(turns)
+
+
+def _results_turn(calls: Sequence[tuple[str, str]], content: JsonObject) -> Turn:
+    return Turn(
+        role="user",
+        parts=tuple(ToolResult(call_id=i, name=name, content=content) for i, name in calls),
+    )
+
+
+def _merged(turns: Sequence[Turn]) -> list[Turn]:
+    """Neighbouring turns of one role as one, since Gemini wants the roles to alternate."""
+    merged: list[Turn] = []
+    for turn in turns:
+        if merged and merged[-1].role == turn.role:
+            merged[-1] = Turn(role=turn.role, parts=(*merged[-1].parts, *turn.parts))
+        else:
+            merged.append(turn)
+    return merged
+
+
+def _summary(entries: Sequence[JsonObject]) -> tuple[int, JsonObject | None]:
+    for entry in reversed(entries):
+        if entry.get("kind") == "summary":
+            covers = entry.get("covers")
+            return (covers if isinstance(covers, int) else 0), entry
+    return 0, None
+
+
+def _shortened(content: JsonObject) -> JsonObject:
+    line = _dumped(content)
+    if len(line) <= _SHORT_RESULT_CHARS:
+        return content
+    return {"shortened": line[:_SHORT_RESULT_CHARS]}
+
+
+def _part_json(part: Part) -> JsonObject:
+    if isinstance(part, Text):
+        return {"text": part.text, "provider": part.provider}
+    if isinstance(part, ToolCall):
+        call: JsonObject = {"id": part.id, "name": part.name, "arguments": part.arguments}
+        return {"call": call, "provider": part.provider}
+    result: JsonObject = {"call_id": part.call_id, "name": part.name, "content": part.content}
+    return {"result": result, "provider": part.provider}
+
+
+def _part(stored: JsonObject) -> Part:
+    provider = _str(stored.get("provider"))
+    call = stored.get("call")
+    if isinstance(call, dict):
+        return ToolCall(
+            id=_str(call.get("id")) or "",
+            name=_str(call.get("name")) or "",
+            arguments=_schema(call.get("arguments")),
+            provider=provider,
+        )
+    return Text(_text(stored), provider)
+
+
+def _result_json(call: ToolCall, outcome: ToolOutcome) -> JsonObject:
+    error = outcome.content.get("error") if outcome.refused else None
+    return {
+        "call_id": call.id,
+        "name": call.name,
+        "content": outcome.content,
+        "refused": outcome.refused,
+        "error": error if isinstance(error, str) else None,
+        "record": outcome.record,
+    }
+
+
+def _finished(call: ToolCall, outcome: ToolOutcome) -> ToolFinishedEvent:
+    item = _tool_item(_result_json(call, outcome))
+    return ToolFinishedEvent(
+        call_id=item.call_id,
+        name=item.name,
+        refused=item.refused,
+        error=item.error,
+        record=item.record,
+    )
+
+
+def _tool_item(stored: JsonObject) -> ToolItem:
+    error = stored.get("error")
+    return ToolItem(
+        call_id=_str(stored.get("call_id")) or "",
+        name=_str(stored.get("name")) or "",
+        refused=stored.get("refused") is True,
+        error=error if isinstance(error, str) else None,
+        record=_link(stored.get("record")),
+    )
+
+
+def _link(value: object) -> RecordLink | None:
+    if not isinstance(value, dict):
+        return None
+    try:
+        return RecordLink.model_validate(value)
+    except ValidationError:
+        return None
+
+
+def _ended(stop: StopReason) -> TurnStatus:
+    if stop == "stop":
+        return "answered"
+    return "round_limit" if stop == "max_tokens" else "failed"
+
+
+def _step_succeeded(result: Mapping[str, object]) -> bool:
+    status = result.get("status")
+    return isinstance(status, int) and status < 400
+
+
+def _title(entries: Sequence[JsonObject]) -> str | None:
+    first = next((e for e in entries if e.get("kind") == "question"), None)
+    return _text(first)[:TITLE_CHARS] if first is not None else None
+
+
+def _entries(turns: object) -> list[JsonObject]:
+    return [_schema(entry) for entry in turns] if isinstance(turns, list) else []
+
+
+def _parts(entry: JsonObject) -> list[JsonObject]:
+    parts = entry.get("parts")
+    return [_schema(part) for part in parts] if isinstance(parts, list) else []
+
+
+def _text(entry: JsonObject) -> str:
+    return _str(entry.get("text")) or ""
+
+
+def _str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _strings(value: object) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _dumped(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, default=str)

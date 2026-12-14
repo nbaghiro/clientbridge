@@ -1,0 +1,818 @@
+"""The chat: conversations, the loop and its statuses, resuming after a card, limits and context."""
+
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from uuid import uuid4
+
+import httpx
+import pytest
+from sqlalchemy import literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from clientbridge.api.assistant import assistant_turn_rate_limit
+from clientbridge.core import clock
+from clientbridge.core.config import get_settings
+from clientbridge.core.db import Sessions, get_sessions
+from clientbridge.core.deps import Principal
+from clientbridge.core.ids import new_id
+from clientbridge.core.ratelimit import RateLimiter
+from clientbridge.integrations.llm import (
+    MICROS_PER_CENT,
+    Chunk,
+    Generated,
+    Generation,
+    JsonObject,
+    ModelUnavailable,
+    Text,
+    ToolCall,
+    ToolResult,
+    get_language_model,
+    get_spend_store,
+    spend_month,
+)
+from clientbridge.integrations.locks import get_locks
+from clientbridge.integrations.turns import get_turn_state
+from clientbridge.main import app
+from clientbridge.models.assistant import Conversation, Proposal
+from clientbridge.models.business import Business, Staff
+from clientbridge.models.clients import Note
+from clientbridge.schemas.assistant import TurnEvents, TurnIn
+from clientbridge.services.assistant import (
+    CORE_TOOLS,
+    MAX_ROUNDS,
+    AssistantService,
+    Chat,
+    chat_prompt,
+    tool_registry,
+)
+from clientbridge.services.proposals import AppRouteCaller, run_prune_proposals
+from tests.conftest import (
+    BIZ,
+    OWNER_USER,
+    STAFF_USER,
+    FakeIdentityProvider,
+    FakePaymentGateway,
+    session_token,
+)
+from tests.llm import FakeLanguageModel, MemorySpendStore, answered, calls, says, usage
+
+type Event = dict[str, object]
+
+
+class FakeLocks:
+    def __init__(self) -> None:
+        self.held: dict[str, str] = {}
+
+    async def acquire(self, key: str, seconds: int) -> str | None:
+        if key in self.held:
+            return None
+        self.held[key] = uuid4().hex
+        return self.held[key]
+
+    async def release(self, key: str, token: str) -> None:
+        if self.held.get(key) == token:
+            del self.held[key]
+
+
+class FakeTurnState:
+    """Redis's turn lock and stop flag as a dict and a set."""
+
+    def __init__(self) -> None:
+        self.held: dict[str, str] = {}
+        self.stops: set[str] = set()
+
+    async def begin(self, conversation_id: str, seconds: int) -> str | None:
+        if conversation_id in self.held:
+            return None
+        self.held[conversation_id] = uuid4().hex
+        self.stops.discard(conversation_id)
+        return self.held[conversation_id]
+
+    async def end(self, conversation_id: str, token: str) -> None:
+        if self.held.get(conversation_id) == token:
+            del self.held[conversation_id]
+            self.stops.discard(conversation_id)
+
+    async def running(self, conversation_id: str) -> bool:
+        return conversation_id in self.held
+
+    async def stop(self, conversation_id: str) -> None:
+        self.stops.add(conversation_id)
+
+    async def stopping(self, conversation_id: str) -> bool:
+        return conversation_id in self.stops
+
+
+class SlowModel(FakeLanguageModel):
+    """Takes its time before each answer, the way a busy model does."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__()
+        self.seconds = seconds
+        self.asked: list[Generation] = []
+
+    async def stream(self, request: Generation) -> AsyncIterator[Chunk]:
+        self.asked.append(request)
+        await asyncio.sleep(self.seconds)
+        async for chunk in super().stream(request):
+            yield chunk
+
+
+def shared_sessions(db: AsyncSession) -> Sessions:
+    """The test's one session for every short session a turn opens, one user at a time."""
+    lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def opened() -> AsyncIterator[AsyncSession]:
+        async with lock:
+            yield db
+
+    return opened
+
+
+@pytest.fixture
+def model() -> FakeLanguageModel:
+    return FakeLanguageModel()
+
+
+@pytest.fixture
+def turns() -> FakeTurnState:
+    return FakeTurnState()
+
+
+@pytest.fixture
+def spend() -> MemorySpendStore:
+    return MemorySpendStore()
+
+
+@pytest.fixture
+async def chat(
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    model: FakeLanguageModel,
+    turns: FakeTurnState,
+    spend: MemorySpendStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    locks = FakeLocks()
+    app.dependency_overrides[get_language_model] = lambda: model
+    app.dependency_overrides[get_spend_store] = lambda: spend
+    app.dependency_overrides[get_turn_state] = lambda: turns
+    app.dependency_overrides[get_locks] = lambda: locks
+    app.dependency_overrides[get_sessions] = lambda: shared_sessions(db)
+    app.dependency_overrides[assistant_turn_rate_limit] = lambda: None
+    monkeypatch.setattr(get_settings(), "assistant_provider", "gemini")
+    await db.execute(update(Business).where(Business.id == BIZ).values(assistant_enabled=True))
+    await db.flush()
+
+
+@pytest.fixture
+async def staff(db: AsyncSession, identities: FakeIdentityProvider) -> dict[str, str]:
+    return {"X-Session-Token": await session_token(identities, db, STAFF_USER)}
+
+
+@pytest.fixture
+async def conversation(as_owner: httpx.AsyncClient, chat: None) -> str:
+    res = await as_owner.post("/v1/assistant/conversations")
+    assert res.status_code == 201, res.text
+    assert res.json()["title"] is None
+    assert res.json()["status"] is None
+    return str(res.json()["id"])
+
+
+def parse(raw: str) -> list[Event]:
+    """Each server-sent event, checked against the route's documented event types."""
+    events: list[Event] = []
+    for block in raw.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        event = TurnEvents.model_validate_json(lines["data"]).root
+        assert lines["event"] == event.type
+        events.append(event.model_dump(mode="json"))
+    return events
+
+
+async def ask(
+    api: httpx.AsyncClient,
+    conversation_id: str,
+    text: str | None = None,
+    *,
+    headers: dict[str, str] | None = None,
+    **body: object,
+) -> list[Event]:
+    sent = {"text": text, **body} if text is not None else body
+    res = await api.post(
+        f"/v1/assistant/conversations/{conversation_id}/turns", json=sent, headers=headers
+    )
+    assert res.status_code == 200, res.text
+    assert res.headers["content-type"].startswith("text/event-stream")
+    return parse(res.text)
+
+
+def kinds(events: list[Event]) -> list[object]:
+    return [event["type"] for event in events]
+
+
+def done(events: list[Event]) -> object:
+    assert events[-1]["type"] == "done"
+    return events[-1]["status"]
+
+
+def results(request: Generation) -> list[ToolResult]:
+    return [part for turn in request.turns for part in turn.parts if isinstance(part, ToolResult)]
+
+
+def refused(res: httpx.Response, status: int, code: str) -> None:
+    assert res.status_code == status, res.text
+    assert res.json()["error"] == code
+
+
+async def test_a_question_reads_side_by_side_then_answers_with_links(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+) -> None:
+    both = (
+        ToolCall(id="call-1", name="read_clients", arguments={"query": "Grace"}),
+        ToolCall(id="call-2", name="open_record", arguments={"type": "client", "id": "cl_grace"}),
+    )
+    model.queue(answered(both, "tool_calls"), says("Grace is a client."))
+    events = await ask(as_owner, conversation, "Who is Grace?")
+
+    assert kinds(events) == [
+        "tool_started",
+        "tool_started",
+        "tool_finished",
+        "tool_finished",
+        "text",
+        "done",
+    ]
+    assert done(events) == "answered"
+    linked = [event["record"] for event in events if event["type"] == "tool_finished"]
+    assert linked == [None, {"type": "client", "id": "cl_grace"}]
+    assert events[4]["text"] == "Grace is a client."
+    # both reads' results go back to the model together, in one turn after its calls
+    last = model.requests[1].turns[-1]
+    assert last.role == "user"
+    assert [part.call_id for part in last.parts if isinstance(part, ToolResult)] == [
+        "call-1",
+        "call-2",
+    ]
+
+    res = await as_owner.get(f"/v1/assistant/conversations/{conversation}")
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert out["title"] == "Who is Grace?"
+    assert out["status"] == "answered"
+    assert [item["kind"] for item in out["items"]] == ["question", "tool", "tool", "answer"]
+    listed = (await as_owner.get("/v1/assistant/conversations")).json()
+    assert listed[0]["id"] == conversation
+    assert listed[0]["title"] == "Who is Grace?"
+    assert listed[0]["status"] == "answered"
+
+
+async def test_a_change_waits_for_approval_and_the_resume_continues_with_its_result(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    memory: JsonObject = {"text": "We don't book on Sundays", "scope": "business"}
+    model.queue(calls("remember", memory), says("Saved, I'll keep Sundays free."))
+    events = await ask(as_owner, conversation, "Remember that we don't book Sundays")
+    assert kinds(events) == ["proposal", "done"]
+    assert done(events) == "awaiting_approval"
+    proposal = events[0]["proposal"]
+    assert isinstance(proposal, dict)
+    assert proposal["status"] == "open"
+    assert proposal["conversation_id"] == conversation
+    step = proposal["steps"][0]
+    assert step["route"] == "POST /v1/notes"
+    assert step["body"] == {"parent_type": "business", "parent_id": BIZ, "body": memory["text"]}
+    assert await db.scalar(select(Note).where(Note.parent_type == "business")) is None
+
+    approved = await as_owner.post(f"/v1/proposals/{proposal['id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    note = await db.scalar(select(Note).where(Note.parent_type == "business"))
+    assert note is not None and note.body == memory["text"]
+
+    events = await ask(as_owner, conversation, proposal_id=proposal["id"])
+    assert done(events) == "answered"
+    result = results(model.requests[1])
+    assert [part.call_id for part in result] == ["call-1"]
+    assert result[0].content["status"] == "approved"
+
+    out = (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()
+    assert [item["kind"] for item in out["items"]] == ["question", "proposal", "answer"]
+    assert out["items"][1]["proposal"]["status"] == "approved"
+
+    again = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"proposal_id": proposal["id"]}
+    )
+    refused(again, 409, "proposal_resumed")
+
+
+async def test_a_dismissed_card_goes_back_to_the_model_as_a_rejection(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+) -> None:
+    model.queue(calls("remember", {"text": "Close at noon on Fridays"}), says("Okay."))
+    events = await ask(as_owner, conversation, "Remember we close at noon on Fridays")
+    proposal = events[0]["proposal"]
+    assert isinstance(proposal, dict)
+
+    waiting = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"proposal_id": proposal["id"]}
+    )
+    refused(waiting, 409, "proposal_open")
+
+    dismissed = await as_owner.post(f"/v1/proposals/{proposal['id']}/dismiss")
+    assert dismissed.status_code == 200, dismissed.text
+    events = await ask(as_owner, conversation, proposal_id=proposal["id"])
+    assert done(events) == "answered"
+    assert results(model.requests[1])[0].content["status"] == "dismissed"
+
+
+async def test_a_new_question_while_a_card_waits_tells_the_model_it_still_waits(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+) -> None:
+    model.queue(calls("remember", {"text": "Parking is behind the shop"}), says("Sure."))
+    events = await ask(as_owner, conversation, "Remember the parking")
+    proposal = events[0]["proposal"]
+    assert isinstance(proposal, dict)
+    await ask(as_owner, conversation, "What else?")
+    pending = results(model.requests[1])
+    assert pending[0].content == {"status": "awaiting_approval", "proposal_id": proposal["id"]}
+
+
+async def test_the_round_limit_ends_a_turn_that_keeps_reading(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+) -> None:
+    model.queue(*(calls("read_catalog", call_id=f"call-{n}") for n in range(MAX_ROUNDS + 1)))
+    events = await ask(as_owner, conversation, "Keep looking")
+    assert done(events) == "round_limit"
+    assert len(model.requests) == MAX_ROUNDS
+
+
+async def test_the_token_limit_ends_a_turn(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+) -> None:
+    heavy = Generated(
+        parts=(ToolCall(id="call-1", name="read_catalog", arguments={}),),
+        stop="tool_calls",
+        usage=usage(input=500_000),
+    )
+    model.queue(heavy, says("never asked"))
+    events = await ask(as_owner, conversation, "Read everything")
+    assert done(events) == "round_limit"
+    assert len(model.requests) == 1
+
+
+async def test_the_time_limit_cancels_a_slow_answer(
+    as_owner: httpx.AsyncClient, chat: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = SlowModel(5.0)
+    app.dependency_overrides[get_language_model] = lambda: slow
+    monkeypatch.setattr("clientbridge.services.assistant.TURN_SECONDS", 0.3)
+    created = (await as_owner.post("/v1/assistant/conversations")).json()
+    started = time.monotonic()
+    events = await ask(as_owner, str(created["id"]), "Take your time")
+    assert done(events) == "round_limit"
+    assert time.monotonic() - started < 2.0
+    # the deadline went to the adapter too, so its own retries stop there
+    assert slow.asked[0].deadline is not None
+
+
+async def test_the_spend_limit_stops_the_turn_before_any_call(
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    model: FakeLanguageModel,
+    spend: MemorySpendStore,
+) -> None:
+    spend.micros[(BIZ, spend_month(clock.now()))] = 10**12
+    events = await ask(as_owner, conversation, "How was this month?")
+    assert done(events) == "spend_limit"
+    assert model.requests == []
+
+
+async def test_a_model_failure_ends_the_turn_and_the_next_question_works(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+) -> None:
+    model.queue(calls("read_catalog"), ModelUnavailable("down"), says("Back again."))
+    events = await ask(as_owner, conversation, "What do we sell?")
+    assert done(events) == "failed"
+    out = (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()
+    # the first round was saved before the second failed
+    assert [item["kind"] for item in out["items"]] == ["question", "tool"]
+    assert out["status"] == "failed"
+
+    events = await ask(as_owner, conversation, "Try again")
+    assert done(events) == "answered"
+
+
+async def test_a_turn_left_by_a_dead_process_reads_back_as_failed(
+    as_owner: httpx.AsyncClient, conversation: str, db: AsyncSession, turns: FakeTurnState
+) -> None:
+    question = {"kind": "question", "text": "Still there?", "at": clock.now().isoformat()}
+    await db.execute(
+        update(Conversation).where(Conversation.id == conversation).values(turns=[question])
+    )
+    await db.flush()
+    turns.held[conversation] = "a running loop"
+    assert (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()[
+        "status"
+    ] == "running"
+    del turns.held[conversation]
+    out = (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()
+    assert out["status"] == "failed"
+    assert (await as_owner.get("/v1/assistant/conversations")).json()[0]["status"] == "failed"
+
+
+async def test_stop_skips_the_reads_but_never_drops_a_change_already_asked_for(
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    model: FakeLanguageModel,
+    turns: FakeTurnState,
+    db: AsyncSession,
+) -> None:
+    def stopped_while_thinking(request: Generation) -> Generated:
+        turns.stops.add(conversation)
+        return answered(
+            (
+                ToolCall(id="call-1", name="read_clients", arguments={}),
+                ToolCall(id="call-2", name="remember", arguments={"text": "Gate code is on file"}),
+            ),
+            "tool_calls",
+        )
+
+    model.queue(stopped_while_thinking)
+    events = await ask(as_owner, conversation, "Look up clients and remember the gate")
+    assert kinds(events) == ["tool_started", "tool_finished", "proposal", "done"]
+    assert events[1]["refused"] is True
+    assert done(events) == "stopped"
+    proposal = await db.scalar(select(Proposal).where(Proposal.conversation_id == conversation))
+    assert proposal is not None and proposal.status == "open"
+    assert len(model.requests) == 1
+
+
+async def test_stop_ends_a_slow_answer_with_nothing_saved(
+    as_owner: httpx.AsyncClient, chat: None, turns: FakeTurnState
+) -> None:
+    slow = SlowModel(5.0)
+    app.dependency_overrides[get_language_model] = lambda: slow
+    created = (await as_owner.post("/v1/assistant/conversations")).json()
+    conversation = str(created["id"])
+
+    async def press_stop() -> None:
+        await asyncio.sleep(0.2)
+        turns.stops.add(conversation)
+
+    started = time.monotonic()
+    pressed = asyncio.create_task(press_stop())
+    events = await ask(as_owner, conversation, "Slow question")
+    await pressed
+    assert done(events) == "stopped"
+    assert time.monotonic() - started < 2.0
+    out = (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()
+    assert [item["kind"] for item in out["items"]] == ["question"]
+    assert out["status"] == "stopped"
+
+
+async def test_the_stop_route_flags_the_running_turn(
+    as_owner: httpx.AsyncClient, conversation: str, turns: FakeTurnState
+) -> None:
+    res = await as_owner.post(f"/v1/assistant/conversations/{conversation}/stop")
+    assert res.status_code == 204, res.text
+    assert conversation in turns.stops
+
+
+async def test_one_turn_runs_at_a_time(
+    as_owner: httpx.AsyncClient, conversation: str, turns: FakeTurnState
+) -> None:
+    turns.held[conversation] = "another turn"
+    res = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"text": "Hello?"}
+    )
+    refused(res, 409, "turn_busy")
+
+
+async def test_a_cut_stream_leaves_the_turn_running_and_readable_afterwards(
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    model: FakeLanguageModel,
+    turns: FakeTurnState,
+    spend: MemorySpendStore,
+    db: AsyncSession,
+    identities: FakeIdentityProvider,
+    gateway: FakePaymentGateway,
+) -> None:
+    token = await session_token(identities, db, OWNER_USER)
+    staffed = await db.scalar(
+        select(Staff).where(Staff.business_id == BIZ, Staff.user_id == OWNER_USER)
+    )
+    assert staffed is not None
+    principal = Principal(
+        user_id=OWNER_USER, business_id=BIZ, staff_id=staffed.id, role=staffed.role
+    )
+    chat = Chat(
+        sessions=shared_sessions(db),
+        model=model,
+        spend=spend,
+        turns=turns,
+        locks=FakeLocks(),
+        registry=tool_registry(app.router),
+        caller=AppRouteCaller(app, {"x-session-token": token, "x-business-id": BIZ}, "http://test"),
+        gateway=gateway,
+    )
+    model.queue(calls("read_catalog"), says("We sell haircuts."))
+    events = await AssistantService(db, principal, chat).start_turn(
+        conversation, TurnIn(text="What do we sell?")
+    )
+    first = await anext(events)
+    assert first.type == "tool_started"
+    await events.aclose()
+    while conversation in turns.held:
+        await asyncio.sleep(0.01)
+
+    out = (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()
+    assert out["status"] == "answered"
+    assert out["items"][-1] == {"kind": "answer", "text": "We sell haircuts."}
+
+
+async def test_the_context_puts_what_changes_least_first(
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    model: FakeLanguageModel,
+    db: AsyncSession,
+    staff: dict[str, str],
+) -> None:
+    for parent_type, parent_id, body, headers in (
+        ("business", BIZ, "We don't book on Sundays", None),
+        ("user", OWNER_USER, "Keep my replies short", None),
+        ("user", STAFF_USER, "Call me Diego", staff),
+    ):
+        res = await as_owner.post(
+            "/v1/notes",
+            json={"parent_type": parent_type, "parent_id": parent_id, "body": body},
+            headers=headers,
+        )
+        assert res.status_code == 201, res.text
+    await ask(as_owner, conversation, "When are we open?")
+
+    request = model.requests[0]
+    assert request.tier == "chat"
+    assert request.deadline is not None
+    system = request.system
+    assert system.startswith(chat_prompt())
+    context = json.loads(system.removeprefix(chat_prompt()))
+    assert list(context) == ["business", "person", "today", "memories"]
+    assert context["person"]["role"] == "owner"
+    assert context["today"]["date"] == "2026-10-13"
+    assert [m["text"] for m in context["memories"]["business"]] == ["We don't book on Sundays"]
+    assert [m["text"] for m in context["memories"]["personal"]] == ["Keep my replies short"]
+    assert [tool.name for tool in request.tools] == list(CORE_TOOLS)
+    assert [turn.role for turn in request.turns] == ["user"]
+
+
+async def test_a_question_from_a_record_names_the_record(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+) -> None:
+    await ask(
+        as_owner,
+        conversation,
+        "When did they last visit?",
+        record={"type": "client", "id": "cl_grace"},
+    )
+    parts = model.requests[0].turns[-1].parts
+    opened = [json.loads(p.text) for p in parts[1:] if isinstance(p, Text)]
+    assert opened[0]["opened_from"]["id"] == "cl_grace"
+    out = (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()
+    assert out["items"][0]["record"] == {"type": "client", "id": "cl_grace"}
+
+
+async def test_found_tools_load_for_the_next_round(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+) -> None:
+    model.queue(calls("find_tools", {"query": "refund a payment"}), says("I can refund it."))
+    await ask(as_owner, conversation, "Refund the last payment")
+    assert "refund_payment" not in [tool.name for tool in model.requests[0].tools]
+    assert "refund_payment" in [tool.name for tool in model.requests[1].tools]
+
+
+async def test_long_conversations_shorten_old_results_then_summarise_old_turns(
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    model: FakeLanguageModel,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("clientbridge.services.assistant.SHORTEN_CHARS", 2_000)
+    monkeypatch.setattr("clientbridge.services.assistant.SUMMARY_CHARS", 8_000)
+    first: list[JsonObject] = [
+        {"kind": "question", "text": "Find Grace", "at": "2026-10-13T17:00:00+00:00"},
+        {
+            "kind": "model",
+            "parts": [{"call": {"id": "c1", "name": "read_clients", "arguments": {}}}],
+        },
+        {
+            "kind": "results",
+            "parts": [
+                {
+                    "call_id": "c1",
+                    "name": "read_clients",
+                    "content": {"rows": [{"id": "cl_grace", "notes": "x" * 3_000}]},
+                    "refused": False,
+                }
+            ],
+        },
+        {"kind": "model", "parts": [{"text": "Found cl_grace."}]},
+        {"kind": "done", "status": "answered"},
+    ]
+    await db.execute(
+        update(Conversation).where(Conversation.id == conversation).values(turns=first)
+    )
+    await db.flush()
+    await ask(as_owner, conversation, "And her last visit?")
+    old = results(model.requests[0])[0].content
+    assert list(old) == ["shortened"]
+
+    later: list[JsonObject] = []
+    for n in range(6):
+        later.append({"kind": "question", "text": f"Question {n}", "at": "x"})
+        later.append({"kind": "model", "parts": [{"text": "y" * 1_000}]})
+        later.append({"kind": "done", "status": "answered"})
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.id == conversation)
+        .values(turns=Conversation.turns.op("||")(literal(later, JSONB)))
+    )
+    await db.flush()
+    model.queue(says("They asked about Grace, cl_grace."), says("Here you go."))
+    await ask(as_owner, conversation, "Anything else?")
+
+    summarised, answering = model.requests[-2], model.requests[-1]
+    assert summarised.tier == "fast"
+    transcript = summarised.turns[0].parts[0]
+    assert isinstance(transcript, Text) and "Find Grace" in transcript.text
+    context = json.loads(answering.system.removeprefix(chat_prompt()))
+    assert context["earlier"]["summary"] == "They asked about Grace, cl_grace."
+    assert "cl_grace" in context["earlier"]["records"]
+    asked = [
+        part.text
+        for turn in answering.turns
+        for part in turn.parts
+        if isinstance(part, Text) and turn.role == "user"
+    ]
+    assert asked == [*(f"Question {n}" for n in range(1, 6)), "Anything else?"]
+    turns = await db.scalar(select(Conversation.turns).where(Conversation.id == conversation))
+    assert turns is not None
+    assert sum(1 for entry in turns if entry.get("kind") == "summary") == 1
+
+
+async def test_another_persons_conversation_is_invisible(
+    as_owner: httpx.AsyncClient, conversation: str, staff: dict[str, str]
+) -> None:
+    path = f"/v1/assistant/conversations/{conversation}"
+    refused(await as_owner.get(path, headers=staff), 404, "conversation_not_found")
+    refused(await as_owner.delete(path, headers=staff), 404, "conversation_not_found")
+    refused(await as_owner.post(f"{path}/stop", headers=staff), 404, "conversation_not_found")
+    turn = await as_owner.post(f"{path}/turns", json={"text": "Hi"}, headers=staff)
+    refused(turn, 404, "conversation_not_found")
+    assert (await as_owner.get("/v1/assistant/conversations", headers=staff)).json() == []
+
+
+async def test_staff_see_refusals_where_their_routes_refuse(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, staff: dict[str, str]
+) -> None:
+    created = await as_owner.post("/v1/assistant/conversations", headers=staff)
+    conversation = str(created.json()["id"])
+    both = (
+        ToolCall(id="call-1", name="read_invoices", arguments={}),
+        ToolCall(
+            id="call-2",
+            name="read_report_summary",
+            arguments={"start": "2026-10-01", "end": "2026-10-13"},
+        ),
+    )
+    model.queue(answered(both, "tool_calls"), says("You don't have access to revenue."))
+    events = await ask(as_owner, conversation, "How much did we make?", headers=staff)
+    finished = [event for event in events if event["type"] == "tool_finished"]
+    assert [event["refused"] for event in finished] == [True, True]
+    assert [event["error"] for event in finished] == ["forbidden", "forbidden"]
+    assert [part.content.get("status") for part in results(model.requests[1])] == [403, 403]
+
+    record = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns",
+        json={"text": "Explain this", "record": {"type": "invoice", "id": "in_001"}},
+        headers=staff,
+    )
+    refused(record, 403, "forbidden")
+
+
+async def test_delete_removes_the_conversation_and_its_cards(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    model.queue(calls("remember", {"text": "Bring towels"}))
+    await ask(as_owner, conversation, "Remember towels")
+    res = await as_owner.delete(f"/v1/assistant/conversations/{conversation}")
+    assert res.status_code == 204, res.text
+    gone = await as_owner.get(f"/v1/assistant/conversations/{conversation}")
+    refused(gone, 404, "conversation_not_found")
+    assert await db.scalar(select(Proposal).where(Proposal.conversation_id == conversation)) is None
+
+
+async def test_conversations_are_pruned_after_30_days(conversation: str, db: AsyncSession) -> None:
+    kept = Conversation(id=new_id("conversation"), business_id=BIZ, user_id=OWNER_USER, turns=[])
+    db.add(kept)
+    await db.flush()
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.id == conversation)
+        .values(updated_at=clock.now() - timedelta(days=31))
+    )
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.id == kept.id)
+        .values(updated_at=clock.now() - timedelta(days=29))
+    )
+    await run_prune_proposals(db, clock.now())
+    left = set(await db.scalars(select(Conversation.id)))
+    assert kept.id in left
+    assert conversation not in left
+
+
+async def test_turned_off_or_lapsed_the_routes_refuse(
+    as_owner: httpx.AsyncClient, conversation: str, db: AsyncSession
+) -> None:
+    await db.execute(update(Business).where(Business.id == BIZ).values(assistant_enabled=False))
+    await db.flush()
+    refused(await as_owner.get("/v1/assistant/conversations"), 403, "assistant_off")
+    refused(await as_owner.post("/v1/assistant/conversations"), 403, "assistant_off")
+    turn = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"text": "Hi"}
+    )
+    refused(turn, 403, "assistant_off")
+
+    await db.execute(
+        update(Business)
+        .where(Business.id == BIZ)
+        .values(
+            assistant_enabled=True,
+            plan_status="trialing",
+            trial_ends_at=clock.now() - timedelta(days=1),
+        )
+    )
+    await db.flush()
+    refused(await as_owner.get("/v1/assistant/conversations"), 403, "assistant_off")
+    me = (await as_owner.get("/v1/me")).json()
+    assert BIZ not in me["assistant_businesses"]
+
+
+async def test_turn_bodies_are_validated(as_owner: httpx.AsyncClient, conversation: str) -> None:
+    path = f"/v1/assistant/conversations/{conversation}/turns"
+    for body in (
+        {},
+        {"text": "Hi", "proposal_id": "prp_x"},
+        {"proposal_id": "prp_x", "record": {"type": "client", "id": "cl_grace"}},
+        {"text": "x" * 2001},
+    ):
+        assert (await as_owner.post(path, json=body)).status_code == 422
+    refused(await as_owner.post(path, json={"proposal_id": "prp_x"}), 404, "proposal_not_found")
+    unknown = await as_owner.post("/v1/assistant/conversations/cnv_x/turns", json={"text": "Hi"})
+    refused(unknown, 404, "conversation_not_found")
+
+
+async def test_questions_are_rate_limited_per_person(
+    as_owner: httpx.AsyncClient, conversation: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del app.dependency_overrides[assistant_turn_rate_limit]
+    monkeypatch.setattr(
+        "clientbridge.api.assistant.assistant_turn_limiter", RateLimiter(limit=1, window_s=60.0)
+    )
+    await ask(as_owner, conversation, "First")
+    res = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"text": "Second"}
+    )
+    refused(res, 429, "assistant_turns")
+
+
+async def test_owners_see_the_months_spend(
+    as_owner: httpx.AsyncClient, chat: None, spend: MemorySpendStore, staff: dict[str, str]
+) -> None:
+    month = spend_month(clock.now())
+    spend.micros[(BIZ, month)] = 12 * MICROS_PER_CENT + 1
+    res = await as_owner.get("/v1/assistant/spend")
+    assert res.status_code == 200, res.text
+    assert res.json()["month"] == month
+    assert res.json()["spent_cents"] == 13
+    assert res.json()["limit_cents"] > 0
+    refused(await as_owner.get("/v1/assistant/spend", headers=staff), 403, "forbidden")
+
+
+async def test_without_a_model_the_turn_is_refused(
+    as_owner: httpx.AsyncClient, conversation: str
+) -> None:
+    app.dependency_overrides[get_language_model] = lambda: None
+    res = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"text": "Hi"}
+    )
+    refused(res, 503, "assistant_unavailable")

@@ -391,6 +391,35 @@ async def test_a_stream_is_retried_only_before_its_first_part() -> None:
     assert len(vertex.requests) == 3
 
 
+async def test_a_deadline_caps_each_attempt_and_stops_retries_that_would_pass_it() -> None:
+    soon = Generation(
+        tier="chat",
+        system="You help a business.",
+        turns=_ask().turns,
+        deadline=time.monotonic() + 3.0,
+    )
+    vertex = Vertex(_ok(_answer([{"text": "ok"}])))
+    assert (await _model(vertex).generate(soon)).text == "ok"
+    timeout = vertex.requests[0].extensions["timeout"]
+    assert 0 < timeout["read"] <= 3.0
+    assert str(vertex.requests[0].url).startswith(f"{VERTEX}{MODEL_PATH}")
+
+    # the second backoff (4 seconds) would end past the deadline, so it isn't waited out
+    slept = Slept()
+    vertex = Vertex(_error(429), _error(503), _ok(_answer([{"text": "late"}])))
+    with pytest.raises(ModelUnavailable):
+        await _model(vertex, slept).generate(soon)
+    assert slept.delays == [1.0]
+    assert len(vertex.requests) == 2
+
+    past = Generation(tier="chat", system="x", turns=_ask().turns, deadline=time.monotonic() - 1.0)
+    vertex = Vertex()
+    with pytest.raises(ModelUnavailable) as late:
+        [chunk async for chunk in _model(vertex).stream(past)]
+    assert late.value.code == "assistant_timeout"
+    assert vertex.requests == []
+
+
 async def test_each_call_logs_one_usage_line(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, logger="clientbridge.integrations.gemini")
     vertex = Vertex(_ok(_answer([{"text": "ok"}], promptTokenCount=7, candidatesTokenCount=2)))

@@ -15,7 +15,7 @@ from clientbridge.models.business import Plan
 _log = logging.getLogger(__name__)
 # a month's counter outlives the month, so a late call still counts against it
 _SPEND_TTL_SECONDS = 62 * 24 * 3600
-_MICROS_PER_CENT = 10_000
+MICROS_PER_CENT = 10_000
 
 type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
 type JsonObject = dict[str, Json]
@@ -82,6 +82,8 @@ class Generation:
     output_schema: JsonObject | None = None
     max_tokens: int = 2048
     thinking: Thinking = "low"
+    # a time.monotonic() instant: no attempt or retry runs past it
+    deadline: float | None = None
 
 
 @dataclass(frozen=True)
@@ -218,7 +220,7 @@ def get_spend_store() -> SpendStore:
 async def assert_spend_left(store: SpendStore, business_id: str, plan: Plan | None) -> None:
     """Refuses a model call once the business has spent its month's limit."""
     spent = await store.spent(business_id, spend_month(clock.now()))
-    if spent >= spend_limit_cents(plan) * _MICROS_PER_CENT:
+    if spent >= spend_limit_cents(plan) * MICROS_PER_CENT:
         raise SpendLimitReached("the assistant has reached this month's spending limit")
 
 

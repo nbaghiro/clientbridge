@@ -96,7 +96,8 @@ class GeminiModel:
         response = await self._retrying(
             lambda: self._client.aio.models.generate_content(
                 model=model, contents=_contents(request.turns), config=_config(request)
-            )
+            ),
+            request.deadline,
         )
         parts = _parts(response)
         stop = _stop(response, parts)
@@ -127,7 +128,7 @@ class GeminiModel:
                 break
             except (errors.APIError, httpx.TransportError) as error:
                 # once anything reached the caller a retry would repeat it
-                if last is not None or not await self._backoff(error, attempt):
+                if last is not None or not await self._backoff(error, attempt, request.deadline):
                     raise _unavailable(error) from error
             attempt += 1
         stop = _stop(last, tuple(parts)) if last is not None else "other"
@@ -135,22 +136,32 @@ class GeminiModel:
         yield Chunk(parts=(), stop=stop, usage=usage)
 
     async def _retrying(
-        self, call: Callable[[], Awaitable[types.GenerateContentResponse]]
+        self,
+        call: Callable[[], Awaitable[types.GenerateContentResponse]],
+        deadline: float | None,
     ) -> types.GenerateContentResponse:
         attempt = 0
         while True:
             try:
                 return await call()
             except (errors.APIError, httpx.TransportError) as error:
-                if not await self._backoff(error, attempt):
+                if not await self._backoff(error, attempt, deadline):
                     raise _unavailable(error) from error
             attempt += 1
 
-    async def _backoff(self, error: errors.APIError | httpx.TransportError, attempt: int) -> bool:
+    async def _backoff(
+        self,
+        error: errors.APIError | httpx.TransportError,
+        attempt: int,
+        deadline: float | None,
+    ) -> bool:
         transient = isinstance(error, httpx.TransportError) or error.code in _RETRIED
         if not transient or attempt + 1 >= _ATTEMPTS:
             return False
-        await self._sleep(_BACKOFF_SECONDS[attempt])
+        delay = _BACKOFF_SECONDS[attempt]
+        if deadline is not None and time.monotonic() + delay >= deadline:
+            return False
+        await self._sleep(delay)
         return True
 
 
@@ -176,12 +187,24 @@ def _log_call(request: Generation, usage: Usage, stop: StopReason, started: floa
     )
 
 
+def _timeout_ms(deadline: float | None) -> int:
+    """An attempt's timeout: the usual one, or what's left before the caller's deadline."""
+    if deadline is None:
+        return _TIMEOUT_MS
+    left = int((deadline - time.monotonic()) * 1000)
+    if left <= 0:
+        raise ModelUnavailable("the model ran out of time", code="assistant_timeout")
+    return min(_TIMEOUT_MS, left)
+
+
 def _config(request: Generation) -> types.GenerateContentConfig:
     config = types.GenerateContentConfig(
         system_instruction=request.system,
         max_output_tokens=request.max_tokens,
         thinking_config=types.ThinkingConfig(thinking_level=_THINKING[request.thinking]),
     )
+    if request.deadline is not None:
+        config.http_options = types.HttpOptions(timeout=_timeout_ms(request.deadline))
     if request.tools:
         config.tools = [
             types.Tool(

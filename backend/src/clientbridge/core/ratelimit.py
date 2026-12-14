@@ -55,6 +55,7 @@ _public_booking_read_limiter = RateLimiter(
 )
 _public_invite_limiter = RateLimiter(limit=_PER_MINUTE, window_s=60.0)
 connect_refresh_limiter = RateLimiter(limit=6, window_s=60.0)
+assistant_turn_limiter = RateLimiter(limit=60, window_s=3600.0)
 auth_email_limiter = RateLimiter(limit=get_settings().auth_email_hourly_limit(), window_s=3600.0)
 
 

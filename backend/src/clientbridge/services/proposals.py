@@ -47,6 +47,7 @@ LIFETIMES: dict[ProposalSource, timedelta] = {
 # longer than the gateway's 90-second timeout, so a run it cut off has ended
 CLAIM_SECONDS = 120
 DECIDED_RETENTION = timedelta(days=30)
+CONVERSATION_RETENTION = timedelta(days=30)
 LONGEST_SNOOZE = timedelta(days=30)
 _STEP_SECONDS = 60.0
 _STEP_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
@@ -142,7 +143,7 @@ async def expire_for(
 
 
 async def run_prune_proposals(db: AsyncSession, now: datetime) -> int:
-    """Deletes open playbook proposals past their expiry and decided ones older than 30 days."""
+    """Deletes expired playbook proposals, decided ones and conversations after 30 days."""
     disputed = select(Payment.id).where(
         Payment.id == Proposal.subject_id,
         Payment.dispute_respond_by > now,
@@ -169,6 +170,10 @@ async def run_prune_proposals(db: AsyncSession, now: datetime) -> int:
         .returning(Proposal.id)
     )
     pruned = len(result.all())
+    # a conversation's own proposals go with it
+    await db.execute(
+        delete(Conversation).where(Conversation.updated_at < now - CONVERSATION_RETENTION)
+    )
     await db.commit()
     return pruned
 

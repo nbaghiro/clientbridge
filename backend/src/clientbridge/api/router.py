@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from clientbridge.api import (
+    assistant,
     auth,
     billing,
     bookings,
@@ -76,3 +77,4 @@ api_router.include_router(contracts.signatures_router)
 api_router.include_router(files.router)
 api_router.include_router(zones.router)
 api_router.include_router(proposals.router)
+api_router.include_router(assistant.router)
