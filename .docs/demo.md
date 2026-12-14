@@ -106,6 +106,11 @@ Birchbark is built by hand in `scripts/seed_demo.py` rather than on the demo eng
 | Feedback and review requests                         | Amélie (`fr_satisfaction_0`) and Marcus (`fr_satisfaction_1`), with ten review requests          |
 | Broadcasts                                           | `bro_deshed`, `bro_holiday` and `bro_winback`                                                    |
 | Card chargeback waiting for a response               | `pay_1006`                                                                                       |
+| Assistant: replies to prepare                        | Sophie's check-in question (`th_sophie`); Amélie, David and Marcus ask what to bring             |
+| Assistant: an overdue follow-up                      | Marcus (`inv_1003`), whose overdue notice went out 11 days before the seed                       |
+| Assistant: dispute evidence to draft                 | the chargeback on `pay_1006`                                                                     |
+
+The assistant rows appear once Hannah turns the assistant on in the business settings and the playbooks have run. They run every 15 minutes and right after the assistant is turned on, and `make playbooks` runs them at once. Liam's `inv_1005` gets no follow-up yet, because its overdue notice is only three days old.
 
 Cooper's bath with Priya is under way and checked in when the seed runs between about 9:00 and 16:30 Vancouver time from Tuesday to Saturday. Miso's house call starts within the hour, with Hannah or Diego on the way, when one of them is free then. At other times those two visits aren't seeded. A house call is an ordinary booking with a note giving the address, because a pet has no place of its own.
 

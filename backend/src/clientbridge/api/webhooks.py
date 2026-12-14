@@ -32,6 +32,7 @@ from clientbridge.services.deliveries import (
 from clientbridge.services.messaging import process_inbound_sms
 from clientbridge.services.notifications import forget_devices, send_auth_email
 from clientbridge.services.payments import process_stripe_event
+from clientbridge.services.playbooks import PLAYBOOKS_JOB
 
 _log = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -49,7 +50,7 @@ async def stripe_webhook(
     stripe_signature: Annotated[str, Header(alias="Stripe-Signature")] = "",
 ) -> Response:
     try:
-        await process_stripe_event(db, gateway, await request.body(), stripe_signature)
+        event = await process_stripe_event(db, gateway, await request.body(), stripe_signature)
     except WebhookVerificationError as error:
         _log.error("webhook rejected signature: %s", error)
         return Response(status_code=400)
@@ -57,6 +58,8 @@ async def stripe_webhook(
         _log.error("webhook rejected version %s", error)
         return Response(status_code=400)
     await send_queued(db, email, sms, push, jobs, inline=0)
+    if event.startswith("charge.dispute."):
+        await jobs.enqueue(PLAYBOOKS_JOB)
     return Response(status_code=200)
 
 
@@ -82,7 +85,7 @@ async def sms_webhook(
     if not sid:
         return Response(status_code=400)
     media = fields.get("NumMedia", "")
-    await process_inbound_sms(
+    written = await process_inbound_sms(
         db,
         from_phone=fields.get("From", ""),
         to_phone=fields.get("To", ""),
@@ -91,6 +94,8 @@ async def sms_webhook(
         attachments=int(media) if media.isdecimal() else 0,
     )
     await send_queued(db, email, sms, push, jobs, inline=0)
+    if written:
+        await jobs.enqueue(PLAYBOOKS_JOB)
     return Response(status_code=200)
 
 

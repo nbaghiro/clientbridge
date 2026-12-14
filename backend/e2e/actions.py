@@ -40,7 +40,13 @@ from clientbridge.core.ids import new_id
 from clientbridge.core.namespaces import confine_to_namespace
 from clientbridge.core.zones import zone
 from clientbridge.integrations.expo import expo_message, get_push_sender
-from clientbridge.integrations.llm import RedisSpendStore, spend_month
+from clientbridge.integrations.llm import (
+    RedisSpendStore,
+    get_language_model,
+    get_spend_store,
+    spend_month,
+)
+from clientbridge.integrations.locks import get_locks
 from clientbridge.integrations.resend import ConsoleEmailSender, get_email_sender
 from clientbridge.integrations.stripe import (
     STRIPE_API_VERSION,
@@ -84,6 +90,7 @@ from clientbridge.services.plans import (
     apply_plan_subscription,
     run_trial_reminders,
 )
+from clientbridge.services.playbooks import run_playbooks
 from clientbridge.services.reports import add_months, period_of
 from clientbridge.services.tax import TaxResult
 from e2e.model import FAULTS, fail_next
@@ -1328,6 +1335,34 @@ async def check_in_main(argv: list[str]) -> None:
         await engine.dispose()
 
 
+async def playbooks(business_id: str, subject_id: str | None) -> Row:
+    """Run a run business's playbooks now, as the worker's 15-minute schedule would."""
+    namespace = _run_namespace(business_id, *([subject_id] if subject_id else []))
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        made = await run_playbooks(
+            db,
+            get_language_model(),
+            get_spend_store(),
+            get_locks(),
+            clock.now(),
+            business_id=business_id,
+            subject_id=subject_id,
+        )
+    return {"business": business_id, "proposals": made}
+
+
+async def playbooks_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions playbooks")
+    parser.add_argument("business_id")
+    parser.add_argument("--subject", help="only this thread, invoice or payment")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await playbooks(args.business_id, args.subject)))
+    finally:
+        await engine.dispose()
+
+
 def model_fault_main(argv: list[str]) -> None:
     """Queue a model stand-in fault for the calls whose request holds the case's token."""
     parser = argparse.ArgumentParser(prog="python -m e2e.actions model-fault")
@@ -1618,6 +1653,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "spend": lambda argv: asyncio.run(spend_main(argv)),
     "check-in": lambda argv: asyncio.run(check_in_main(argv)),
     "model-fault": model_fault_main,
+    "playbooks": lambda argv: asyncio.run(playbooks_main(argv)),
 }
 
 

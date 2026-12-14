@@ -16,6 +16,7 @@ from clientbridge.core.errors import Conflict, Forbidden, NotFound, Unprocessabl
 from clientbridge.core.ids import new_id
 from clientbridge.core.scoping import scoped
 from clientbridge.core.zones import SUPPORTED_ZONES, zone
+from clientbridge.integrations.llm import assistant_offered
 from clientbridge.integrations.stripe import (
     ConnectAccount,
     PaymentGateway,
@@ -40,6 +41,7 @@ _KEPT_ON_NULL = (
     "filing_frequency",
     "tax_registered",
     "review_requests_enabled",
+    "assistant_enabled",
     "slug",
 )
 # the slug is the public page's subdomain, so it is a DNS label of 3 to 40 characters
@@ -445,10 +447,19 @@ class BusinessService:
             raise NotFound("business not found")
         previous_province = business.province
         previous_slug = business.slug
+        previous_assistant = business.assistant_enabled
         previous_registered = (business.tax_registered, business.tax_registered_on)
         previous_tax = (business.province, business.timezone, *previous_registered)
         if data.slug is not None and data.slug != business.slug:
             assert_public_slug(data.slug)
+        if data.assistant_enabled is not None:
+            assert_role(
+                self.principal, "owner", message="only the owner can turn the assistant on or off"
+            )
+            if data.assistant_enabled and not assistant_offered(business.id):
+                raise Forbidden(
+                    "the assistant isn't offered to this business", code="assistant_off"
+                )
         fields = data.model_dump(exclude_unset=True, exclude={"brand", "setup_dismissed"})
         located = [getattr(business, key) for key in _ADDRESS]
         if data.timezone is not None:
@@ -505,6 +516,7 @@ class BusinessService:
         for action, old, new in (
             ("business.province", previous_province, business.province),
             ("business.slug", previous_slug, business.slug),
+            ("business.assistant_enabled", previous_assistant, business.assistant_enabled),
             ("business.tax_registered", previous_registered[0], business.tax_registered),
             (
                 "business.tax_registered_on",

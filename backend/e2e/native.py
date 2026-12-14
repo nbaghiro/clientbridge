@@ -553,6 +553,7 @@ def run_native(
                 "/spend": lambda body: e2e_action("spend", body.decode().split()),
                 "/check-in": lambda body: e2e_action("check-in", [body.decode()]),
                 "/model-fault": lambda body: e2e_action("model-fault", shlex.split(body.decode())),
+                "/playbooks": lambda body: e2e_action("playbooks", shlex.split(body.decode())),
             },
             stack.directory / "control.log",
         ) as control,

@@ -2170,9 +2170,11 @@ async def process_stripe_event(
     gateway: PaymentGateway,
     payload: bytes,
     signature: str,
-) -> None:
+) -> str:
     """Verify, dedupe and apply a Stripe webhook, queueing its client notice in the same commit."""
-    await apply_stripe_event(db, gateway, gateway.verify_webhook(payload, signature))
+    event = gateway.verify_webhook(payload, signature)
+    await apply_stripe_event(db, gateway, event)
+    return event.type
 
 
 async def apply_stripe_event(
