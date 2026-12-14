@@ -189,7 +189,10 @@ def _config(request: Generation) -> types.GenerateContentConfig:
                     types.FunctionDeclaration(
                         name=tool.name,
                         description=tool.description,
-                        parameters=types.Schema.model_validate(vertex_schema(tool.parameters)),
+                        # Vertex refuses an object schema with no properties
+                        parameters=types.Schema.model_validate(vertex_schema(tool.parameters))
+                        if tool.parameters.get("properties")
+                        else None,
                     )
                     for tool in request.tools
                 ]

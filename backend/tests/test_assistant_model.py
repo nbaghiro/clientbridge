@@ -171,8 +171,14 @@ async def test_a_request_reaches_the_montreal_endpoint_with_the_whole_history() 
         ),
     )
     tool = Tool("read_clients", "Finds clients by name.", Search.model_json_schema())
+    bare = Tool("read_team", "Lists the team.", {"type": "object", "properties": {}})
     request = Generation(
-        tier="fast", system="sys", turns=history, tools=(tool,), max_tokens=300, thinking="medium"
+        tier="fast",
+        system="sys",
+        turns=history,
+        tools=(tool, bare),
+        max_tokens=300,
+        thinking="medium",
     )
 
     generated = await _model(vertex).generate(request)
@@ -234,6 +240,10 @@ async def test_a_request_reaches_the_montreal_endpoint_with_the_whole_history() 
     limit = dig(declaration, "parameters", "properties", "limit")
     assert dig(limit, "nullable") is True
     assert dig(limit, "type") == "INTEGER"
+    assert dig(body, "tools", 0, "functionDeclarations", 1) == {
+        "name": "read_team",
+        "description": "Lists the team.",
+    }
     assert "automaticFunctionCalling" not in json.dumps(body)
     assert generated.text == "Tuesday at 10."
     assert generated.stop == "stop"

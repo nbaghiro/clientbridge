@@ -2,6 +2,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import ValidationError
@@ -25,7 +26,7 @@ from clientbridge.integrations.resend import EmailSender
 from clientbridge.integrations.twilio import Sms, SmsSender, sender_number
 from clientbridge.models.business import Business, Staff
 from clientbridge.models.clients import Client
-from clientbridge.models.messaging import Broadcast, Delivery, Message, Thread
+from clientbridge.models.messaging import Broadcast, Delivery, Direction, Message, Thread
 from clientbridge.models.platform import Audit, Webhook
 from clientbridge.models.scheduling import Booking
 from clientbridge.schemas.deliveries import SmsDelivery
@@ -439,6 +440,16 @@ async def run_due_broadcasts(
     return finished
 
 
+@dataclass(frozen=True)
+class ListedThread:
+    id: str
+    client_id: str
+    client: str
+    last_body: str | None
+    last_direction: Direction | None
+    last_at: datetime | None
+
+
 class MessageService:
     """Outbound messages, sent as audited commands."""
 
@@ -619,6 +630,45 @@ class MessageService:
         return await run_command(
             self.db, self.principal, action="thread.read", run=run, response_model=ThreadOut
         )
+
+    async def threads(
+        self, query: str | None, client_id: str | None, offset: int, limit: int
+    ) -> list[ListedThread]:
+        """Threads with their client and latest message, most recent first; the inbox is shared."""
+        latest = (
+            select(Message.id)
+            .where(Message.thread_id == Thread.id)
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(1)
+            .correlate(Thread)
+            .scalar_subquery()
+        )
+        stmt = (
+            scoped(Thread, self.biz)
+            .add_columns(Client.name, Message.body, Message.direction, Message.created_at)
+            .join(Client, Client.id == Thread.client_id)
+            .outerjoin(Message, Message.id == latest)
+        )
+        if query:
+            stmt = stmt.where(Client.name.icontains(query, autoescape=True))
+        if client_id is not None:
+            stmt = stmt.where(Thread.client_id == client_id)
+        rows = await self.db.execute(
+            stmt.order_by(Message.created_at.desc().nulls_last(), Thread.id)
+            .offset(offset)
+            .limit(limit)
+        )
+        return [
+            ListedThread(
+                id=thread.id,
+                client_id=thread.client_id,
+                client=client,
+                last_body=body,
+                last_direction=direction,
+                last_at=at,
+            )
+            for thread, client, body, direction, at in rows.tuples()
+        ]
 
     async def conversation(
         self, thread_id: str, before: datetime, before_id: str | None, limit: int

@@ -86,15 +86,21 @@ class AppRouteCaller:
             response = await client.request(
                 method,
                 path,
-                json=body,
-                headers={**self.headers, "Idempotency-Key": idempotency_key},
+                json=body if method != "GET" else None,
+                headers=self.headers
+                if method == "GET"
+                else {**self.headers, "Idempotency-Key": idempotency_key},
             )
         payload: object = (
             response.json()
             if response.headers.get("content-type", "").startswith("application/json")
             else None
         )
-        return Called(response.status_code, _object(payload))
+        # a read that answers a list keeps it, so the assistant's read tools see every row
+        return Called(
+            response.status_code,
+            {"rows": payload} if isinstance(payload, list) else _object(payload),
+        )
 
 
 def get_route_caller(request: Request) -> RouteCaller:

@@ -78,6 +78,16 @@ class ClientService:
         self.principal = principal
         self.biz = principal.business_id
 
+    async def find(self, query: str | None, offset: int, limit: int) -> Sequence[Client]:
+        """Clients that aren't archived, by name; every member reads the client book."""
+        stmt = scoped(Client, self.biz, soft_delete=True).where(Client.archived_at.is_(None))
+        if query:
+            stmt = stmt.where(Client.name.icontains(query, autoescape=True))
+        rows = await self.db.scalars(
+            stmt.order_by(Client.name, Client.id).offset(offset).limit(limit)
+        )
+        return rows.all()
+
     async def _assert_phone_free(self, phone: str | None, client_id: str | None = None) -> None:
         """A number belongs to one live client per business, archived ones included."""
         if not phone:

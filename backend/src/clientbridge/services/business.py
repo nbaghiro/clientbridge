@@ -138,6 +138,11 @@ def staff_name() -> ColumnElement[str | None]:
     return func.coalesce(account, case((Staff.status == "invited", Staff.invite_email)))
 
 
+def member_name() -> ColumnElement[str | None]:
+    """A member's name from their account alone, for readers that must never see an address."""
+    return select(User.name).where(User.id == Staff.user_id).correlate(Staff).scalar_subquery()
+
+
 async def staff_names(db: AsyncSession, biz: str, ids: Iterable[str]) -> dict[str, str | None]:
     wanted = set(ids)
     if not wanted:
