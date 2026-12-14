@@ -16363,5 +16363,469 @@
     },
     "payouts.historyPrevious": {
         "message": "Newer payouts"
+    },
+    "api.assistantOff": {
+        "message": "The assistant is off for this business. The owner can turn it on in Business settings."
+    },
+    "api.assistantUnavailable": {
+        "message": "The assistant isn't available right now. Please try again later."
+    },
+    "api.assistantLimit": {
+        "message": "The assistant has reached this month's spending limit for the business."
+    },
+    "api.assistantTurns": {
+        "message": "You've asked a lot of questions in a short time. Please wait a minute, then try again."
+    },
+    "api.turnBusy": {
+        "message": "The assistant is still answering in this conversation. Wait for it to finish, or stop it."
+    },
+    "api.conversationNotFound": {
+        "message": "This conversation was deleted or is no longer available."
+    },
+    "api.proposalStale": {
+        "message": "This is out of date: the record changed after it was prepared. Nothing was changed."
+    },
+    "api.proposalBusy": {
+        "message": "Someone is already approving this. Please wait a moment."
+    },
+    "api.proposalNotFound": {
+        "message": "This change is no longer available."
+    },
+    "api.snoozeOutOfRange": {
+        "message": "Choose a time within the next 30 days."
+    },
+    "api.memoryLimit": {
+        "message": "The assistant already remembers as many notes as it can here. Delete one to add another."
+    },
+    "api.memoryTooLong": {
+        "message": "A memory can be at most 300 characters."
+    },
+    "api.visitNotCheckedIn": {
+        "message": "A visit can be wrapped up once it's checked in."
+    },
+    "api.wrapUpUnknownItem": {
+        "message": "One of the products you mentioned isn't in the catalog. Say its name as the catalog has it."
+    },
+    "api.wrapUpNoOpenTime": {
+        "message": "There's no open time for the next visit around then. Book it from the schedule instead."
+    },
+    "api.wrapUpEmpty": {
+        "message": "The wrap-up didn't ask for a note, a product, a booking or a text."
+    },
+    "api.disputeClosed": {
+        "message": "This dispute is closed, so evidence can't be sent anymore."
+    },
+    "api.disputePastDue": {
+        "message": "The bank's deadline for this dispute has passed, so evidence can't be sent anymore."
+    },
+    "proposals.writtenByAssistant": {
+        "message": "Prepared by the assistant",
+        "description": "Labels a draft or change the assistant wrote, before a person approves it."
+    },
+    "proposals.aClient": {
+        "message": "a client",
+        "description": "Stands in for a client's name the device doesn't have."
+    },
+    "proposals.aTeamMember": {
+        "message": "a team member",
+        "description": "Stands in for the name of the person who approved a change."
+    },
+    "proposals.review": {
+        "message": "Review"
+    },
+    "proposals.answer": {
+        "message": "Answer"
+    },
+    "proposals.approve": {
+        "message": "Approve"
+    },
+    "proposals.approveSelected": {
+        "message": "{n, plural, =0 {Approve selected} one {Approve # follow-up} other {Approve # follow-ups}}",
+        "args": ["n"]
+    },
+    "proposals.approvedMany": {
+        "message": "{n, plural, one {# reminder sent.} other {# reminders sent.}}",
+        "args": ["n"]
+    },
+    "proposals.approvedSome": {
+        "message": "{sent, plural, one {# reminder sent} other {# reminders sent}}, {failed, plural, one {# couldn't be sent. Open it to see why.} other {# couldn't be sent. Open them to see why.}}",
+        "args": ["sent", "failed"]
+    },
+    "proposals.actionError": {
+        "message": "Couldn't save that decision. Please try again."
+    },
+    "proposals.offline": {
+        "message": "Approving needs a connection. You can approve this once you're back online."
+    },
+    "proposals.stepFailed": {
+        "message": "This step couldn't run. Please try again."
+    },
+    "proposals.recordLine": {
+        "message": "{n, plural, one {# change prepared} other {# changes prepared}}",
+        "args": ["n"]
+    },
+    "proposals.approvedBy": {
+        "message": "Approved by {name} on {date}",
+        "args": ["name", "date"]
+    },
+    "proposals.snoozedUntil": {
+        "message": "Snoozed until {when}",
+        "args": ["when"]
+    },
+    "proposals.snoozeTomorrow": {
+        "message": "Tomorrow, {when}",
+        "args": ["when"]
+    },
+    "proposals.snoozeNextWeek": {
+        "message": "Next week, {when}",
+        "args": ["when"]
+    },
+    "proposals.statusApproved": {
+        "message": "Approved"
+    },
+    "proposals.statusDismissed": {
+        "message": "Dismissed"
+    },
+    "proposals.statusFailed": {
+        "message": "A step couldn't run. Fix the cause, then approve again; finished steps won't run twice."
+    },
+    "proposals.statusStale": {
+        "message": "Out of date: the record changed after this was prepared."
+    },
+    "proposals.chatTitle": {
+        "message": "Change to approve"
+    },
+    "proposals.replyTitle": {
+        "message": "Reply prepared for {client}",
+        "args": ["client"]
+    },
+    "proposals.replyReason": {
+        "message": "{client} texted {when} and hasn't had a reply yet.",
+        "args": ["client", "when"]
+    },
+    "proposals.questionTitle": {
+        "message": "Question about {client}'s text",
+        "args": ["client"]
+    },
+    "proposals.questionReason": {
+        "message": "Replying to {client} needs something the assistant doesn't know. Your answer is saved as a business memory for later replies.",
+        "args": ["client"]
+    },
+    "proposals.followUpTitle": {
+        "message": "Follow-up prepared for invoice #{n, number, ::group-off}",
+        "args": ["n"]
+    },
+    "proposals.followUpDetail": {
+        "message": "{days, plural, =0 {{client}, {amount}, due today} one {{client}, {amount}, # day late} other {{client}, {amount}, # days late}}",
+        "args": ["client", "amount", "days"]
+    },
+    "proposals.followUpReason": {
+        "message": "{days, plural, =0 {Invoice #{n, number, ::group-off} is due today with {amount} owed.} one {Invoice #{n, number, ::group-off} is # day overdue with {amount} owed.} other {Invoice #{n, number, ::group-off} is # days overdue with {amount} owed.}} The automatic notice went out on {notified}.",
+        "args": ["n", "days", "amount", "notified"]
+    },
+    "proposals.followUpReasonNoNotice": {
+        "message": "{days, plural, =0 {Invoice #{n, number, ::group-off} is due today with {amount} owed.} one {Invoice #{n, number, ::group-off} is # day overdue with {amount} owed.} other {Invoice #{n, number, ::group-off} is # days overdue with {amount} owed.}}",
+        "args": ["n", "days", "amount"]
+    },
+    "proposals.evidenceTitle": {
+        "message": "Dispute evidence prepared for {client}",
+        "args": ["client"]
+    },
+    "proposals.evidenceDetail": {
+        "message": "{amount}, respond by {due}",
+        "args": ["amount", "due"]
+    },
+    "proposals.evidenceReason": {
+        "message": "{client} disputed a payment of {amount}. The bank needs the business's evidence by {due}.",
+        "args": ["client", "amount", "due"]
+    },
+    "proposals.evidenceReasonNoDate": {
+        "message": "{client} disputed a payment of {amount}. The bank needs the business's evidence.",
+        "args": ["client", "amount"]
+    },
+    "proposals.sources.texts": {
+        "message": "Texts with the client"
+    },
+    "proposals.sources.invoice": {
+        "message": "Invoice #{n, number, ::group-off}",
+        "args": ["n"]
+    },
+    "proposals.sources.dispute": {
+        "message": "The disputed payment"
+    },
+    "proposals.sources.visit": {
+        "message": "The visit"
+    },
+    "proposals.step.text": {
+        "message": "Text {client}",
+        "args": ["client"]
+    },
+    "proposals.step.remind": {
+        "message": "Send the invoice reminder with its payment link"
+    },
+    "proposals.step.evidence": {
+        "message": "Send this account to the bank"
+    },
+    "proposals.step.rememberBusiness": {
+        "message": "Remember for the whole team"
+    },
+    "proposals.step.rememberPersonal": {
+        "message": "Remember for you"
+    },
+    "proposals.step.visitNote": {
+        "message": "Add a note to the visit"
+    },
+    "proposals.step.note": {
+        "message": "Add a note"
+    },
+    "proposals.step.addon": {
+        "message": "{quantity, plural, one {Add {item} to the visit} other {Add # of {item} to the visit}}",
+        "args": ["item", "quantity"]
+    },
+    "proposals.step.someItem": {
+        "message": "a catalog item",
+        "description": "Stands in for a catalog item's name the device doesn't have."
+    },
+    "proposals.step.book": {
+        "message": "Book {client} for {when}",
+        "args": ["client", "when"]
+    },
+    "proposals.step.bookSoon": {
+        "message": "Book {client}'s next visit",
+        "args": ["client"]
+    },
+    "proposals.step.move": {
+        "message": "Move the visit to {when}",
+        "args": ["when"]
+    },
+    "proposals.step.cancel": {
+        "message": "Cancel the visit"
+    },
+    "proposals.step.changeVisit": {
+        "message": "Change the visit"
+    },
+    "proposals.step.other": {
+        "message": "Make a change in the app"
+    },
+    "assistant.settings.spend": {
+        "message": "{spent} of {limit} used this month",
+        "args": ["spent", "limit"],
+        "description": "The assistant's spending this month against its limit, in US dollars."
+    },
+    "assistant.settings.spendResets": {
+        "message": "Resets on {date}",
+        "args": ["date"]
+    },
+    "assistant.settings.spendError": {
+        "message": "Couldn't load this month's use. Please try again."
+    },
+    "assistant.settings.saveError": {
+        "message": "Couldn't change the assistant setting. Please try again."
+    },
+    "assistant.settings.aboutSent": {
+        "message": "To prepare work and answer questions, the assistant sends Google the names, dates, amounts, services and message text it needs. It doesn't send phone numbers, email addresses, home addresses or pay."
+    },
+    "assistant.settings.aboutWhere": {
+        "message": "Google's Vertex AI processes it in Montréal, and Google doesn't use it to train its models."
+    },
+    "assistant.settings.aboutKept": {
+        "message": "Conversations are kept for 30 days, and prepared work for 30 days after it's decided."
+    },
+    "assistant.settings.aboutApproval": {
+        "message": "Nothing is sent or changed until a person on the team approves it."
+    },
+    "assistant.memories.count": {
+        "message": "{n, number} of {max, number}",
+        "args": ["n", "max"],
+        "description": "How many memories are saved out of the most allowed."
+    },
+    "assistant.memories.empty": {
+        "message": "Write what the assistant should remember."
+    },
+    "assistant.memories.tooLong": {
+        "message": "A memory can be at most {max, number} characters.",
+        "args": ["max"]
+    },
+    "assistant.memories.offline": {
+        "message": "Changing memories needs a connection. Try again when you're back online."
+    },
+    "assistant.memories.saveError": {
+        "message": "Couldn't save that memory. Please try again."
+    },
+    "assistant.memories.deleteError": {
+        "message": "Couldn't delete that memory. Please try again."
+    },
+    "assistant.chat.writtenByAssistant": {
+        "message": "Written by the assistant",
+        "description": "Labels an answer the assistant wrote in the chat."
+    },
+    "assistant.chat.placeholder": {
+        "message": "Ask about your business, or ask for a change"
+    },
+    "assistant.chat.placeholderRecord": {
+        "message": "Ask about this record"
+    },
+    "assistant.chat.stopped": {
+        "message": "Stopped. Nothing was changed."
+    },
+    "assistant.chat.roundLimit": {
+        "message": "This needed more steps than one answer allows. Try asking about one thing at a time."
+    },
+    "assistant.chat.spendLimit": {
+        "message": "The assistant has reached this month's spending limit for the business. It resets on {date}.",
+        "args": ["date"]
+    },
+    "assistant.chat.failed": {
+        "message": "The assistant couldn't finish this answer. Please try again."
+    },
+    "assistant.chat.connectionLost": {
+        "message": "The connection dropped before the answer finished. Reconnect to see the rest."
+    },
+    "assistant.chat.offline": {
+        "message": "The chat needs a connection. Try again when you're back online."
+    },
+    "assistant.chat.loadError": {
+        "message": "Couldn't open this conversation. Please try again."
+    },
+    "assistant.tools.clients": {
+        "message": "clients"
+    },
+    "assistant.tools.bookings": {
+        "message": "bookings"
+    },
+    "assistant.tools.openTimes": {
+        "message": "open times"
+    },
+    "assistant.tools.invoices": {
+        "message": "invoices and payments"
+    },
+    "assistant.tools.catalog": {
+        "message": "the catalog"
+    },
+    "assistant.tools.threads": {
+        "message": "messages"
+    },
+    "assistant.tools.visits": {
+        "message": "visit history"
+    },
+    "assistant.tools.reports": {
+        "message": "reports"
+    },
+    "assistant.tools.taxes": {
+        "message": "sales tax"
+    },
+    "assistant.tools.team": {
+        "message": "the team's schedules"
+    },
+    "assistant.tools.payouts": {
+        "message": "payouts"
+    },
+    "assistant.tools.records": {
+        "message": "records"
+    },
+    "assistant.tools.reading": {
+        "message": "Looking at {subject}…",
+        "args": ["subject"],
+        "description": "A step the assistant is taking; subject is a phrase such as clients or the catalog."
+    },
+    "assistant.tools.read": {
+        "message": "Looked at {subject}",
+        "args": ["subject"],
+        "description": "A step the assistant took; subject is a phrase such as clients or the catalog."
+    },
+    "assistant.tools.readRefused": {
+        "message": "Couldn't look at {subject}",
+        "args": ["subject"],
+        "description": "A step the assistant was refused; subject is a phrase such as clients or the catalog."
+    },
+    "assistant.tools.findingTools": {
+        "message": "Finding the right tools…"
+    },
+    "assistant.tools.foundTools": {
+        "message": "Found the right tools"
+    },
+    "assistant.tools.openedRecord": {
+        "message": "Opened a record"
+    },
+    "assistant.tools.recordRefused": {
+        "message": "Couldn't open that record"
+    },
+    "assistant.tools.preparing": {
+        "message": "Preparing a change…"
+    },
+    "assistant.tools.prepared": {
+        "message": "Prepared a change for you to approve"
+    },
+    "assistant.tools.changeRefused": {
+        "message": "Couldn't prepare that change"
+    },
+    "assistant.tools.notAllowed": {
+        "message": "Your role doesn't allow this, so the assistant can't do it for you either."
+    },
+    "assistant.tools.failed": {
+        "message": "This step couldn't run."
+    },
+    "assistant.links.client": {
+        "message": "Client"
+    },
+    "assistant.links.booking": {
+        "message": "Visit"
+    },
+    "assistant.links.invoice": {
+        "message": "Invoice"
+    },
+    "assistant.links.payment": {
+        "message": "Payment"
+    },
+    "assistant.links.thread": {
+        "message": "Texts"
+    },
+    "assistant.suggestions.overdue": {
+        "message": "Which invoices are overdue?"
+    },
+    "assistant.suggestions.tomorrow": {
+        "message": "What's on the schedule tomorrow?"
+    },
+    "assistant.suggestions.lastWeek": {
+        "message": "How did last week compare to the week before?"
+    },
+    "assistant.suggestions.quiet": {
+        "message": "Which clients haven't been in for two months?"
+    },
+    "assistant.suggestions.clientLastVisit": {
+        "message": "When was this client last in?"
+    },
+    "assistant.suggestions.clientOwes": {
+        "message": "Does this client owe anything?"
+    },
+    "assistant.suggestions.clientNext": {
+        "message": "When is this client's next visit?"
+    },
+    "assistant.suggestions.bookingBefore": {
+        "message": "What should I know before this visit?"
+    },
+    "assistant.suggestions.bookingHistory": {
+        "message": "What happened at this client's last few visits?"
+    },
+    "assistant.suggestions.invoiceReminded": {
+        "message": "Has this invoice been reminded?"
+    },
+    "assistant.suggestions.invoicePaid": {
+        "message": "What has been paid on this invoice?"
+    },
+    "assistant.history.untitled": {
+        "message": "New conversation"
+    },
+    "assistant.history.loadError": {
+        "message": "Couldn't load past conversations. Please try again."
+    },
+    "assistant.history.deleteError": {
+        "message": "Couldn't delete that conversation. Please try again."
+    },
+    "assistant.wrapUp.offline": {
+        "message": "Wrapping up needs a connection. Try again when you're back online."
+    },
+    "assistant.wrapUp.failed": {
+        "message": "Couldn't prepare the wrap-up. Please try again."
     }
 }

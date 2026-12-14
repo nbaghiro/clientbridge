@@ -15187,5 +15187,425 @@
     },
     "payouts.historyPrevious": {
         "message": "[Ñéŵéŕ þåýöûţš one two]"
+    },
+    "api.assistantOff": {
+        "message": "[Ţĥé åššîšţåñţ îš öƒƒ ƒöŕ ţĥîš ƀûšîñéšš. Ţĥé öŵñéŕ çåñ ţûŕñ îţ öñ îñ Ɓûšîñéšš šéţţîñĝš. one two three four five six]"
+    },
+    "api.assistantUnavailable": {
+        "message": "[Ţĥé åššîšţåñţ îšñ'ţ åṽåîļåƀļé ŕîĝĥţ ñöŵ. Þļéåšé ţŕý åĝåîñ ļåţéŕ. one two three four five]"
+    },
+    "api.assistantLimit": {
+        "message": "[Ţĥé åššîšţåñţ ĥåš ŕéåçĥéð ţĥîš ɱöñţĥ'š šþéñðîñĝ ļîɱîţ ƒöŕ ţĥé ƀûšîñéšš. one two three four five]"
+    },
+    "api.assistantTurns": {
+        "message": "[Ýöû'ṽé åšķéð å ļöţ öƒ ǫûéšţîöñš îñ å šĥöŕţ ţîɱé. Þļéåšé ŵåîţ å ɱîñûţé, ţĥéñ ţŕý åĝåîñ. one two three four five six]"
+    },
+    "api.turnBusy": {
+        "message": "[Ţĥé åššîšţåñţ îš šţîļļ åñšŵéŕîñĝ îñ ţĥîš çöñṽéŕšåţîöñ. Ŵåîţ ƒöŕ îţ ţö ƒîñîšĥ, öŕ šţöþ îţ. one two three four five six]"
+    },
+    "api.conversationNotFound": {
+        "message": "[Ţĥîš çöñṽéŕšåţîöñ ŵåš ðéļéţéð öŕ îš ñö ļöñĝéŕ åṽåîļåƀļé. one two three four]"
+    },
+    "api.proposalStale": {
+        "message": "[Ţĥîš îš öûţ öƒ ðåţé: ţĥé ŕéçöŕð çĥåñĝéð åƒţéŕ îţ ŵåš þŕéþåŕéð. Ñöţĥîñĝ ŵåš çĥåñĝéð. one two three four five six]"
+    },
+    "api.proposalBusy": {
+        "message": "[Šöɱéöñé îš åļŕéåðý åþþŕöṽîñĝ ţĥîš. Þļéåšé ŵåîţ å ɱöɱéñţ. one two three four]"
+    },
+    "api.proposalNotFound": {
+        "message": "[Ţĥîš çĥåñĝé îš ñö ļöñĝéŕ åṽåîļåƀļé. one two three]"
+    },
+    "api.snoozeOutOfRange": {
+        "message": "[Çĥööšé å ţîɱé ŵîţĥîñ ţĥé ñéẋţ 30 ðåýš. one two three]"
+    },
+    "api.memoryLimit": {
+        "message": "[Ţĥé åššîšţåñţ åļŕéåðý ŕéɱéɱƀéŕš åš ɱåñý ñöţéš åš îţ çåñ ĥéŕé. Đéļéţé öñé ţö åðð åñöţĥéŕ. one two three four five six]"
+    },
+    "api.memoryTooLong": {
+        "message": "[Å ɱéɱöŕý çåñ ƀé åţ ɱöšţ 300 çĥåŕåçţéŕš. one two three]"
+    },
+    "api.visitNotCheckedIn": {
+        "message": "[Å ṽîšîţ çåñ ƀé ŵŕåþþéð ûþ öñçé îţ'š çĥéçķéð îñ. one two three]"
+    },
+    "api.wrapUpUnknownItem": {
+        "message": "[Öñé öƒ ţĥé þŕöðûçţš ýöû ɱéñţîöñéð îšñ'ţ îñ ţĥé çåţåļöĝ. Šåý îţš ñåɱé åš ţĥé çåţåļöĝ ĥåš îţ. one two three four five six]"
+    },
+    "api.wrapUpNoOpenTime": {
+        "message": "[Ţĥéŕé'š ñö öþéñ ţîɱé ƒöŕ ţĥé ñéẋţ ṽîšîţ åŕöûñð ţĥéñ. Ɓööķ îţ ƒŕöɱ ţĥé šçĥéðûļé îñšţéåð. one two three four five six]"
+    },
+    "api.wrapUpEmpty": {
+        "message": "[Ţĥé ŵŕåþ-ûþ ðîðñ'ţ åšķ ƒöŕ å ñöţé, å þŕöðûçţ, å ƀööķîñĝ öŕ å ţéẋţ. one two three four]"
+    },
+    "api.disputeClosed": {
+        "message": "[Ţĥîš ðîšþûţé îš çļöšéð, šö éṽîðéñçé çåñ'ţ ƀé šéñţ åñýɱöŕé. one two three four]"
+    },
+    "api.disputePastDue": {
+        "message": "[Ţĥé ƀåñķ'š ðéåðļîñé ƒöŕ ţĥîš ðîšþûţé ĥåš þåššéð, šö éṽîðéñçé çåñ'ţ ƀé šéñţ åñýɱöŕé. one two three four five six]"
+    },
+    "proposals.writtenByAssistant": {
+        "message": "[Þŕéþåŕéð ƀý ţĥé åššîšţåñţ one two three]"
+    },
+    "proposals.aClient": {
+        "message": "[å çļîéñţ one]"
+    },
+    "proposals.aTeamMember": {
+        "message": "[å ţéåɱ ɱéɱƀéŕ one two]"
+    },
+    "proposals.review": {
+        "message": "[Ŕéṽîéŵ one]"
+    },
+    "proposals.answer": {
+        "message": "[Åñšŵéŕ one]"
+    },
+    "proposals.approve": {
+        "message": "[Åþþŕöṽé one]"
+    },
+    "proposals.approveSelected": {
+        "message": "[{n,plural,one{Åþþŕöṽé # ƒöļļöŵ-ûþ} other{Åþþŕöṽé # ƒöļļöŵ-ûþš} =0{Åþþŕöṽé šéļéçţéð}} one two three four]"
+    },
+    "proposals.approvedMany": {
+        "message": "[{n,plural,one{# ŕéɱîñðéŕ šéñţ.} other{# ŕéɱîñðéŕš šéñţ.}} one two three]"
+    },
+    "proposals.approvedSome": {
+        "message": "[{sent,plural,one{# ŕéɱîñðéŕ šéñţ} other{# ŕéɱîñðéŕš šéñţ}}, {failed,plural,one{# çöûļðñ'ţ ƀé šéñţ. Öþéñ îţ ţö šéé ŵĥý.} other{# çöûļðñ'ţ ƀé šéñţ. Öþéñ ţĥéɱ ţö šéé ŵĥý.}} one two three four five six seven]"
+    },
+    "proposals.actionError": {
+        "message": "[Çöûļðñ'ţ šåṽé ţĥåţ ðéçîšîöñ. Þļéåšé ţŕý åĝåîñ. one two three]"
+    },
+    "proposals.offline": {
+        "message": "[Åþþŕöṽîñĝ ñééðš å çöññéçţîöñ. Ýöû çåñ åþþŕöṽé ţĥîš öñçé ýöû'ŕé ƀåçķ öñļîñé. one two three four five]"
+    },
+    "proposals.stepFailed": {
+        "message": "[Ţĥîš šţéþ çöûļðñ'ţ ŕûñ. Þļéåšé ţŕý åĝåîñ. one two three]"
+    },
+    "proposals.recordLine": {
+        "message": "[{n,plural,one{# çĥåñĝé þŕéþåŕéð} other{# çĥåñĝéš þŕéþåŕéð}} one two three]"
+    },
+    "proposals.approvedBy": {
+        "message": "[Åþþŕöṽéð ƀý {name} öñ {date} one two]"
+    },
+    "proposals.snoozedUntil": {
+        "message": "[Šñööžéð ûñţîļ {when} one two]"
+    },
+    "proposals.snoozeTomorrow": {
+        "message": "[Ţöɱöŕŕöŵ, {when} one]"
+    },
+    "proposals.snoozeNextWeek": {
+        "message": "[Ñéẋţ ŵééķ, {when} one]"
+    },
+    "proposals.statusApproved": {
+        "message": "[Åþþŕöṽéð one]"
+    },
+    "proposals.statusDismissed": {
+        "message": "[Đîšɱîššéð one two]"
+    },
+    "proposals.statusFailed": {
+        "message": "[Å šţéþ çöûļðñ'ţ ŕûñ. Ƒîẋ ţĥé çåûšé, ţĥéñ åþþŕöṽé åĝåîñ; ƒîñîšĥéð šţéþš ŵöñ'ţ ŕûñ ţŵîçé. one two three four five six]"
+    },
+    "proposals.statusStale": {
+        "message": "[Öûţ öƒ ðåţé: ţĥé ŕéçöŕð çĥåñĝéð åƒţéŕ ţĥîš ŵåš þŕéþåŕéð. one two three four]"
+    },
+    "proposals.chatTitle": {
+        "message": "[Çĥåñĝé ţö åþþŕöṽé one two]"
+    },
+    "proposals.replyTitle": {
+        "message": "[Ŕéþļý þŕéþåŕéð ƒöŕ {client} one two]"
+    },
+    "proposals.replyReason": {
+        "message": "[{client} ţéẋţéð {when} åñð ĥåšñ'ţ ĥåð å ŕéþļý ýéţ. one two three]"
+    },
+    "proposals.questionTitle": {
+        "message": "[Ǫûéšţîöñ åƀöûţ {client}''š ţéẋţ one two]"
+    },
+    "proposals.questionReason": {
+        "message": "[Ŕéþļýîñĝ ţö {client} ñééðš šöɱéţĥîñĝ ţĥé åššîšţåñţ ðöéšñ'ţ ķñöŵ. Ýöûŕ åñšŵéŕ îš šåṽéð åš å ƀûšîñéšš ɱéɱöŕý ƒöŕ ļåţéŕ ŕéþļîéš. one two three four five six seven eight]"
+    },
+    "proposals.followUpTitle": {
+        "message": "[Ƒöļļöŵ-ûþ þŕéþåŕéð ƒöŕ îñṽöîçé #{n, number, ::group-off} one two three]"
+    },
+    "proposals.followUpDetail": {
+        "message": "[{days,plural,one{{client}, {amount}, # ðåý ļåţé} other{{client}, {amount}, # ðåýš ļåţé} =0{{client}, {amount}, ðûé ţöðåý}} one two three]"
+    },
+    "proposals.followUpReason": {
+        "message": "[{days,plural,one{Îñṽöîçé #{n, number, ::group-off} îš # ðåý öṽéŕðûé ŵîţĥ {amount} öŵéð.} other{Îñṽöîçé #{n, number, ::group-off} îš # ðåýš öṽéŕðûé ŵîţĥ {amount} öŵéð.} =0{Îñṽöîçé #{n, number, ::group-off} îš ðûé ţöðåý ŵîţĥ {amount} öŵéð.}} Ţĥé åûţöɱåţîç ñöţîçé ŵéñţ öûţ öñ {notified}. one two three four five six seven eight]"
+    },
+    "proposals.followUpReasonNoNotice": {
+        "message": "[{days,plural,one{Îñṽöîçé #{n, number, ::group-off} îš # ðåý öṽéŕðûé ŵîţĥ {amount} öŵéð.} other{Îñṽöîçé #{n, number, ::group-off} îš # ðåýš öṽéŕðûé ŵîţĥ {amount} öŵéð.} =0{Îñṽöîçé #{n, number, ::group-off} îš ðûé ţöðåý ŵîţĥ {amount} öŵéð.}} one two three four five six seven]"
+    },
+    "proposals.evidenceTitle": {
+        "message": "[Đîšþûţé éṽîðéñçé þŕéþåŕéð ƒöŕ {client} one two three]"
+    },
+    "proposals.evidenceDetail": {
+        "message": "[{amount}, ŕéšþöñð ƀý {due} one two]"
+    },
+    "proposals.evidenceReason": {
+        "message": "[{client} ðîšþûţéð å þåýɱéñţ öƒ {amount}. Ţĥé ƀåñķ ñééðš ţĥé ƀûšîñéšš'š éṽîðéñçé ƀý {due}. one two three four five]"
+    },
+    "proposals.evidenceReasonNoDate": {
+        "message": "[{client} ðîšþûţéð å þåýɱéñţ öƒ {amount}. Ţĥé ƀåñķ ñééðš ţĥé ƀûšîñéšš'š éṽîðéñçé. one two three four]"
+    },
+    "proposals.sources.texts": {
+        "message": "[Ţéẋţš ŵîţĥ ţĥé çļîéñţ one two]"
+    },
+    "proposals.sources.invoice": {
+        "message": "[Îñṽöîçé #{n, number, ::group-off} one]"
+    },
+    "proposals.sources.dispute": {
+        "message": "[Ţĥé ðîšþûţéð þåýɱéñţ one two]"
+    },
+    "proposals.sources.visit": {
+        "message": "[Ţĥé ṽîšîţ one]"
+    },
+    "proposals.step.text": {
+        "message": "[Ţéẋţ {client} one]"
+    },
+    "proposals.step.remind": {
+        "message": "[Šéñð ţĥé îñṽöîçé ŕéɱîñðéŕ ŵîţĥ îţš þåýɱéñţ ļîñķ one two three four]"
+    },
+    "proposals.step.evidence": {
+        "message": "[Šéñð ţĥîš åççöûñţ ţö ţĥé ƀåñķ one two three]"
+    },
+    "proposals.step.rememberBusiness": {
+        "message": "[Ŕéɱéɱƀéŕ ƒöŕ ţĥé ŵĥöļé ţéåɱ one two three]"
+    },
+    "proposals.step.rememberPersonal": {
+        "message": "[Ŕéɱéɱƀéŕ ƒöŕ ýöû one two]"
+    },
+    "proposals.step.visitNote": {
+        "message": "[Åðð å ñöţé ţö ţĥé ṽîšîţ one two]"
+    },
+    "proposals.step.note": {
+        "message": "[Åðð å ñöţé one]"
+    },
+    "proposals.step.addon": {
+        "message": "[{quantity,plural,one{Åðð {item} ţö ţĥé ṽîšîţ} other{Åðð # öƒ {item} ţö ţĥé ṽîšîţ}} one two three]"
+    },
+    "proposals.step.someItem": {
+        "message": "[å çåţåļöĝ îţéɱ one two]"
+    },
+    "proposals.step.book": {
+        "message": "[Ɓööķ {client} ƒöŕ {when} one]"
+    },
+    "proposals.step.bookSoon": {
+        "message": "[Ɓööķ {client}''š ñéẋţ ṽîšîţ one two]"
+    },
+    "proposals.step.move": {
+        "message": "[Ṁöṽé ţĥé ṽîšîţ ţö {when} one two]"
+    },
+    "proposals.step.cancel": {
+        "message": "[Çåñçéļ ţĥé ṽîšîţ one two]"
+    },
+    "proposals.step.changeVisit": {
+        "message": "[Çĥåñĝé ţĥé ṽîšîţ one two]"
+    },
+    "proposals.step.other": {
+        "message": "[Ṁåķé å çĥåñĝé îñ ţĥé åþþ one two]"
+    },
+    "assistant.settings.spend": {
+        "message": "[{spent} öƒ {limit} ûšéð ţĥîš ɱöñţĥ one two]"
+    },
+    "assistant.settings.spendResets": {
+        "message": "[Ŕéšéţš öñ {date} one]"
+    },
+    "assistant.settings.spendError": {
+        "message": "[Çöûļðñ'ţ ļöåð ţĥîš ɱöñţĥ'š ûšé. Þļéåšé ţŕý åĝåîñ. one two three four]"
+    },
+    "assistant.settings.saveError": {
+        "message": "[Çöûļðñ'ţ çĥåñĝé ţĥé åššîšţåñţ šéţţîñĝ. Þļéåšé ţŕý åĝåîñ. one two three four]"
+    },
+    "assistant.settings.aboutSent": {
+        "message": "[Ţö þŕéþåŕé ŵöŕķ åñð åñšŵéŕ ǫûéšţîöñš, ţĥé åššîšţåñţ šéñðš Ĝööĝļé ţĥé ñåɱéš, ðåţéš, åɱöûñţš, šéŕṽîçéš åñð ɱéššåĝé ţéẋţ îţ ñééðš. Îţ ðöéšñ'ţ šéñð þĥöñé ñûɱƀéŕš, éɱåîļ åððŕéššéš, ĥöɱé åððŕéššéš öŕ þåý. one two three four five six seven eight nine ten one two]"
+    },
+    "assistant.settings.aboutWhere": {
+        "message": "[Ĝööĝļé'š Ṽéŕţéẋ ÅÎ þŕöçéššéš îţ îñ Ṁöñţŕéåļ, åñð Ĝööĝļé ðöéšñ'ţ ûšé îţ ţö ţŕåîñ îţš ɱöðéļš. one two three four five six]"
+    },
+    "assistant.settings.aboutKept": {
+        "message": "[Çöñṽéŕšåţîöñš åŕé ķéþţ ƒöŕ 30 ðåýš, åñð þŕéþåŕéð ŵöŕķ ƒöŕ 30 ðåýš åƒţéŕ îţ'š ðéçîðéð. one two three four five]"
+    },
+    "assistant.settings.aboutApproval": {
+        "message": "[Ñöţĥîñĝ îš šéñţ öŕ çĥåñĝéð ûñţîļ å þéŕšöñ öñ ţĥé ţéåɱ åþþŕöṽéš îţ. one two three four five]"
+    },
+    "assistant.memories.count": {
+        "message": "[{n, number} öƒ {max, number} one]"
+    },
+    "assistant.memories.empty": {
+        "message": "[Ŵŕîţé ŵĥåţ ţĥé åššîšţåñţ šĥöûļð ŕéɱéɱƀéŕ. one two three]"
+    },
+    "assistant.memories.tooLong": {
+        "message": "[Å ɱéɱöŕý çåñ ƀé åţ ɱöšţ {max, number} çĥåŕåçţéŕš. one two three]"
+    },
+    "assistant.memories.offline": {
+        "message": "[Çĥåñĝîñĝ ɱéɱöŕîéš ñééðš å çöññéçţîöñ. Ţŕý åĝåîñ ŵĥéñ ýöû'ŕé ƀåçķ öñļîñé. one two three four five]"
+    },
+    "assistant.memories.saveError": {
+        "message": "[Çöûļðñ'ţ šåṽé ţĥåţ ɱéɱöŕý. Þļéåšé ţŕý åĝåîñ. one two three]"
+    },
+    "assistant.memories.deleteError": {
+        "message": "[Çöûļðñ'ţ ðéļéţé ţĥåţ ɱéɱöŕý. Þļéåšé ţŕý åĝåîñ. one two three]"
+    },
+    "assistant.chat.writtenByAssistant": {
+        "message": "[Ŵŕîţţéñ ƀý ţĥé åššîšţåñţ one two three]"
+    },
+    "assistant.chat.placeholder": {
+        "message": "[Åšķ åƀöûţ ýöûŕ ƀûšîñéšš, öŕ åšķ ƒöŕ å çĥåñĝé one two three]"
+    },
+    "assistant.chat.placeholderRecord": {
+        "message": "[Åšķ åƀöûţ ţĥîš ŕéçöŕð one two]"
+    },
+    "assistant.chat.stopped": {
+        "message": "[Šţöþþéð. Ñöţĥîñĝ ŵåš çĥåñĝéð. one two three]"
+    },
+    "assistant.chat.roundLimit": {
+        "message": "[Ţĥîš ñééðéð ɱöŕé šţéþš ţĥåñ öñé åñšŵéŕ åļļöŵš. Ţŕý åšķîñĝ åƀöûţ öñé ţĥîñĝ åţ å ţîɱé. one two three four five six]"
+    },
+    "assistant.chat.spendLimit": {
+        "message": "[Ţĥé åššîšţåñţ ĥåš ŕéåçĥéð ţĥîš ɱöñţĥ'š šþéñðîñĝ ļîɱîţ ƒöŕ ţĥé ƀûšîñéšš. Îţ ŕéšéţš öñ {date}. one two three four five six]"
+    },
+    "assistant.chat.failed": {
+        "message": "[Ţĥé åššîšţåñţ çöûļðñ'ţ ƒîñîšĥ ţĥîš åñšŵéŕ. Þļéåšé ţŕý åĝåîñ. one two three four]"
+    },
+    "assistant.chat.connectionLost": {
+        "message": "[Ţĥé çöññéçţîöñ ðŕöþþéð ƀéƒöŕé ţĥé åñšŵéŕ ƒîñîšĥéð. Ŕéçöññéçţ ţö šéé ţĥé ŕéšţ. one two three four five]"
+    },
+    "assistant.chat.offline": {
+        "message": "[Ţĥé çĥåţ ñééðš å çöññéçţîöñ. Ţŕý åĝåîñ ŵĥéñ ýöû'ŕé ƀåçķ öñļîñé. one two three four]"
+    },
+    "assistant.chat.loadError": {
+        "message": "[Çöûļðñ'ţ öþéñ ţĥîš çöñṽéŕšåţîöñ. Þļéåšé ţŕý åĝåîñ. one two three four]"
+    },
+    "assistant.tools.clients": {
+        "message": "[çļîéñţš one]"
+    },
+    "assistant.tools.bookings": {
+        "message": "[ƀööķîñĝš one]"
+    },
+    "assistant.tools.openTimes": {
+        "message": "[öþéñ ţîɱéš one two]"
+    },
+    "assistant.tools.invoices": {
+        "message": "[îñṽöîçéš åñð þåýɱéñţš one two]"
+    },
+    "assistant.tools.catalog": {
+        "message": "[ţĥé çåţåļöĝ one two]"
+    },
+    "assistant.tools.threads": {
+        "message": "[ɱéššåĝéš one]"
+    },
+    "assistant.tools.visits": {
+        "message": "[ṽîšîţ ĥîšţöŕý one two]"
+    },
+    "assistant.tools.reports": {
+        "message": "[ŕéþöŕţš one]"
+    },
+    "assistant.tools.taxes": {
+        "message": "[šåļéš ţåẋ one]"
+    },
+    "assistant.tools.team": {
+        "message": "[ţĥé ţéåɱ'š šçĥéðûļéš one two]"
+    },
+    "assistant.tools.payouts": {
+        "message": "[þåýöûţš one]"
+    },
+    "assistant.tools.records": {
+        "message": "[ŕéçöŕðš one]"
+    },
+    "assistant.tools.reading": {
+        "message": "[Ļööķîñĝ åţ {subject}… one two]"
+    },
+    "assistant.tools.read": {
+        "message": "[Ļööķéð åţ {subject} one]"
+    },
+    "assistant.tools.readRefused": {
+        "message": "[Çöûļðñ'ţ ļööķ åţ {subject} one two]"
+    },
+    "assistant.tools.findingTools": {
+        "message": "[Ƒîñðîñĝ ţĥé ŕîĝĥţ ţööļš… one two]"
+    },
+    "assistant.tools.foundTools": {
+        "message": "[Ƒöûñð ţĥé ŕîĝĥţ ţööļš one two]"
+    },
+    "assistant.tools.openedRecord": {
+        "message": "[Öþéñéð å ŕéçöŕð one two]"
+    },
+    "assistant.tools.recordRefused": {
+        "message": "[Çöûļðñ'ţ öþéñ ţĥåţ ŕéçöŕð one two three]"
+    },
+    "assistant.tools.preparing": {
+        "message": "[Þŕéþåŕîñĝ å çĥåñĝé… one two]"
+    },
+    "assistant.tools.prepared": {
+        "message": "[Þŕéþåŕéð å çĥåñĝé ƒöŕ ýöû ţö åþþŕöṽé one two three]"
+    },
+    "assistant.tools.changeRefused": {
+        "message": "[Çöûļðñ'ţ þŕéþåŕé ţĥåţ çĥåñĝé one two three]"
+    },
+    "assistant.tools.notAllowed": {
+        "message": "[Ýöûŕ ŕöļé ðöéšñ'ţ åļļöŵ ţĥîš, šö ţĥé åššîšţåñţ çåñ'ţ ðö îţ ƒöŕ ýöû éîţĥéŕ. one two three four five]"
+    },
+    "assistant.tools.failed": {
+        "message": "[Ţĥîš šţéþ çöûļðñ'ţ ŕûñ. one two]"
+    },
+    "assistant.links.client": {
+        "message": "[Çļîéñţ one]"
+    },
+    "assistant.links.booking": {
+        "message": "[Ṽîšîţ one]"
+    },
+    "assistant.links.invoice": {
+        "message": "[Îñṽöîçé one]"
+    },
+    "assistant.links.payment": {
+        "message": "[Þåýɱéñţ one]"
+    },
+    "assistant.links.thread": {
+        "message": "[Ţéẋţš one]"
+    },
+    "assistant.suggestions.overdue": {
+        "message": "[Ŵĥîçĥ îñṽöîçéš åŕé öṽéŕðûé? one two three]"
+    },
+    "assistant.suggestions.tomorrow": {
+        "message": "[Ŵĥåţ'š öñ ţĥé šçĥéðûļé ţöɱöŕŕöŵ? one two three]"
+    },
+    "assistant.suggestions.lastWeek": {
+        "message": "[Ĥöŵ ðîð ļåšţ ŵééķ çöɱþåŕé ţö ţĥé ŵééķ ƀéƒöŕé? one two three]"
+    },
+    "assistant.suggestions.quiet": {
+        "message": "[Ŵĥîçĥ çļîéñţš ĥåṽéñ'ţ ƀééñ îñ ƒöŕ ţŵö ɱöñţĥš? one two three]"
+    },
+    "assistant.suggestions.clientLastVisit": {
+        "message": "[Ŵĥéñ ŵåš ţĥîš çļîéñţ ļåšţ îñ? one two three]"
+    },
+    "assistant.suggestions.clientOwes": {
+        "message": "[Đöéš ţĥîš çļîéñţ öŵé åñýţĥîñĝ? one two three]"
+    },
+    "assistant.suggestions.clientNext": {
+        "message": "[Ŵĥéñ îš ţĥîš çļîéñţ'š ñéẋţ ṽîšîţ? one two three]"
+    },
+    "assistant.suggestions.bookingBefore": {
+        "message": "[Ŵĥåţ šĥöûļð Î ķñöŵ ƀéƒöŕé ţĥîš ṽîšîţ? one two three]"
+    },
+    "assistant.suggestions.bookingHistory": {
+        "message": "[Ŵĥåţ ĥåþþéñéð åţ ţĥîš çļîéñţ'š ļåšţ ƒéŵ ṽîšîţš? one two three four]"
+    },
+    "assistant.suggestions.invoiceReminded": {
+        "message": "[Ĥåš ţĥîš îñṽöîçé ƀééñ ŕéɱîñðéð? one two three]"
+    },
+    "assistant.suggestions.invoicePaid": {
+        "message": "[Ŵĥåţ ĥåš ƀééñ þåîð öñ ţĥîš îñṽöîçé? one two three]"
+    },
+    "assistant.history.untitled": {
+        "message": "[Ñéŵ çöñṽéŕšåţîöñ one two]"
+    },
+    "assistant.history.loadError": {
+        "message": "[Çöûļðñ'ţ ļöåð þåšţ çöñṽéŕšåţîöñš. Þļéåšé ţŕý åĝåîñ. one two three four]"
+    },
+    "assistant.history.deleteError": {
+        "message": "[Çöûļðñ'ţ ðéļéţé ţĥåţ çöñṽéŕšåţîöñ. Þļéåšé ţŕý åĝåîñ. one two three four]"
+    },
+    "assistant.wrapUp.offline": {
+        "message": "[Ŵŕåþþîñĝ ûþ ñééðš å çöññéçţîöñ. Ţŕý åĝåîñ ŵĥéñ ýöû'ŕé ƀåçķ öñļîñé. one two three four five]"
+    },
+    "assistant.wrapUp.failed": {
+        "message": "[Çöûļðñ'ţ þŕéþåŕé ţĥé ŵŕåþ-ûþ. Þļéåšé ţŕý åĝåîñ. one two three]"
     }
 }

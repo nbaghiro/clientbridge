@@ -183,6 +183,24 @@ interface Strings {
         readonly ownPay: string;
         readonly fileTypeUnsupported: string;
         readonly fileTooLarge: string;
+        readonly assistantOff: string;
+        readonly assistantUnavailable: string;
+        readonly assistantLimit: string;
+        readonly assistantTurns: string;
+        readonly turnBusy: string;
+        readonly conversationNotFound: string;
+        readonly proposalStale: string;
+        readonly proposalBusy: string;
+        readonly proposalNotFound: string;
+        readonly snoozeOutOfRange: string;
+        readonly memoryLimit: string;
+        readonly memoryTooLong: string;
+        readonly visitNotCheckedIn: string;
+        readonly wrapUpUnknownItem: string;
+        readonly wrapUpNoOpenTime: string;
+        readonly wrapUpEmpty: string;
+        readonly disputeClosed: string;
+        readonly disputePastDue: string;
     };
     readonly previews: {
         readonly title: string;
@@ -5422,6 +5440,154 @@ interface Strings {
         readonly acknowledgementSaved: string;
         readonly acknowledgementStale: string;
         readonly acknowledgementError: string;
+    };
+    readonly proposals: {
+        readonly writtenByAssistant: string;
+        readonly aClient: string;
+        readonly aTeamMember: string;
+        readonly review: string;
+        readonly answer: string;
+        readonly approve: string;
+        readonly approveSelected: (n: number) => string;
+        readonly approvedMany: (n: number) => string;
+        readonly approvedSome: (sent: number, failed: number) => string;
+        readonly actionError: string;
+        readonly offline: string;
+        readonly stepFailed: string;
+        readonly recordLine: (n: number) => string;
+        readonly approvedBy: (name: string, date: string) => string;
+        readonly snoozedUntil: (when: string) => string;
+        readonly snoozeTomorrow: (when: string) => string;
+        readonly snoozeNextWeek: (when: string) => string;
+        readonly statusApproved: string;
+        readonly statusDismissed: string;
+        readonly statusFailed: string;
+        readonly statusStale: string;
+        readonly chatTitle: string;
+        readonly replyTitle: (client: string) => string;
+        readonly replyReason: (client: string, when: string) => string;
+        readonly questionTitle: (client: string) => string;
+        readonly questionReason: (client: string) => string;
+        readonly followUpTitle: (n: number) => string;
+        readonly followUpDetail: (client: string, amount: string, days: number) => string;
+        readonly followUpReason: (
+            n: number,
+            days: number,
+            amount: string,
+            notified: string,
+        ) => string;
+        readonly followUpReasonNoNotice: (n: number, days: number, amount: string) => string;
+        readonly evidenceTitle: (client: string) => string;
+        readonly evidenceDetail: (amount: string, due: string) => string;
+        readonly evidenceReason: (client: string, amount: string, due: string) => string;
+        readonly evidenceReasonNoDate: (client: string, amount: string) => string;
+        readonly sources: {
+            readonly texts: string;
+            readonly invoice: (n: number) => string;
+            readonly dispute: string;
+            readonly visit: string;
+        };
+        readonly step: {
+            readonly text: (client: string) => string;
+            readonly remind: string;
+            readonly evidence: string;
+            readonly rememberBusiness: string;
+            readonly rememberPersonal: string;
+            readonly visitNote: string;
+            readonly note: string;
+            readonly addon: (item: string, quantity: number) => string;
+            readonly someItem: string;
+            readonly book: (client: string, when: string) => string;
+            readonly bookSoon: (client: string) => string;
+            readonly move: (when: string) => string;
+            readonly cancel: string;
+            readonly changeVisit: string;
+            readonly other: string;
+        };
+    };
+    readonly assistant: {
+        readonly settings: {
+            readonly spend: (spent: string, limit: string) => string;
+            readonly spendResets: (date: string) => string;
+            readonly spendError: string;
+            readonly saveError: string;
+            readonly aboutSent: string;
+            readonly aboutWhere: string;
+            readonly aboutKept: string;
+            readonly aboutApproval: string;
+        };
+        readonly memories: {
+            readonly count: (n: number, max: number) => string;
+            readonly empty: string;
+            readonly tooLong: (max: number) => string;
+            readonly offline: string;
+            readonly saveError: string;
+            readonly deleteError: string;
+        };
+        readonly chat: {
+            readonly writtenByAssistant: string;
+            readonly placeholder: string;
+            readonly placeholderRecord: string;
+            readonly stopped: string;
+            readonly roundLimit: string;
+            readonly spendLimit: (date: string) => string;
+            readonly failed: string;
+            readonly connectionLost: string;
+            readonly offline: string;
+            readonly loadError: string;
+        };
+        readonly tools: {
+            readonly clients: string;
+            readonly bookings: string;
+            readonly openTimes: string;
+            readonly invoices: string;
+            readonly catalog: string;
+            readonly threads: string;
+            readonly visits: string;
+            readonly reports: string;
+            readonly taxes: string;
+            readonly team: string;
+            readonly payouts: string;
+            readonly records: string;
+            readonly reading: (subject: string) => string;
+            readonly read: (subject: string) => string;
+            readonly readRefused: (subject: string) => string;
+            readonly findingTools: string;
+            readonly foundTools: string;
+            readonly openedRecord: string;
+            readonly recordRefused: string;
+            readonly preparing: string;
+            readonly prepared: string;
+            readonly changeRefused: string;
+            readonly notAllowed: string;
+            readonly failed: string;
+        };
+        readonly links: {
+            readonly client: string;
+            readonly booking: string;
+            readonly invoice: string;
+            readonly payment: string;
+            readonly thread: string;
+        } & Labels;
+        readonly suggestions: {
+            readonly overdue: string;
+            readonly tomorrow: string;
+            readonly lastWeek: string;
+            readonly quiet: string;
+            readonly clientLastVisit: string;
+            readonly clientOwes: string;
+            readonly clientNext: string;
+            readonly bookingBefore: string;
+            readonly bookingHistory: string;
+            readonly invoiceReminded: string;
+            readonly invoicePaid: string;
+        } & Labels;
+        readonly history: {
+            readonly untitled: string;
+            readonly loadError: string;
+            readonly deleteError: string;
+        } & Labels;
+        readonly wrapUp: { readonly offline: string; readonly failed: string } & Labels;
     };
 }
 

@@ -3,10 +3,15 @@ import { describe, expect, it } from "vitest";
 import { formatMonthDay, parseTimestamp, relativeDayTime } from "../datetime";
 import { formatList, formatParts } from "../format";
 import { strings } from "../strings";
+import { type Proposal, type ProposalRow, buildProposal } from "./proposals";
 import {
     arrivalWords,
     buildAgenda,
+    coveredSubjects,
     disputeAttention,
+    ownerAttention,
+    proposalAttention,
+    staffAttention,
     firstRunLayout,
     greeting,
     requestAttention,
@@ -195,6 +200,7 @@ describe("requestAttention", () => {
             act: "open",
             target: "booking",
             refId: "bk_1",
+            proposalId: null,
         });
     });
 
@@ -346,6 +352,7 @@ describe("disputes on Today", () => {
                 act: "open",
                 target: "disputes",
                 refId: "pay_d",
+                proposalId: null,
             },
             expect.objectContaining({
                 title: a.inquiryTitle,
@@ -353,5 +360,134 @@ describe("disputes on Today", () => {
                 refId: "pay_i",
             }),
         ]);
+    });
+});
+
+describe("prepared work on Today", () => {
+    const now = new Date("2026-10-13T17:00:00Z");
+    const prepared = (over: Partial<ProposalRow>): Proposal =>
+        buildProposal(
+            {
+                id: "prp_1",
+                subject_type: "thread",
+                subject_id: "th_ann",
+                status: "open",
+                steps: JSON.stringify([
+                    { route: "POST /v1/messages", body: { client_id: "cl_ann", body: "Hi Ann" } },
+                ]),
+                snoozed_until: null,
+                decided_by: null,
+                decided_by_name: null,
+                created_at: "2026-10-13T16:00:00Z",
+                updated_at: "2026-10-13T16:00:00Z",
+                subject_found: "th_ann",
+                client_id: "cl_ann",
+                client_name: "Ann Lee",
+                invoice_number: null,
+                invoice_due_at: null,
+                overdue_notified_at: null,
+                invoice_owed_cents: 0,
+                invoice_currency: null,
+                payment_cents: null,
+                payment_currency: null,
+                dispute_respond_by: null,
+                subject_updated_at: null,
+                last_message_at: "2026-10-13T15:00:00Z",
+                last_inbound_at: "2026-10-13T15:00:00Z",
+                last_inbound_body: "Saturday?",
+                ...over,
+            },
+            { clients: new Map(), items: new Map() },
+            now,
+            ZONE,
+        );
+    const reply = prepared({});
+    const followUp = prepared({
+        id: "prp_inv",
+        subject_type: "invoice",
+        subject_id: "inv_1",
+        subject_found: "inv_1",
+        steps: JSON.stringify([{ route: "POST /v1/invoices/inv_1/remind", body: {} }]),
+        invoice_number: 1003,
+        invoice_due_at: "2026-10-02T07:00:00Z",
+        invoice_owed_cents: 12000,
+        subject_updated_at: "2026-10-03T00:00:00Z",
+    });
+
+    it("says what was prepared and opens its review, keeping the record it's about", () => {
+        expect(proposalAttention([reply, followUp])).toEqual([
+            {
+                key: "prp-prp_1",
+                intent: "accent",
+                icon: "sparkle",
+                title: reply.title,
+                detail: "Hi Ann",
+                action: strings.proposals.review,
+                act: "open",
+                target: "inbox",
+                refId: "th_ann",
+                proposalId: "prp_1",
+            },
+            expect.objectContaining({
+                intent: "warning",
+                target: "invoice",
+                refId: "inv_1",
+                proposalId: "prp_inv",
+            }),
+        ]);
+    });
+
+    const invoice = (id: string) => ({
+        id,
+        status: "overdue",
+        number: 1003,
+        client_name: "Ann Lee",
+        balance_cents: 12000,
+        total_cents: 12000,
+        due_at: "2026-10-02T07:00:00Z",
+    });
+    const thread = (id: string, client: string) => ({
+        id,
+        client_id: client,
+        client_name: client,
+        unread_count: 1,
+        last_message_at: null,
+        status: "open",
+        last_body: null,
+    });
+    const input = (covered: ReadonlySet<string>) =>
+        ({
+            covered,
+            agenda: [],
+            invoices: [invoice("inv_1"), invoice("inv_2")],
+            threads: [thread("th_ann", "Ann Lee"), thread("th_bo", "Bo Diaz")],
+            items: [],
+            pendingEarnings: { count: 0, cents: 0 },
+            filingDue: null,
+            filingCents: 0,
+            now,
+            zone: ZONE,
+        }) as unknown as Parameters<typeof ownerAttention>[0];
+
+    it("replaces Today's own item for the same invoice and thread, so nothing shows twice", () => {
+        const before = ownerAttention(input(new Set()));
+        expect(before.map((a) => a.key)).toEqual(["inv-inv_1", "inv-inv_2", "unread"]);
+        const after = ownerAttention(input(coveredSubjects([reply, followUp])));
+        expect(after.map((a) => a.key)).toEqual(["inv-inv_2", "unread"]);
+        expect(after[1]?.title).toBe(strings.today.attention.unreadTitle(1));
+        expect(after[1]?.detail).toBe(strings.today.attention.unreadDetail("Bo"));
+        const all = ownerAttention(
+            input(coveredSubjects([reply, prepared({ id: "p2", subject_id: "th_bo" })])),
+        );
+        expect(all.map((a) => a.key)).toEqual(["inv-inv_1", "inv-inv_2"]);
+    });
+
+    it("leaves a staff member's unread thread to its prepared reply", () => {
+        const agenda = [{ clientId: "Ann Lee" }] as unknown as Parameters<typeof staffAttention>[0];
+        const threads = [thread("th_ann", "Ann Lee")] as unknown as Parameters<
+            typeof staffAttention
+        >[1];
+        expect(staffAttention(agenda, threads, new Set())).toHaveLength(1);
+        expect(staffAttention(agenda, threads, coveredSubjects([reply]))).toEqual([]);
     });
 });

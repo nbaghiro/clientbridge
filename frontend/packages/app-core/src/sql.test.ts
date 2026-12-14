@@ -3889,6 +3889,128 @@ describe("app-core SQL against the replica schema", () => {
     });
 });
 
+describe("assistant queries", () => {
+    const STEPS = JSON.stringify([{ route: "POST /v1/messages", body: {}, result: null }]);
+
+    it("reads each playbook proposal with its subject's facts, and leaves out the chat's", () => {
+        insert("users", [{ id: "us_owner", name: "Hannah" }]);
+        scoped("proposals", [
+            {
+                id: "prp_reply",
+                subject_type: "thread",
+                subject_id: "th_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-26T10:45:00Z",
+            },
+            {
+                id: "prp_follow",
+                subject_type: "invoice",
+                subject_id: "inv_1",
+                status: "approved",
+                decided_by: "us_owner",
+                steps: STEPS,
+                created_at: "2026-06-27T09:00:00Z",
+            },
+            {
+                id: "prp_chat",
+                subject_type: "client",
+                subject_id: "cl_ann",
+                conversation_id: "cnv_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-27T09:00:00Z",
+            },
+        ]);
+        expect(
+            pick(
+                run("PROPOSALS_SQL"),
+                "id",
+                "subject_found",
+                "client_name",
+                "last_message_at",
+                "last_inbound_body",
+                "invoice_number",
+                "invoice_owed_cents",
+                "decided_by_name",
+            ),
+        ).toEqual([
+            {
+                id: "prp_reply",
+                subject_found: "th_1",
+                client_name: "Ann",
+                last_message_at: "2026-06-26T11:00:00Z",
+                last_inbound_body: "See you soon",
+                invoice_number: null,
+                invoice_owed_cents: 0,
+                decided_by_name: null,
+            },
+            {
+                id: "prp_follow",
+                subject_found: "inv_1",
+                client_name: "Ann",
+                last_message_at: null,
+                last_inbound_body: null,
+                invoice_number: 7,
+                invoice_owed_cents: 6200,
+                decided_by_name: "Hannah",
+            },
+        ]);
+    });
+
+    it("marks a proposal whose subject is gone", () => {
+        scoped("proposals", [
+            {
+                id: "prp_gone",
+                subject_type: "payment",
+                subject_id: "pay_gone",
+                status: "open",
+                steps: STEPS,
+            },
+        ]);
+        expect(pick(run("PROPOSALS_SQL"), "id", "subject_found", "client_id")).toEqual([
+            { id: "prp_gone", subject_found: null, client_id: null },
+        ]);
+    });
+
+    it("names the clients and catalog items a step refers to", () => {
+        const names = run("STEP_NAMES_SQL");
+        expect(names).toContainEqual({ kind: "client", id: "cl_ann", name: "Ann" });
+        expect(names).toContainEqual({ kind: "item", id: "it_cut", name: "Cut" });
+    });
+
+    it("reads whether the owner turned the assistant on", () => {
+        expect(run("ASSISTANT_SQL")).toEqual([{ id: BIZ, assistant_enabled: null }]);
+        db.run("UPDATE businesses SET assistant_enabled = 1");
+        expect(run("ASSISTANT_SQL")).toEqual([{ id: BIZ, assistant_enabled: 1 }]);
+    });
+
+    it("lists business and personal memories, and no record's notes", () => {
+        scoped("notes", [
+            { id: "nt_biz", parent_type: "business", parent_id: BIZ, body: "No Sundays" },
+            { id: "nt_me", parent_type: "user", parent_id: "us_owner", body: "Keep it short" },
+        ]);
+        expect(pick(run("MEMORIES_SQL"), "id", "parent_type", "body")).toEqual([
+            { id: "nt_biz", parent_type: "business", body: "No Sundays" },
+            { id: "nt_me", parent_type: "user", body: "Keep it short" },
+        ]);
+    });
+
+    it("reads a visit's check-in and its member for wrap-up", () => {
+        db.run("UPDATE bookings SET checked_in_at = '2026-07-10T09:05:00Z' WHERE id = 'bk_4'");
+        expect(run("WRAP_UP_VISIT_SQL", ["bk_4"])).toEqual([
+            {
+                id: "bk_4",
+                staff_id: "st_owner",
+                checked_in_at: "2026-07-10T09:05:00Z",
+                status: "confirmed",
+            },
+        ]);
+        db.run("UPDATE bookings SET deleted_at = '2026-07-10T10:00:00Z' WHERE id = 'bk_4'");
+        expect(run("WRAP_UP_VISIT_SQL", ["bk_4"])).toEqual([]);
+    });
+});
+
 it("runs every exported query in this file", ({ task }) => {
     const tests = task.file.tasks.flatMap((t) => (t.type === "suite" ? t.tasks : [t]));
     if (tests.some((test) => test.mode !== "run")) return; // a filtered run skips the check
