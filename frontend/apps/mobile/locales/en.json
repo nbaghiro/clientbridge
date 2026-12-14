@@ -5,7 +5,9 @@
         "NSBluetoothAlwaysUsageDescription": "This app uses Bluetooth to connect to supported card readers.",
         "NSBluetoothPeripheralUsageDescription": "Bluetooth access is required in order to connect to supported bluetooth card readers.",
         "NSLocalNetworkUsageDescription": "This app uses the local WiFi network to connect to supported card readers.",
-        "NSLocationWhenInUseUsageDescription": "Location access is required in order to accept payments."
+        "NSLocationWhenInUseUsageDescription": "Location access is required in order to accept payments.",
+        "NSMicrophoneUsageDescription": "Clientbridge uses the microphone when you wrap up a visit by voice.",
+        "NSSpeechRecognitionUsageDescription": "Clientbridge turns what you say into text when you wrap up a visit by voice. Only the text is sent to Clientbridge."
     },
     "android": {
         "app_name": "Clientbridge"

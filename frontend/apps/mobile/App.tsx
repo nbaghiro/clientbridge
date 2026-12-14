@@ -31,7 +31,9 @@ import {
     useTabletLayout,
 } from "@clientbridge/ui";
 
+import { AssistantScreen } from "./src/components/Assistant";
 import { RecordPaper } from "./src/components/DocumentPreview";
+import { ProposalHost } from "./src/components/Proposals";
 import { StripeAppProvider } from "./src/components/Stripe";
 import { Splash, revealApp } from "./src/components/Splash";
 import { ShellBanners, TabBar } from "./src/components/TabBar";
@@ -272,6 +274,11 @@ function AuthedApp({ onSignOut }: { onSignOut: () => void }) {
                                     component={SearchScreen}
                                     layout={framed}
                                 />
+                                <RootStack.Screen
+                                    name="Assistant"
+                                    component={AssistantScreen}
+                                    layout={framed}
+                                />
                                 <RootStack.Group
                                     screenLayout={framed}
                                     screenOptions={{
@@ -391,6 +398,7 @@ function AuthedApp({ onSignOut }: { onSignOut: () => void }) {
                                 </RootStack.Group>
                             </RootStack.Navigator>
                             <TaskHost />
+                            <ProposalHost />
                         </NavigationContainer>
                         <SendReviewHost document={(d) => <RecordPaper {...d} />} />
                     </>

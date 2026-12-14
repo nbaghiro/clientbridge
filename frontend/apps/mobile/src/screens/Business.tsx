@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Button, confirm, Loading, Notice, Panel, Select, TextField } from "@clientbridge/ui";
 
+import { AssistantSettings } from "../components/Assistant";
 import { KeyboardRoom } from "../components/KeyboardRoom";
 import { api } from "../lib/api";
 import { pageUrl } from "../lib/config";
@@ -132,6 +133,7 @@ export function Business({ footer }: { footer?: ReactNode }) {
                         {form.busy ? strings.common.saving : strings.business.saveDetails}
                     </Button>
                 </View>
+                <AssistantSettings />
                 {footer}
             </ScrollView>
         </KeyboardRoom>

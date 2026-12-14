@@ -5638,7 +5638,20 @@ interface Strings {
             readonly history: string;
             readonly memories: string;
         } & Labels;
-        readonly wrapUp: { readonly offline: string; readonly failed: string } & Labels;
+        readonly wrapUp: {
+            readonly offline: string;
+            readonly failed: string;
+            readonly title: string;
+            readonly hint: string;
+            readonly transcript: string;
+            readonly record: string;
+            readonly stopRecording: string;
+            readonly listening: string;
+            readonly prepare: string;
+            readonly startOver: string;
+            readonly micDenied: string;
+            readonly unavailable: string;
+        } & Labels;
     };
 }
 

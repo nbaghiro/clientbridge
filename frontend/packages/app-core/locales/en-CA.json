@@ -16978,5 +16978,35 @@
     },
     "assistant.wrapUp.failed": {
         "message": "Couldn't prepare the wrap-up. Please try again."
+    },
+    "assistant.wrapUp.title": {
+        "message": "Wrap up by voice"
+    },
+    "assistant.wrapUp.hint": {
+        "message": "Say what you did, what was used and when the client should come back. You can correct the text before the assistant prepares the visit's note, add-ons, next booking and text."
+    },
+    "assistant.wrapUp.transcript": {
+        "message": "What happened at the visit"
+    },
+    "assistant.wrapUp.record": {
+        "message": "Record"
+    },
+    "assistant.wrapUp.stopRecording": {
+        "message": "Stop recording"
+    },
+    "assistant.wrapUp.listening": {
+        "message": "Listening…"
+    },
+    "assistant.wrapUp.prepare": {
+        "message": "Prepare"
+    },
+    "assistant.wrapUp.startOver": {
+        "message": "Start over"
+    },
+    "assistant.wrapUp.micDenied": {
+        "message": "Microphone access is off for Clientbridge. Turn it on in Settings, or type what happened."
+    },
+    "assistant.wrapUp.unavailable": {
+        "message": "Voice isn't available on this phone right now. Type what happened instead."
     }
 }

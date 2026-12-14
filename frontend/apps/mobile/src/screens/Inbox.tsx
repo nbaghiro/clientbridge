@@ -44,6 +44,7 @@ import { FlatList, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { KeyboardRoom } from "../components/KeyboardRoom";
 import { Loaded } from "../components/Loaded";
+import { SuggestedReply } from "../components/Proposals";
 import { SplitView } from "../components/SplitView";
 import { api } from "../lib/api";
 import { useRole } from "../lib/auth";
@@ -370,6 +371,9 @@ function ThreadView({
                 ))}
             </ScrollView>
             <View style={styles.composer}>
+                {composer.smsBlocked ? null : (
+                    <SuggestedReply threadId={thread.id} onUse={composer.setBody} />
+                )}
                 {composer.smsBlocked ? null : (
                     <Choice
                         label={s.quickReplies}

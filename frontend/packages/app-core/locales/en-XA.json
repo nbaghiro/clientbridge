@@ -15754,5 +15754,35 @@
     },
     "assistant.wrapUp.failed": {
         "message": "[Çöûļðñ'ţ þŕéþåŕé ţĥé ŵŕåþ-ûþ. Þļéåšé ţŕý åĝåîñ. one two three]"
+    },
+    "assistant.wrapUp.title": {
+        "message": "[Ŵŕåþ ûþ ƀý ṽöîçé one two]"
+    },
+    "assistant.wrapUp.hint": {
+        "message": "[Šåý ŵĥåţ ýöû ðîð, ŵĥåţ ŵåš ûšéð åñð ŵĥéñ ţĥé çļîéñţ šĥöûļð çöɱé ƀåçķ. Ýöû çåñ çöŕŕéçţ ţĥé ţéẋţ ƀéƒöŕé ţĥé åššîšţåñţ þŕéþåŕéš ţĥé ṽîšîţ'š ñöţé, åðð-öñš, ñéẋţ ƀööķîñĝ åñð ţéẋţ. one two three four five six seven eight nine ten]"
+    },
+    "assistant.wrapUp.transcript": {
+        "message": "[Ŵĥåţ ĥåþþéñéð åţ ţĥé ṽîšîţ one two three]"
+    },
+    "assistant.wrapUp.record": {
+        "message": "[Ŕéçöŕð one]"
+    },
+    "assistant.wrapUp.stopRecording": {
+        "message": "[Šţöþ ŕéçöŕðîñĝ one two]"
+    },
+    "assistant.wrapUp.listening": {
+        "message": "[Ļîšţéñîñĝ… one two]"
+    },
+    "assistant.wrapUp.prepare": {
+        "message": "[Þŕéþåŕé one]"
+    },
+    "assistant.wrapUp.startOver": {
+        "message": "[Šţåŕţ öṽéŕ one two]"
+    },
+    "assistant.wrapUp.micDenied": {
+        "message": "[Ṁîçŕöþĥöñé åççéšš îš öƒƒ ƒöŕ Çļîéñţƀŕîðĝé. Ţûŕñ îţ öñ îñ Šéţţîñĝš, öŕ ţýþé ŵĥåţ ĥåþþéñéð. one two three four five six]"
+    },
+    "assistant.wrapUp.unavailable": {
+        "message": "[Ṽöîçé îšñ'ţ åṽåîļåƀļé öñ ţĥîš þĥöñé ŕîĝĥţ ñöŵ. Ţýþé ŵĥåţ ĥåþþéñéð îñšţéåð. one two three four five]"
     }
 }
