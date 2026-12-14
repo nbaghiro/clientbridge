@@ -326,10 +326,11 @@ test("AI-E2E-16 Stop during a slow answer ends the turn and changes nothing", as
     const chat = await askFromPalette(page, `Summarise this month for me? ${token}`);
     const stop = chat.getByRole("button", { name: a.chat.stop, exact: true });
     await expect(stop).toBeVisible();
+    // Stop once the model is answering, since a Stop before that ends the turn before it asks
+    await faultsTaken(token);
     await stop.click();
     await expect(chat.getByText(a.chat.stopped, { exact: true })).toBeVisible({ timeout: 90_000 });
     await turnEnded(chat);
-    await faultsTaken(token);
     const [conversation] = await conversationsOf(business.id, business.ownerUserId);
     expect(conversation?.status).toBe("stopped");
     expect((await proposalsOf(business.id)).filter((row) => row.conversation_id)).toEqual([]);

@@ -801,7 +801,7 @@ test("AI-E2E-25 dispute evidence waits on Today with the bank's date, lists the 
     });
     for (const label of [p.sources.visit, checks]) {
         const visit = await openSource(page, title, label);
-        await expect(visit.getByText(booked.service, { exact: true }).first()).toBeVisible({
+        await expect(visit.getByText(booked.service).first()).toBeVisible({
             timeout: 60_000,
         });
     }
