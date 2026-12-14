@@ -111,13 +111,16 @@ onFlowComplete:
       timeout: 30000
 - tapOn: ${output.pattern(output.draftText)}
 - eraseText: 600
-# erasing stops where the tap left the cursor, so what is left of the draft is tapped and erased too
+# erasing stops where the tap left the cursor, so what is left is tapped again with the keyboard put away
 - evalScript: ${output.draftTail = ".*" + output.pattern(output.draftText.slice(-12))}
 - repeat:
       while:
           visible: ${output.draftTail}
       times: 5
       commands:
+          - tapOn:
+                text: "Reply prepared for Cora Lindqvist"
+                index: 0
           - tapOn: ${output.draftTail}
           - eraseText: 600
 - assertNotVisible: ${output.draftTail}

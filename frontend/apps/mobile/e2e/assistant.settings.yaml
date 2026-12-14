@@ -124,6 +124,8 @@ onFlowComplete:
 - assertTrue: ${output.state.memories[0].parent_type === "business" && output.state.memories[0].parent_id === output.ai.business && output.state.memories[0].body === "We do not book on Sundays."}
 
 # turned on, Search offers the Ask row
+# Business sits under Setup, which is its own screen above the tabs
+- tapOn: "Back|Go back|Navigate up"
 - tapOn: "Back|Go back|Navigate up"
 - tapOn: "Today"
 - tapOn: "Search"
@@ -203,6 +205,8 @@ onFlowComplete:
       file: helpers/assistant-state.js
       env:
           UNTIL: "output.state.business.assistant_enabled === false"
+# Business sits under Setup, which is its own screen above the tabs
+- tapOn: "Back|Go back|Navigate up"
 - tapOn: "Back|Go back|Navigate up"
 - tapOn: "Today"
 - tapOn: "Search"

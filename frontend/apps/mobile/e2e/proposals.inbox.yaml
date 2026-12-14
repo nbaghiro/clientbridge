@@ -49,7 +49,6 @@ onFlowComplete:
       visible: "Suggested reply"
       timeout: 60000
 - assertVisible: ${output.pattern(output.text)}
-- assertVisible: "Is there parking near you\\?"
 - takeScreenshot: inbox-suggested
 - tapOn: "Use reply"
 # the composer's count shows it holds the whole draft
@@ -66,6 +65,8 @@ onFlowComplete:
 - extendedWaitUntil:
       visible: ${output.pattern(output.text) + " .+"}
       timeout: 60000
+# on a short screen the suggestion leaves no room for the thread, so its text is checked once it's gone
+- assertVisible: "Is there parking near you\\?"
 - takeScreenshot: inbox-sent
 
 # the changed draft went out once, the draft alone never did, and sending by hand expired the proposal

@@ -68,7 +68,10 @@ onFlowComplete:
       timeout: 30000
 - assertVisible: "Aurelie Fenwick texted .* and hasn.t had a reply yet\\."
 - assertVisible: ${output.pattern(output.text)}
-- assertVisible: ".*Texts with the client.*"
+- scrollUntilVisible:
+      element: ".*Texts with the client.*"
+      direction: DOWN
+      timeout: 15000
 - takeScreenshot: prepared-review
 - tapOn: "Approve"
 - extendedWaitUntil:

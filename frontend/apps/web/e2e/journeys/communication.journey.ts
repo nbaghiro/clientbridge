@@ -517,13 +517,15 @@ test("AI-E2E-19 a reply approved on the web shows on a second device, and the cl
             timeout: 60_000,
         });
         await expect(pending.getByRole("button", { name: p.approve, exact: true })).toBeDisabled();
+        // the stand-in can word the second draft as the first, which was already sent once
+        const sentBefore = await sentMessages(client.id, draftOf(next));
         const refused = await page.request.post(`${apiBase()}/v1/proposals/${next.id}/approve`, {
             data: { edits: [] },
             headers: headers(page),
         });
         expect([404, 409]).toContain(refused.status());
         expect(await refused.json()).toMatchObject({ error: "proposal_stale" });
-        expect(await sentMessages(client.id, draftOf(next))).toBe(0);
+        expect(await sentMessages(client.id, draftOf(next))).toBe(sentBefore);
         await runPlaybooks(business.id, thread);
         expect(
             (await proposalsAbout(thread)).filter(

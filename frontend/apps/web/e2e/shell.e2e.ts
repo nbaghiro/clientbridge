@@ -1126,6 +1126,8 @@ test("owner: the assistant's review drawer, chat with a change card and settings
         await expect(
             page.getByRole("switch", { name: strings.assistant.settings.switchLabel }),
         ).toBeVisible({ timeout: 60_000 });
+        // the panel sits below the profile and brand forms, so tabbing starts from its heading
+        await page.locator("#assistant").getByRole("heading").first().click();
         await record("assistant settings", "#assistant");
     });
 

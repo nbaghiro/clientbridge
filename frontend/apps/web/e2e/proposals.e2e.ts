@@ -5,7 +5,7 @@ import {
     formatWeekdayTime,
     strings,
 } from "@clientbridge/app-core/public";
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import {
     ANY,
     apiUrl,
@@ -469,10 +469,12 @@ test("AI-E2E-21 Today counts prepared work, and each review says why and opens t
     await expect(reply.getByRole("button", { name: p.sources.texts, exact: true })).toBeVisible();
     await reply.getByRole("button", { name: client.name, exact: true }).click();
     await expect(reply).toHaveCount(0);
-    await expect(page.getByRole("complementary", { name: client.name, exact: true })).toBeVisible({
+    // a record source opens over Today rather than leaving it
+    await expect(page.getByRole("dialog", { name: client.name, exact: true })).toBeVisible({
         timeout: 60_000,
     });
-    await expect(page).toHaveURL(/\/clients$/);
+    await expect(page).toHaveURL(/\/today$/);
+    await page.keyboard.press("Escape");
 
     const owed = formatMoney(1000, CAD);
     const followUp = await reviewFromToday(page, p.followUpTitle(invoice.number));
@@ -496,7 +498,7 @@ test("AI-E2E-21 Today counts prepared work, and each review says why and opens t
     await expect(
         page.getByRole("dialog").getByText(invoice.client.name, { exact: true }).first(),
     ).toBeVisible({ timeout: 60_000 });
-    await expect(page).toHaveURL(/\/payments\/invoices$/);
+    await expect(page).toHaveURL(/\/today$/);
 });
 
 test("AI-E2E-22 Use reply fills the composer, the edited text is sent once, and a thank-you gets no suggestion", async ({
@@ -706,22 +708,30 @@ test("AI-E2E-24 a client's, an invoice's and a visit's records list their prepar
 });
 
 /** Opens a review's source and waits for the app to land on that record's link. */
+/** Opens a source from the review drawer: a page by its address, or a record over Today. */
 async function openSource(
     page: Page,
     title: string,
     label: string,
-    landing: { path: string; open: string; segment?: string },
-): Promise<void> {
+    landing?: { path: string; open: string; segment?: string },
+): Promise<Locator> {
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     const drawer = await reviewFromToday(page, title);
-    const opened = page.waitForURL(
-        (url) =>
-            url.pathname === landing.path &&
-            url.searchParams.get("open") === landing.open &&
-            (landing.segment === undefined || url.searchParams.get("segment") === landing.segment),
-    );
+    const opened =
+        landing === undefined
+            ? Promise.resolve()
+            : page.waitForURL(
+                  (url) =>
+                      url.pathname === landing.path &&
+                      url.searchParams.get("open") === landing.open &&
+                      (landing.segment === undefined ||
+                          url.searchParams.get("segment") === landing.segment),
+              );
     await drawer.getByRole("button", { name: label, exact: true }).click();
     await opened;
     await expect(drawer).toHaveCount(0);
+    return page.getByRole("dialog");
 }
 
 test("AI-E2E-25 dispute evidence waits on Today with the bank's date, lists the visit, check-in and check-out, agreement, texts and receipt, each opening its record, for owners and admins only", async ({
@@ -790,8 +800,8 @@ test("AI-E2E-25 dispute evidence waits on Today with the bank's date, lists the 
         open: payment,
     });
     for (const label of [p.sources.visit, checks]) {
-        await openSource(page, title, label, { path: "/schedule", open: booked.bookingId });
-        await expect(page.getByText(booked.service, { exact: true }).first()).toBeVisible({
+        const visit = await openSource(page, title, label);
+        await expect(visit.getByText(booked.service, { exact: true }).first()).toBeVisible({
             timeout: 60_000,
         });
     }
@@ -813,17 +823,15 @@ test("AI-E2E-25 dispute evidence waits on Today with the bank's date, lists the 
     await expect(
         page.getByText("Thanks, the coat looks great!", { exact: true }).first(),
     ).toBeVisible();
-    await openSource(page, title, p.sources.receipt(invoice.number), {
-        path: "/payments/invoices",
-        open: invoice.id,
-    });
-    await expect(
-        page.getByRole("dialog").getByText(client.name, { exact: true }).first(),
-    ).toBeVisible({ timeout: 60_000 });
-    await openSource(page, title, client.name, { path: "/clients", open: client.id });
-    await expect(page.getByRole("complementary", { name: client.name, exact: true })).toBeVisible({
+    const receipt = await openSource(page, title, p.sources.receipt(invoice.number));
+    await expect(receipt.getByText(client.name, { exact: true }).first()).toBeVisible({
         timeout: 60_000,
     });
+    await openSource(page, title, client.name);
+    await expect(page.getByRole("dialog", { name: client.name, exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
+    await page.keyboard.press("Escape");
 
     const admin = await joinMember(page, browser, request, "admin");
     try {
