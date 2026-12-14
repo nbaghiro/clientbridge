@@ -1,7 +1,12 @@
 import { clippedText, englishCopy } from "@clientbridge/config/e2e/pseudo";
 import { expect, test } from "@playwright/test";
 
-import { assistantBusiness, runPlaybooks } from "./support/assistant";
+import { randomUUID } from "node:crypto";
+import { strings } from "@clientbridge/app-core/public";
+import { demoPerson } from "@clientbridge/config/e2e/demo";
+import { apiUrl, assistantFor, runPlaybooks, writeHeaders } from "./support/assistant";
+import { newAccount } from "./support/auth";
+import { signUp } from "./support/business";
 import { clientTexts, draftOf, newClient, prepared } from "./support/proposals";
 import { clientMessageCopy } from "./support/pseudo";
 import { demoId, runEmail, runPort } from "@clientbridge/config/e2e/run";
@@ -53,21 +58,44 @@ test("key pages read every text from the en-XA catalog", async ({ page }) => {
 
 test("the assistant's review drawer, chat with a change card and settings read every text from the en-XA catalog", async ({
     page,
+    context,
     browser,
     request,
 }) => {
     test.setTimeout(360_000);
-    // the business is opened in English on the default build, then the en-XA build signs in to it
+    // the API takes credentials only from the en-XA build here, so the English build just signs up
     const english = await browser.newContext({
         baseURL: `http://localhost:${String(runPort("WEB_E2E_PORT"))}`,
     });
-    const setup = await english.newPage();
-    const business = await assistantBusiness(setup, request);
-    const client = await newClient(setup);
+    const signup = await english.newPage();
+    const account = { ...newAccount("team-owner"), name: demoPerson(randomUUID()) };
+    await signUp(signup, request, account);
+    await expect(
+        signup.getByRole("heading", { name: strings.auth.verifyDone, exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    await context.addCookies(await english.cookies());
+    await english.close();
+
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en-XA");
+    const name = `${demoPerson(randomUUID())} Studio`;
+    const opened = await page.request.post(`${apiUrl()}/v1/onboarding`, {
+        headers: writeHeaders(page),
+        data: { name, slug: slugOf(name), province: "BC", subject: null, timezone: null },
+    });
+    expect(opened.status(), await opened.text()).toBe(201);
+    const created = (await opened.json()) as { id: string; slug: string; timezone: string };
+    const business = await assistantFor(page, {
+        account,
+        id: created.id,
+        slug: created.slug,
+        name,
+        timezone: created.timezone,
+    });
+    const client = await newClient(page);
     const thread = await clientTexts(request, business, client, "Is Saturday still free?");
     const proposal = await prepared(business.id, thread);
     await runPlaybooks(business.id);
-    await english.close();
     const question = "Remember that we close early on Fridays";
     const data = new Set([
         business.name,
@@ -90,10 +118,6 @@ test("the assistant's review drawer, chat with a change card and settings read e
         }, to);
 
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("lang", "en-XA");
-    await page.fill('input[type="email"]', business.account.email);
-    await page.fill('input[type="password"]', business.account.password);
-    await page.locator('button[type="submit"]').first().click();
     await expect(page).toHaveURL(/\/today$/, { timeout: 60_000 });
     await page
         .locator("main section button")
@@ -126,3 +150,10 @@ test("the assistant's review drawer, chat with a change card and settings read e
     await record("assistant settings", "#assistant");
     expect(found).toEqual({});
 });
+
+function slugOf(name: string): string {
+    return name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+}

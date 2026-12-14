@@ -80,6 +80,15 @@ export async function assistantBusiness(
     { on = true }: { on?: boolean } = {},
 ): Promise<AssistantBusiness> {
     const business = await ownBusiness(page, request, `${demoPerson(randomUUID())} Studio`);
+    return assistantFor(page, business, { on });
+}
+
+/** Gives a business the owner already opened a texting number, open hours and the assistant. */
+export async function assistantFor(
+    page: Page,
+    business: OwnedBusiness,
+    { on = true }: { on?: boolean } = {},
+): Promise<AssistantBusiness> {
     await textingNumber(business.id);
     const [row] = await select<{
         sms_number: string;
@@ -111,11 +120,10 @@ async function setAssistant(page: Page, businessId: string, on: boolean): Promis
     expect(await assistantEnabled(businessId)).toBe(on);
     await page.reload();
     await expect(page).toHaveURL(/\/today$/, { timeout: 60_000 });
-    await expect(
-        page
-            .locator("aside")
-            .getByRole("link", { name: strings.navigation.businessMenu, exact: true }),
-    ).toBeVisible({ timeout: 60_000 });
+    // the business menu's link, found by where it goes so an en-XA page matches too
+    await expect(page.locator('aside a[href="/setup/business"]').first()).toBeVisible({
+        timeout: 60_000,
+    });
 }
 
 export async function assistantEnabled(businessId: string): Promise<boolean | undefined> {
