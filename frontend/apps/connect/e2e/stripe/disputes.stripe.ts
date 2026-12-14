@@ -1,12 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { formatMoney, formatPhone, strings } from "@clientbridge/app-core/public";
 import { demoId, runPort } from "@clientbridge/config/e2e/run";
-import { apiUrl, writeHeaders } from "../../../web/e2e/support/assistant";
+import { apiUrl, forgetProposals, writeHeaders } from "../../../web/e2e/support/assistant";
 import {
     approveIn,
     draftOf,
     prepared,
     proposalsAbout,
+    proposalsOf,
     reviewFromToday,
 } from "../../../web/e2e/support/proposals";
 import { openInvoice } from "../../../web/e2e/support/billing";
@@ -592,10 +593,13 @@ test("AI-E2E-20 dispute evidence the owner approves reaches the bank's dispute i
         const [payment] = (await clientMoney(client.id)).payments;
         if (payment === undefined) throw new Error("the disputed payment is missing");
 
-        // Birch & Bark holds the lane's Stripe account, so its assistant is on only for this case
+        // only the run's Birch & Bark holds the lane's Stripe account, and the lane runs one case at a time
+        const business = demoId("bz_birchbark");
+        let made: string | null = null;
         await assistant(true);
         try {
-            const proposal = await prepared(demoId("bz_birchbark"), payment.id);
+            const proposal = await prepared(business, payment.id);
+            made = proposal.id;
             const summary = draftOf(proposal);
             await owner.reload();
             const drawer = await reviewFromToday(
@@ -626,7 +630,11 @@ test("AI-E2E-20 dispute evidence the owner approves reaches the bank's dispute i
             });
         } finally {
             await assistant(false);
+            // turning it on prepared work for the whole business; later cases must not see it
+            await forgetProposals(business, made === null ? [] : [made]);
         }
+        const left = (await proposalsOf(business)).filter((row) => row.conversation_id === null);
+        expect(left.map((row) => row.id)).toEqual([made]);
     } finally {
         await customerContext.close();
         await ownerContext.close();

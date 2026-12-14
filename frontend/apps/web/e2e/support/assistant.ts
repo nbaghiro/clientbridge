@@ -196,6 +196,11 @@ export async function runPlaybooks(business: string, subject?: string): Promise<
     );
 }
 
+/** Deletes the business's playbook proposals except those named, once a case has lent it the assistant. */
+export async function forgetProposals(business: string, keep: readonly string[]): Promise<void> {
+    await backendAction("forget-proposals", business, ...keep.flatMap((id) => ["--keep", id]));
+}
+
 export function chatDrawer(page: Page): Locator {
     return page.getByRole("dialog", { name: a.title, exact: true });
 }

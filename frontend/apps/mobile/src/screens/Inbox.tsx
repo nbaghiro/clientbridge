@@ -85,7 +85,15 @@ export function InboxScreen() {
             ) : current === "forms" ? (
                 <Forms />
             ) : current === "contracts" ? (
-                <Contracts />
+                <Contracts
+                    linked={
+                        params?.segment === "contracts" &&
+                        params.open !== undefined &&
+                        params.request !== undefined
+                            ? { id: params.open, request: params.request }
+                            : undefined
+                    }
+                />
             ) : (
                 <Messages inbox={inbox} />
             )}

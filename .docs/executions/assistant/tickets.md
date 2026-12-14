@@ -44,8 +44,8 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
    **Expect:** Ask in ⌘K (web) and Search (mobile), and wrap-up on phones, appear once the change syncs; prepared items and the Inbox reply follow within a minute, when the playbooks run; the section shows the month's spend against the limit.
 3. Turn it off.
    **Expect:** every surface disappears, and the assistant routes refuse with `assistant_off`.
-4. Turn it on again and sign in as staff.
-   **Expect:** chat works and the switch is read-only; Today shows no prepared items, since playbook work goes to owners and admins.
+4. Turn it on again and sign in as the admin, then as staff.
+   **Expect:** the admin sees the switch read-only, since only the owner turns it on or off. Staff have no Business settings; chat works for them and Today shows no prepared items, since playbook work goes to owners and admins.
 5. Locally, set `ASSISTANT_PREMIUM_CENTS=0` and `ASSISTANT_TEAM_CENTS=0` in `backend/.env` and restart the API and worker.
    **Expect:** no new prepared work, and the chat says the monthly limit is reached and when it resets.
 6. Look at a prepared draft and a chat answer.
@@ -65,8 +65,8 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 - `AI-E2E-06` in `apps/web/e2e/proposals.e2e.ts`: staff see no playbook proposals, and the approve route refuses them.
 - `AI-E2E-17` in `apps/web/e2e/assistant.e2e.ts`: turned off, every surface is hidden and the routes refuse; at the spend limit the chat says so.
-- `AI-E2E-27` in `apps/web/e2e/assistant.e2e.ts`: off by default with its summary; turned on, the surfaces appear with the assistant label and the spend meter; staff see the switch read-only; at the limit no new prepared work.
-- `NATIVE-AI-10` in `apps/mobile/e2e/assistant.settings.yaml`: the owner turns it on and off on the phone with the summary and spend meter; staff see the switch read-only.
+- `AI-E2E-27` in `apps/web/e2e/assistant.e2e.ts`: off by default with its summary; turned on, the surfaces appear with the assistant label and the spend meter; an admin sees the switch read-only; at the limit no new prepared work.
+- `NATIVE-AI-10` in `apps/mobile/e2e/assistant.settings.yaml`: the owner turns it on and off on the phone with the summary and spend meter; an admin sees the switch read-only.
 
 **Depends on:** Nothing
 

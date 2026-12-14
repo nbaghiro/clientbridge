@@ -15,6 +15,7 @@ type Row = Record<string, SqlValue>;
 
 const BIZ = "bz_1";
 const TS = "2026-06-26T09:00:00Z";
+const NOW_ISO = "2026-06-27T12:00:00Z";
 
 let db: Database;
 
@@ -3924,7 +3925,7 @@ describe("assistant queries", () => {
         ]);
         expect(
             pick(
-                run("PROPOSALS_SQL"),
+                run("PROPOSALS_SQL", [NOW_ISO]),
                 "id",
                 "subject_found",
                 "client_name",
@@ -3958,6 +3959,80 @@ describe("assistant queries", () => {
         ]);
     });
 
+    it("reads the visit, agreement, texts and receipt behind dispute evidence, and the next visit", () => {
+        scoped("signatures", [
+            {
+                id: "sig_old",
+                contract_id: "con_1",
+                client_id: "cl_ann",
+                status: "signed",
+                signed_at: "2026-05-01T12:00:00Z",
+            },
+            {
+                id: "sig_new",
+                contract_id: "con_1",
+                client_id: "cl_ann",
+                status: "signed",
+                signed_at: "2026-06-01T12:00:00Z",
+            },
+            { id: "sig_open", contract_id: "con_1", client_id: "cl_ann", status: "pending" },
+        ]);
+        db.run("UPDATE bookings SET checked_in_at = '2026-06-20T17:00:00Z' WHERE id = 'bk_1'");
+        db.run("UPDATE bookings SET starts_at = '2026-06-30T17:00:00Z' WHERE id = 'bk_4'");
+        db.run("UPDATE bookings SET client_id = 'cl_ann' WHERE id = 'bk_4'");
+        scoped("proposals", [
+            {
+                id: "prp_evidence",
+                subject_type: "payment",
+                subject_id: "pay_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-27T09:00:00Z",
+            },
+            {
+                id: "prp_follow",
+                subject_type: "invoice",
+                subject_id: "inv_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-27T10:00:00Z",
+            },
+        ]);
+        const columns = [
+            "id",
+            "visit_id",
+            "visit_checked_in_at",
+            "receipt_invoice_id",
+            "receipt_number",
+            "agreement_id",
+            "client_thread_id",
+            "next_visit_at",
+        ] as const;
+        expect(pick(run("PROPOSALS_SQL", [NOW_ISO]), ...columns)).toEqual([
+            {
+                id: "prp_evidence",
+                visit_id: "bk_1",
+                visit_checked_in_at: "2026-06-20T17:00:00Z",
+                receipt_invoice_id: "inv_1",
+                receipt_number: 7,
+                agreement_id: "sig_new",
+                client_thread_id: "th_1",
+                next_visit_at: "2026-06-30T17:00:00Z",
+            },
+            {
+                id: "prp_follow",
+                visit_id: "bk_1",
+                visit_checked_in_at: "2026-06-20T17:00:00Z",
+                receipt_invoice_id: null,
+                receipt_number: null,
+                agreement_id: "sig_new",
+                client_thread_id: "th_1",
+                next_visit_at: "2026-06-30T17:00:00Z",
+            },
+        ]);
+        expect(run("PROPOSALS_SQL", ["2026-07-01T00:00:00Z"])[0]?.next_visit_at).toBeNull();
+    });
+
     it("marks a proposal whose subject is gone", () => {
         scoped("proposals", [
             {
@@ -3968,7 +4043,7 @@ describe("assistant queries", () => {
                 steps: STEPS,
             },
         ]);
-        expect(pick(run("PROPOSALS_SQL"), "id", "subject_found", "client_id")).toEqual([
+        expect(pick(run("PROPOSALS_SQL", [NOW_ISO]), "id", "subject_found", "client_id")).toEqual([
             { id: "prp_gone", subject_found: null, client_id: null },
         ]);
     });

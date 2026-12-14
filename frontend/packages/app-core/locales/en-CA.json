@@ -16519,6 +16519,11 @@
         "message": "{days, plural, =0 {{client}, {amount}, due today} one {{client}, {amount}, # day late} other {{client}, {amount}, # days late}}",
         "args": ["client", "amount", "days"]
     },
+    "proposals.followUpNextVisit": {
+        "message": "Next visit {when}",
+        "args": ["when"],
+        "description": "On an overdue invoice's follow-up: the client's visit in the coming week."
+    },
     "proposals.followUpReason": {
         "message": "{days, plural, =0 {Invoice #{n, number, ::group-off} is due today with {amount} owed.} one {Invoice #{n, number, ::group-off} is # day overdue with {amount} owed.} other {Invoice #{n, number, ::group-off} is # days overdue with {amount} owed.}} The automatic notice went out on {notified}.",
         "args": ["n", "days", "amount", "notified"]
@@ -16555,6 +16560,21 @@
     },
     "proposals.sources.visit": {
         "message": "The visit"
+    },
+    "proposals.sources.checkedIn": {
+        "message": "Checked in {checkedIn}",
+        "args": ["checkedIn"]
+    },
+    "proposals.sources.checkInOut": {
+        "message": "Checked in {checkedIn}, checked out {checkedOut}",
+        "args": ["checkedIn", "checkedOut"]
+    },
+    "proposals.sources.agreement": {
+        "message": "Signed agreement"
+    },
+    "proposals.sources.receipt": {
+        "message": "Receipt, invoice #{n, number, ::group-off}",
+        "args": ["n"]
     },
     "proposals.step.text": {
         "message": "Text {client}",

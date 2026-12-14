@@ -45,6 +45,7 @@ from clientbridge.models.billing import Invoice, Line
 from clientbridge.models.business import Business
 from clientbridge.models.catalog import Item
 from clientbridge.models.clients import Client, Note
+from clientbridge.models.documents import Contract, Signature
 from clientbridge.models.messaging import Message, Thread
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Audit
@@ -363,7 +364,14 @@ class Playbook:
 
     async def _evidence(self, payment: Payment, memories: list[str]) -> None:
         facts = [*await self._payment_facts(payment), *memories]
-        content = "\n".join([_facts_block(facts), "evidence summary for the bank:"])
+        texts = [] if payment.client_id is None else await self._client_texts(payment.client_id)
+        content = "\n".join(
+            [
+                _facts_block(facts),
+                *(["texts with the client, oldest first:", *texts] if texts else []),
+                "evidence summary for the bank:",
+            ]
+        )
         summary = await self._checked(prompt("dispute_evidence"), content, facts, EVIDENCE_CHARS)
         if summary is not None:
             step = ProposalStep(
@@ -574,26 +582,59 @@ class Playbook:
                     f"{self._money(line.amount_cents, invoice.currency)}"
                     for line in lines.all()
                 )
-        if payment.booking_id is not None:
-            visit = (
+        visit = await self._visit_of(payment)
+        if visit is not None:
+            booking, service = visit
+            facts.append(f"visit: {service} on {self._when(booking.starts_at)}, {booking.status}")
+            if booking.checked_in_at is not None:
+                facts.append(f"checked in: {self._when(booking.checked_in_at)}")
+            if booking.completed_at is not None:
+                facts.append(f"completed: {self._when(booking.completed_at)}")
+        if payment.client_id is not None:
+            signed = (
                 await self.db.execute(
-                    scoped(Booking, self.biz)
-                    .add_columns(Item.name)
-                    .join(Slot, Slot.id == Booking.slot_id)
-                    .join(Item, Item.id == Slot.item_id)
-                    .where(Booking.id == payment.booking_id)
+                    scoped(Signature, self.biz)
+                    .add_columns(Contract.name)
+                    .join(Contract, Contract.id == Signature.contract_id)
+                    .where(
+                        Signature.client_id == payment.client_id,
+                        Signature.status == "signed",
+                        Signature.signed_at.is_not(None),
+                    )
+                    .order_by(Signature.signed_at.desc())
+                    .limit(1)
                 )
             ).first()
-            if visit is not None:
-                booking, service = visit
-                facts.append(
-                    f"visit: {service} on {self._when(booking.starts_at)}, {booking.status}"
-                )
-                if booking.checked_in_at is not None:
-                    facts.append(f"checked in: {self._when(booking.checked_in_at)}")
-                if booking.completed_at is not None:
-                    facts.append(f"completed: {self._when(booking.completed_at)}")
+            if signed is not None and signed[0].signed_at is not None:
+                facts.append(f"signed agreement: {signed[1]}, {self._when(signed[0].signed_at)}")
         return facts
+
+    async def _visit_of(self, payment: Payment) -> tuple[Booking, str] | None:
+        """The visit the payment was for: its own booking, or the one its invoice billed."""
+        stmt = (
+            scoped(Booking, self.biz)
+            .add_columns(Item.name)
+            .join(Slot, Slot.id == Booking.slot_id)
+            .join(Item, Item.id == Slot.item_id)
+        )
+        if payment.booking_id is not None:
+            stmt = stmt.where(Booking.id == payment.booking_id)
+        elif payment.invoice_id is not None:
+            stmt = stmt.where(Booking.invoice_id == payment.invoice_id)
+        else:
+            return None
+        visit = (await self.db.execute(stmt.order_by(Booking.starts_at).limit(1))).first()
+        return None if visit is None else (visit[0], visit[1])
+
+    async def _client_texts(self, client_id: str) -> list[str]:
+        thread = await self.db.scalar(
+            scoped(Thread, self.biz)
+            .with_only_columns(Thread.id)
+            .where(Thread.client_id == client_id)
+            .order_by(Thread.updated_at.desc())
+            .limit(1)
+        )
+        return [] if thread is None else await self._conversation(thread)
 
     async def _conversation(self, thread_id: str) -> list[str]:
         recent = await self.db.scalars(

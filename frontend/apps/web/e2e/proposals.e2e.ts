@@ -1,4 +1,5 @@
 import {
+    formatDayTime,
     formatMoney,
     formatMonthDay,
     formatWeekdayTime,
@@ -22,9 +23,12 @@ import {
 import { select } from "./support/db";
 import {
     approveIn,
+    bookedClient,
+    checkedInAndOut,
     clientTexts,
     disputedPayment,
     draftOf,
+    invoicedVisit,
     makeOverdue,
     newClient,
     openThread,
@@ -35,6 +39,7 @@ import {
     reviewFromToday,
     sentInvoice,
     sentMessages,
+    signedAgreement,
     textsSaying,
     todayPanel,
     todayRow,
@@ -51,10 +56,10 @@ async function setOffline(context: BrowserContext, browserName: string, offline:
     return context.unrouteAll();
 }
 
-async function payInCash(page: Page, invoiceId: string): Promise<void> {
+async function payInCash(page: Page, invoiceId: string, cents = 1000): Promise<void> {
     const paid = await page.request.post(`${apiUrl()}/v1/invoices/${invoiceId}/payments`, {
         headers: writeHeaders(page),
-        data: { method: "cash", amount_cents: 1000 },
+        data: { method: "cash", amount_cents: cents },
     });
     expect(paid.status(), await paid.text()).toBe(201);
 }
@@ -194,7 +199,7 @@ test("AI-E2E-03 a dismissed reply stays dismissed and a snoozed one waits under 
     expect(await sentMessages(second.id, draftOf(snoozing))).toBe(0);
 });
 
-test("AI-E2E-04 paying an invoice puts its open follow-up out of date and approving it is refused", async ({
+test("AI-E2E-04 paying an invoice expires its open follow-up, and the drawer left open can't approve it", async ({
     page,
     request,
 }) => {
@@ -207,7 +212,9 @@ test("AI-E2E-04 paying an invoice puts its open follow-up out of date and approv
     const drawer = await reviewFromToday(page, title);
     await expect(drawer.getByText(p.step.remind, { exact: true })).toBeVisible();
 
+    // recording the payment deletes the follow-up in the same transaction
     await payInCash(page, invoice.id);
+    expect(await proposalsAbout(invoice.id)).toEqual([]);
     await expect(drawer.getByText(p.statusStale, { exact: true }).first()).toBeVisible({
         timeout: 60_000,
     });
@@ -216,10 +223,10 @@ test("AI-E2E-04 paying an invoice puts its open follow-up out of date and approv
         headers: writeHeaders(page),
         data: { edits: [] },
     });
-    expect(refused.status()).toBe(409);
+    expect(refused.status()).toBe(404);
     expect(((await refused.json()) as { error: string }).error).toBe("proposal_stale");
     expect(await reminders(invoice.id)).toBe(0);
-    expect((await proposalsAbout(invoice.id))[0]?.status).toBe("open");
+    expect(await proposalsAbout(invoice.id)).toEqual([]);
 });
 
 test("AI-E2E-05 approving several follow-ups at once reminds each invoice once, even after a double click", async ({
@@ -539,30 +546,43 @@ test("AI-E2E-22 Use reply fills the composer, the edited text is sent once, and 
     await expect(suggestion).toHaveCount(0);
 });
 
-test("AI-E2E-23 a follow-up shows the amount and lateness, skips paid and recently noticed invoices, and is not prepared twice", async ({
+test("AI-E2E-23 a follow-up shows what is left, how late it is and the next visit, skips paid and recently noticed invoices, and is not prepared twice", async ({
     page,
     request,
 }) => {
     test.setTimeout(360_000);
     const business = await assistantBusiness(page, request);
-    const late = await sentInvoice(page);
+    const booked = await bookedClient(page, business, 2);
+    const late = await sentInvoice(page, booked.client);
     const recent = await sentInvoice(page);
     const paid = await sentInvoice(page);
     await makeOverdue(late.id, 10);
     await makeOverdue(recent.id, 3);
     await makeOverdue(paid.id, 10);
+    await payInCash(page, late.id, 400);
     await payInCash(page, paid.id);
     const proposal = await prepared(business.id, late.id);
     await runPlaybooks(business.id);
     expect(await proposalsAbout(recent.id)).toEqual([]);
     expect(await proposalsAbout(paid.id)).toEqual([]);
 
+    const [facts] = await select<{ owed: number; starts_at: Date }>`
+        SELECT (i.total_cents - COALESCE((SELECT SUM(p.amount_cents) FROM payments p
+                WHERE p.invoice_id = i.id AND p.kind = 'payment' AND p.status = 'succeeded'), 0))::int
+            AS owed, b.starts_at
+        FROM invoices i JOIN bookings b ON b.id = ${booked.bookingId}
+        WHERE i.id = ${late.id}`;
+    if (facts === undefined) throw new Error("the late invoice or its client's visit is missing");
+    expect(facts.owed).toBe(600);
     await navigate(page, "/today");
-    const owed = formatMoney(1000, CAD);
     const row = todayRow(page, p.followUpTitle(late.number));
-    await expect(row).toContainText(p.followUpDetail(late.client.name, owed, 10), {
-        timeout: 60_000,
-    });
+    await expect(row).toContainText(
+        p.followUpDetail(late.client.name, formatMoney(facts.owed, CAD), 10),
+        { timeout: 60_000 },
+    );
+    await expect(row).toContainText(
+        p.followUpNextVisit(formatWeekdayTime(facts.starts_at, business.timezone)),
+    );
     const drawer = await reviewFromToday(page, p.followUpTitle(late.number));
     const approved = await approveIn(page, drawer, proposal.id);
     expect(approved.status(), await approved.text()).toBe(200);
@@ -586,17 +606,27 @@ test("AI-E2E-23 a follow-up shows the amount and lateness, skips paid and recent
     expect(await reminders(late.id)).toBe(1);
 });
 
-test("AI-E2E-24 a client's and an invoice's records list their prepared work and who approved it", async ({
+test("AI-E2E-24 a client's, an invoice's and a visit's records list their prepared work, open its review and say who approved it", async ({
     page,
     request,
 }) => {
-    test.setTimeout(360_000);
+    test.setTimeout(420_000);
     const business = await assistantBusiness(page, request);
-    const invoice = await sentInvoice(page);
+    const booked = await bookedClient(page, business, 2);
+    const invoice = await invoicedVisit(page, booked.bookingId, booked.client);
     await makeOverdue(invoice.id, 8);
     const thread = await clientTexts(request, business, invoice.client, "Sorry, I'll pay soon.");
     const reply = await prepared(business.id, thread);
     const followUp = await prepared(business.id, invoice.id);
+    const approvedToday = p.approvedBy(
+        business.account.name,
+        formatMonthDay(new Date(), business.timezone),
+    );
+    const recordSection = (line: string) =>
+        page
+            .locator("section")
+            .filter({ has: page.getByText(line, { exact: true }) })
+            .last();
 
     await navigate(page, `/clients?open=${invoice.client.id}`);
     const record = page.getByRole("complementary", { name: invoice.client.name, exact: true });
@@ -626,53 +656,173 @@ test("AI-E2E-24 a client's and an invoice's records list their prepared work and
     await expect(onInvoice.getByText(p.followUpTitle(invoice.number), { exact: true })).toBeVisible(
         { timeout: 60_000 },
     );
-    await navigate(page, `/clients?open=${invoice.client.id}`);
-    await expect(record.getByText(p.recordLine(1), { exact: true })).toBeVisible({
+
+    await navigate(page, `/schedule?open=${booked.bookingId}`);
+    const onVisit = recordSection(p.recordLine(1));
+    await expect(onVisit.getByText(p.followUpTitle(invoice.number), { exact: true })).toBeVisible({
         timeout: 60_000,
     });
-    await expect(record).toContainText(
-        p.approvedBy(business.account.name, formatMonthDay(new Date(), business.timezone)),
-    );
+    await onVisit
+        .getByRole("button")
+        .filter({ hasText: p.followUpTitle(invoice.number) })
+        .click();
+    const followUpDrawer = reviewDrawer(page, p.followUpTitle(invoice.number));
+    const remindedNow = await approveIn(page, followUpDrawer, followUp.id);
+    expect(remindedNow.status(), await remindedNow.text()).toBe(200);
+    await expect(followUpDrawer).toHaveCount(0);
+    const visitHistory = recordSection(p.approvedTitle);
+    await expect(
+        visitHistory.getByText(p.followUpTitle(invoice.number), { exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+    await expect(visitHistory).toContainText(approvedToday);
+
+    await navigate(page, `/payments/invoices?open=${invoice.id}`);
+    const invoiceHistory = page
+        .getByRole("dialog")
+        .locator("section")
+        .filter({ has: page.getByText(p.approvedTitle, { exact: true }) })
+        .last();
+    await expect(
+        invoiceHistory.getByText(p.followUpTitle(invoice.number), { exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+    await expect(invoiceHistory).toContainText(approvedToday);
+
+    await navigate(page, `/clients?open=${invoice.client.id}`);
+    const clientHistory = record
+        .locator("section")
+        .filter({ has: page.getByText(p.approvedTitle, { exact: true }) })
+        .last();
+    await expect(
+        clientHistory.getByText(p.replyTitle(invoice.client.name), { exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+    await expect(
+        clientHistory.getByText(p.followUpTitle(invoice.number), { exact: true }),
+    ).toBeVisible();
+    await expect(clientHistory).toContainText(approvedToday);
     expect((await proposalsAbout(invoice.id)).map((row) => [row.id, row.status])).toEqual([
-        [followUp.id, "open"],
+        [followUp.id, "approved"],
     ]);
+    expect(await reminders(invoice.id)).toBe(1);
 });
 
-test("AI-E2E-25 dispute evidence waits on Today with the bank's date and its sources, for owners and admins only", async ({
+/** Opens a review's source and waits for the app to land on that record's link. */
+async function openSource(
+    page: Page,
+    title: string,
+    label: string,
+    landing: { path: string; open: string; segment?: string },
+): Promise<void> {
+    const drawer = await reviewFromToday(page, title);
+    const opened = page.waitForURL(
+        (url) =>
+            url.pathname === landing.path &&
+            url.searchParams.get("open") === landing.open &&
+            (landing.segment === undefined || url.searchParams.get("segment") === landing.segment),
+    );
+    await drawer.getByRole("button", { name: label, exact: true }).click();
+    await opened;
+    await expect(drawer).toHaveCount(0);
+}
+
+test("AI-E2E-25 dispute evidence waits on Today with the bank's date, lists the visit, check-in and check-out, agreement, texts and receipt, each opening its record, for owners and admins only", async ({
     page,
     browser,
     request,
 }) => {
-    test.setTimeout(360_000);
+    test.setTimeout(480_000);
     const business = await assistantBusiness(page, request);
-    const invoice = await sentInvoice(page);
+    const booked = await bookedClient(page, business, 1);
+    const client = booked.client;
+    await checkedInAndOut(page, booked.bookingId);
+    const invoice = await invoicedVisit(page, booked.bookingId, client);
+    const agreement = await signedAgreement(page, request, client);
+    await clientTexts(request, business, client, "Thanks, the coat looks great!");
     const payment = await disputedPayment(invoice.id);
     const proposal = await prepared(business.id, payment);
     expect(proposal.steps.map((step) => step.route)).toEqual([
         `POST /v1/payments/${payment}/dispute-evidence`,
     ]);
-    const [due] = await select<{ respond_by: Date }>`
-        SELECT dispute_respond_by AS respond_by FROM payments WHERE id = ${payment}`;
-    const respondBy = formatMonthDay(due?.respond_by ?? new Date(Number.NaN), business.timezone);
-    const title = p.evidenceTitle(invoice.client.name);
+    const [facts] = await select<{
+        respond_by: Date;
+        amount_cents: number;
+        checked_in_at: Date;
+        completed_at: Date;
+    }>`
+        SELECT p.dispute_respond_by AS respond_by, p.amount_cents, b.checked_in_at, b.completed_at
+        FROM payments p JOIN bookings b ON b.invoice_id = p.invoice_id
+        WHERE p.id = ${payment} AND b.id = ${booked.bookingId}`;
+    if (facts === undefined) throw new Error("the disputed visit is missing");
+    const zone = business.timezone;
+    const respondBy = formatMonthDay(facts.respond_by, zone);
+    const amount = formatMoney(facts.amount_cents, CAD);
+    const title = p.evidenceTitle(client.name);
 
     await navigate(page, "/today");
-    await expect(todayRow(page, title)).toContainText(
-        p.evidenceDetail(formatMoney(1000, CAD), respondBy),
-        { timeout: 60_000 },
-    );
+    await expect(todayRow(page, title)).toContainText(p.evidenceDetail(amount, respondBy), {
+        timeout: 60_000,
+    });
     const drawer = await reviewFromToday(page, title);
     await expect(
-        drawer.getByText(p.evidenceReason(invoice.client.name, formatMoney(1000, CAD), respondBy), {
-            exact: true,
-        }),
+        drawer.getByText(p.evidenceReason(client.name, amount, respondBy), { exact: true }),
     ).toBeVisible();
+    const checks = p.sources.checkInOut(
+        formatDayTime(facts.checked_in_at, zone),
+        formatDayTime(facts.completed_at, zone),
+    );
+    const sources = drawer
+        .locator("section")
+        .filter({ has: page.getByText(p.sourcesTitle, { exact: true }) })
+        .last();
+    await expect(sources.getByRole("button")).toHaveText([
+        p.sources.dispute,
+        p.sources.visit,
+        checks,
+        p.sources.agreement,
+        p.sources.texts,
+        p.sources.receipt(invoice.number),
+        client.name,
+    ]);
+    await page.keyboard.press("Escape");
+
+    await openSource(page, title, p.sources.dispute, {
+        path: "/payments/refunds",
+        open: payment,
+    });
+    for (const label of [p.sources.visit, checks]) {
+        await openSource(page, title, label, { path: "/schedule", open: booked.bookingId });
+        await expect(page.getByText(booked.service, { exact: true }).first()).toBeVisible({
+            timeout: 60_000,
+        });
+    }
+    await openSource(page, title, p.sources.agreement, {
+        path: "/inbox",
+        open: agreement,
+        segment: "contracts",
+    });
     await expect(
-        drawer.getByRole("button", { name: invoice.client.name, exact: true }),
+        page.getByRole("dialog").getByText(client.name, { exact: true }).first(),
+    ).toBeVisible({ timeout: 60_000 });
+    await expect(
+        page.getByRole("dialog").getByText("Pickup by 6 pm.", { exact: true }).first(),
     ).toBeVisible();
-    await drawer.getByRole("button", { name: p.sources.dispute, exact: true }).click();
-    await expect(drawer).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`view=disputes&open=${payment}$`));
+    await openSource(page, title, p.sources.texts, { path: "/inbox", open: client.id });
+    await expect(page.getByRole("heading", { name: client.name, exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
+    await expect(
+        page.getByText("Thanks, the coat looks great!", { exact: true }).first(),
+    ).toBeVisible();
+    await openSource(page, title, p.sources.receipt(invoice.number), {
+        path: "/payments/invoices",
+        open: invoice.id,
+    });
+    await expect(
+        page.getByRole("dialog").getByText(client.name, { exact: true }).first(),
+    ).toBeVisible({ timeout: 60_000 });
+    await openSource(page, title, client.name, { path: "/clients", open: client.id });
+    await expect(page.getByRole("complementary", { name: client.name, exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
 
     const admin = await joinMember(page, browser, request, "admin");
     try {

@@ -85,6 +85,16 @@ export function useOpenLink(): (target: ShellTarget, refId?: string | null) => v
                                   },
                     });
                     return;
+                case "agreement":
+                    openTabs({
+                        screen: "Inbox",
+                        params: {
+                            segment: "contracts",
+                            open: refId ?? undefined,
+                            request: Date.now(),
+                        },
+                    });
+                    return;
                 case "message":
                     openTabs({
                         screen: "Inbox",

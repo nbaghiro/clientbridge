@@ -6,7 +6,9 @@ import type { ApiLike } from "../api";
 import { formatDate, formatDateTime, parseTimestamp } from "../datetime";
 import { strings } from "../strings";
 import {
+    type ContractSummary,
     type SignatureRequest,
+    linkedSignature,
     signatureActivity,
     signatureHistory,
     signedCopyFile,
@@ -79,6 +81,30 @@ function lostOnce(): { post: ApiLike["post"]; keys: (string | undefined)[] } {
     });
     return { post: post as ApiLike["post"], keys };
 }
+
+describe("linkedSignature", () => {
+    it("finds the signed copy a link names, with the text of its contract", () => {
+        const summary: ContractSummary = {
+            contract: {
+                id: "con_1",
+                name: "Waiver",
+                body: "Pickup by 6 pm.",
+                version: 1,
+                active: 1,
+                updated_at: null,
+            },
+            requests: [signed],
+            signed: 1,
+            waiting: 0,
+        };
+        expect(linkedSignature([summary], "sig_1")).toEqual({
+            request: signed,
+            body: "Pickup by 6 pm.",
+        });
+        expect(linkedSignature([summary], "sig_other")).toBeNull();
+        expect(linkedSignature([summary], null)).toBeNull();
+    });
+});
 
 describe("signedText", () => {
     it("shows the current text until the client signs", () => {

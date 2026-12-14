@@ -4,7 +4,8 @@ import { type ReactNode, createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ApiLike } from "../api";
-import { formatMonthDay, formatWeekdayTime, parseTimestamp } from "../datetime";
+import { formatDayTime, formatMonthDay, formatWeekdayTime, parseTimestamp } from "../datetime";
+import { formatParts } from "../format";
 import { strings } from "../strings";
 import {
     AssistantAvailableContext,
@@ -92,6 +93,14 @@ function row(over: Partial<ProposalRow> = {}): ProposalRow {
         last_message_at: "2026-10-13T15:30:00Z",
         last_inbound_at: "2026-10-13T15:30:00Z",
         last_inbound_body: "Any time Saturday?",
+        visit_id: null,
+        visit_checked_in_at: null,
+        visit_completed_at: null,
+        receipt_invoice_id: null,
+        receipt_number: null,
+        agreement_id: null,
+        client_thread_id: null,
+        next_visit_at: null,
         ...over,
     };
 }
@@ -145,7 +154,7 @@ describe("a prepared reply", () => {
         expect(p.draftStep).toBe(0);
         expect(p.intent).toBe("accent");
         expect(p.sources.map((s) => [s.target, s.refId])).toEqual([
-            ["inbox", "th_1"],
+            ["message", "cl_ann"],
             ["client", "cl_ann"],
         ]);
         expect(p.steps).toEqual([
@@ -225,6 +234,22 @@ describe("a prepared follow-up and dispute evidence", () => {
         expect(p.draftStep).toBeNull();
     });
 
+    it("adds the client's next visit when it is within a week, and opens the invoiced visit", () => {
+        const soon = "2026-10-15T18:00:00Z";
+        const p = build({ ...followUp, next_visit_at: soon, visit_id: "bk_1" });
+        expect(p.detail).toBe(
+            formatParts([
+                strings.proposals.followUpDetail("Ann Lee", "$120.00", 11),
+                strings.proposals.followUpNextVisit(formatWeekdayTime(new Date(soon), ZONE)),
+            ]),
+        );
+        expect(p.bookingId).toBe("bk_1");
+        expect(p.sources.map((s) => s.key)).toEqual(["invoice", "visit", "client"]);
+        expect(build({ ...followUp, next_visit_at: "2026-10-20T18:00:00Z" }).detail).toBe(
+            strings.proposals.followUpDetail("Ann Lee", "$120.00", 11),
+        );
+    });
+
     it("goes stale when the invoice changes, such as a payment, after it was made", () => {
         expect(build({ ...followUp, subject_updated_at: "2026-10-13T16:10:00Z" }).stale).toBe(true);
         expect(build({ ...followUp, subject_found: null }).stale).toBe(true);
@@ -253,6 +278,38 @@ describe("a prepared follow-up and dispute evidence", () => {
         expect(p.draft).toBe("Ann booked and attended.");
         expect(p.sources[0]).toMatchObject({ target: "disputes", refId: "pay_1" });
         expect(build(evidence, new Date("2026-10-20T07:00:00Z")).stale).toBe(true);
+
+        const full = build({
+            ...evidence,
+            visit_id: "bk_1",
+            visit_checked_in_at: "2026-10-01T17:00:00Z",
+            visit_completed_at: "2026-10-01T18:00:00Z",
+            agreement_id: "sig_1",
+            client_thread_id: "th_1",
+            receipt_invoice_id: "inv_1001",
+            receipt_number: 1001,
+        });
+        const at = (iso: string): string => formatDayTime(new Date(iso), ZONE);
+        expect(full.sources.map((s) => [s.label, s.target, s.refId])).toEqual([
+            [strings.proposals.sources.dispute, "disputes", "pay_1"],
+            [strings.proposals.sources.visit, "booking", "bk_1"],
+            [
+                strings.proposals.sources.checkInOut(
+                    at("2026-10-01T17:00:00Z"),
+                    at("2026-10-01T18:00:00Z"),
+                ),
+                "booking",
+                "bk_1",
+            ],
+            [strings.proposals.sources.agreement, "agreement", "sig_1"],
+            [strings.proposals.sources.texts, "message", "cl_ann"],
+            [strings.proposals.sources.receipt(1001), "invoice", "inv_1001"],
+            ["Ann Lee", "client", "cl_ann"],
+        ]);
+        expect(
+            build({ ...evidence, visit_id: "bk_1", visit_checked_in_at: "2026-10-01T17:00:00Z" })
+                .sources[2]?.label,
+        ).toBe(strings.proposals.sources.checkedIn(at("2026-10-01T17:00:00Z")));
     });
 
     it("says who approved a decided proposal and when", () => {
@@ -303,6 +360,13 @@ describe("listing proposals", () => {
             strings.proposals.recordLine(1),
         );
         expect(listProposals(all, { kind: "client", id: "cl_other" }).line).toBeNull();
+    });
+
+    it("lists a follow-up on the visit its invoice billed", () => {
+        const billed = build({ ...followUp, id: "prp_billed", visit_id: "bk_1" });
+        const visit = listProposals([...all, billed], { kind: "booking", id: "bk_1" });
+        expect(visit.open.map((p) => p.id)).toEqual(["prp_billed"]);
+        expect(listProposals(all, { kind: "booking", id: "bk_1" }).line).toBeNull();
     });
 
     it("reads the replica through useProposals while the assistant is on", () => {

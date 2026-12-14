@@ -30,6 +30,7 @@ from clientbridge.models.assistant import Proposal
 from clientbridge.models.billing import Invoice
 from clientbridge.models.business import Business
 from clientbridge.models.clients import Client, Note
+from clientbridge.models.documents import Contract, Signature
 from clientbridge.models.messaging import Message, Thread
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Audit
@@ -769,6 +770,53 @@ async def test_dispute_evidence_draws_on_the_invoice_and_the_visit(
     } <= labels
     (step,) = (await open_proposals(db))[payment.id].steps
     assert step["route"] == f"POST /v1/payments/{payment.id}/dispute-evidence"
+
+
+async def test_dispute_evidence_finds_the_invoiced_visit_the_signed_agreement_and_the_texts(
+    db: AsyncSession, prepare: Prepare, model: Drafting
+) -> None:
+    booking = await db.scalar(
+        select(Booking).where(Booking.business_id == BIZ, Booking.invoice_id == "inv_1001")
+    )
+    assert booking is not None and booking.client_id is not None
+    contract = Contract(id=new_id("contract"), business_id=BIZ, name="Grooming terms", body="-")
+    db.add(contract)
+    await db.flush()
+    db.add(
+        Signature(
+            id=new_id("signature"),
+            business_id=BIZ,
+            contract_id=contract.id,
+            client_id=booking.client_id,
+            status="signed",
+            signed_at=clock.now() - timedelta(days=30),
+        )
+    )
+    await inbound(db, booking.client_id, "Thanks, the coat looks great!")
+    payment = Payment(
+        id=new_id("payment"),
+        business_id=BIZ,
+        client_id=booking.client_id,
+        invoice_id="inv_1001",
+        amount_cents=4200,
+        currency="CAD",
+        method="card",
+        provider="stripe",
+        provider_ref=f"pi_{new_id('payment')[4:16]}",
+        status="succeeded",
+        paid_at=clock.now() - timedelta(days=20),
+        dispute_status="needs_response",
+        dispute_reason="product_not_received",
+        dispute_respond_by=clock.now() + timedelta(days=5),
+    )
+    db.add(payment)
+    await db.flush()
+    assert await prepare(subject_id=payment.id) == 1
+    request = model.requests[-1]
+    labels = {fact.partition(":")[0] for fact in facts_of(request)}
+    assert {"visit", "signed agreement"} <= labels
+    assert any(fact.startswith("signed agreement: Grooming terms, ") for fact in facts_of(request))
+    assert "client: Thanks, the coat looks great!" in text_of(request).split("\n\n", 1)[1]
 
 
 @pytest.mark.parametrize(

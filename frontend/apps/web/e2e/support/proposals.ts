@@ -10,6 +10,7 @@ import {
     type AssistantBusiness,
 } from "./assistant";
 import { freshPhone } from "./auth";
+import { bookFreeVisit, createBookingFixture } from "./bookings";
 import { inboundText } from "./communication";
 import { select } from "./db";
 import { deliveredTexts } from "./messaging";
@@ -175,9 +176,9 @@ export interface CaseInvoice {
     client: CaseClient;
 }
 
-/** A sent $10.00 invoice to a new client of the case's business. */
-export async function sentInvoice(page: Page): Promise<CaseInvoice> {
-    const client = await newClient(page);
+/** A sent $10.00 invoice to the client, a new one of the case's business unless given. */
+export async function sentInvoice(page: Page, given?: CaseClient): Promise<CaseInvoice> {
+    const client = given ?? (await newClient(page));
     const response = await page.request.post(`${apiUrl()}/v1/invoices`, {
         headers: writeHeaders(page),
         data: {
@@ -196,6 +197,81 @@ export async function sentInvoice(page: Page): Promise<CaseInvoice> {
     expect(response.status(), await response.text()).toBe(201);
     const invoice = (await response.json()) as { id: string; number: number };
     return { id: invoice.id, number: invoice.number, client };
+}
+
+/** A new client of the case's business, booked with its owner `days` from today. */
+export async function bookedClient(
+    page: Page,
+    business: AssistantBusiness,
+    days: number,
+): Promise<{ client: CaseClient; bookingId: string; service: string }> {
+    const fixture = {
+        ...(await createBookingFixture(page, {}, business.account.email)),
+        zone: business.timezone,
+    };
+    const visit = await bookFreeVisit(page, fixture, business.ownerStaffId, [days]);
+    return {
+        client: { id: fixture.clientId, name: fixture.clientName, phone: fixture.clientPhone },
+        bookingId: visit.id,
+        service: fixture.itemName,
+    };
+}
+
+/** Invoices a visit from its booking and sends the invoice, as the visit's Invoice button does. */
+export async function invoicedVisit(
+    page: Page,
+    bookingId: string,
+    client: CaseClient,
+): Promise<CaseInvoice> {
+    const drafted = await page.request.post(`${apiUrl()}/v1/invoices/from-booking/${bookingId}`, {
+        headers: writeHeaders(page),
+    });
+    expect(drafted.status(), await drafted.text()).toBe(201);
+    const { id } = (await drafted.json()) as { id: string };
+    const sent = await page.request.post(`${apiUrl()}/v1/invoices/${id}/send`, {
+        headers: writeHeaders(page),
+    });
+    expect(sent.status(), await sent.text()).toBe(200);
+    const invoice = (await sent.json()) as { id: string; number: number };
+    return { id: invoice.id, number: invoice.number, client };
+}
+
+/** Checks the client in for the visit and then completes it, as the visit's buttons do. */
+export async function checkedInAndOut(page: Page, bookingId: string): Promise<void> {
+    const checkedIn = await page.request.post(`${apiUrl()}/v1/bookings/${bookingId}/check-in`, {
+        headers: writeHeaders(page),
+    });
+    expect(checkedIn.status(), await checkedIn.text()).toBe(200);
+    const completed = await page.request.patch(`${apiUrl()}/v1/bookings/${bookingId}`, {
+        headers: writeHeaders(page),
+        data: { status: "completed", notify: false },
+    });
+    expect(completed.status(), await completed.text()).toBe(200);
+}
+
+/** The business sends the client an agreement and the client signs it from their link. */
+export async function signedAgreement(
+    page: Page,
+    request: APIRequestContext,
+    client: CaseClient,
+): Promise<string> {
+    const contract = await page.request.post(`${apiUrl()}/v1/contracts`, {
+        headers: writeHeaders(page),
+        data: { name: "Grooming terms", body: "We groom with care.\nPickup by 6 pm." },
+    });
+    expect(contract.status(), await contract.text()).toBe(201);
+    const { id: contractId } = (await contract.json()) as { id: string };
+    const sent = await page.request.post(`${apiUrl()}/v1/contracts/send`, {
+        headers: writeHeaders(page),
+        data: { contract_id: contractId, client_id: client.id },
+    });
+    expect(sent.status(), await sent.text()).toBe(201);
+    const signature = (await sent.json()) as { id: string; token: string };
+    const signed = await request.post(`${apiUrl()}/contract/${signature.token}/sign`, {
+        data: { version: 1, typed_name: client.name, strokes: null, agreed: true },
+    });
+    expect(signed.status(), await signed.text()).toBe(200);
+    return signature.id;
 }
 
 /** Makes a case invoice `days` late, its automatic overdue notice sent that day. */

@@ -41,6 +41,14 @@ const evidence: ProposalRow = {
     last_message_at: null,
     last_inbound_at: null,
     last_inbound_body: null,
+    visit_id: null,
+    visit_checked_in_at: null,
+    visit_completed_at: null,
+    receipt_invoice_id: null,
+    receipt_number: null,
+    agreement_id: null,
+    client_thread_id: null,
+    next_visit_at: null,
 };
 
 const dispute = {

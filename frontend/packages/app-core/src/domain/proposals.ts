@@ -11,8 +11,9 @@ import {
     parseTimestamp,
     relativeDayTime,
     useBusinessZone,
+    utcSql,
 } from "../datetime";
-import { BUSINESS_CURRENCY, formatMoney } from "../format";
+import { BUSINESS_CURRENCY, formatMoney, formatParts } from "../format";
 import { useAsyncAction, useBusinessQuery as useQuery, useNow } from "../hooks";
 import type { IconName } from "../icons";
 import { strings } from "../strings";
@@ -38,7 +39,7 @@ const LIFETIMES: Partial<Record<ProposalKind, number>> = {
     follow_up: 7 * DAY,
 };
 
-// Playbook proposals with the subject's facts; chat and wrap-up proposals stay with their conversation.
+// Playbook proposals with their subject's facts and visit; ?1 is now, for the client's next visit.
 export const PROPOSALS_SQL = `
 SELECT p.id, p.subject_type, p.subject_id, p.status, p.steps, p.snoozed_until, p.decided_by,
        u.name AS decided_by_name, p.created_at, p.updated_at,
@@ -59,7 +60,17 @@ SELECT p.id, p.subject_type, p.subject_id, p.status, p.steps, p.snoozed_until, p
        (SELECT m.created_at FROM messages m WHERE m.thread_id = t.id AND m.direction = 'in'
         ORDER BY m.created_at DESC LIMIT 1) AS last_inbound_at,
        (SELECT m.body FROM messages m WHERE m.thread_id = t.id AND m.direction = 'in'
-        ORDER BY m.created_at DESC LIMIT 1) AS last_inbound_body
+        ORDER BY m.created_at DESC LIMIT 1) AS last_inbound_body,
+       v.id AS visit_id, v.checked_in_at AS visit_checked_in_at,
+       v.completed_at AS visit_completed_at,
+       pay.invoice_id AS receipt_invoice_id, pi.number AS receipt_number,
+       (SELECT sg.id FROM signatures sg WHERE sg.client_id = c.id AND sg.status = 'signed'
+        ORDER BY sg.signed_at DESC LIMIT 1) AS agreement_id,
+       (SELECT th.id FROM threads th WHERE th.client_id = c.id LIMIT 1) AS client_thread_id,
+       (SELECT nv.starts_at FROM bookings nv
+        WHERE nv.client_id = c.id AND nv.deleted_at IS NULL AND nv.status IN ('pending', 'confirmed')
+          AND ${utcSql("nv.starts_at")} > datetime(?1)
+        ORDER BY ${utcSql("nv.starts_at")} LIMIT 1) AS next_visit_at
 FROM proposals p
 LEFT JOIN threads t ON p.subject_type = 'thread' AND t.id = p.subject_id
 LEFT JOIN invoices i ON p.subject_type = 'invoice' AND i.id = p.subject_id
@@ -68,6 +79,11 @@ LEFT JOIN bookings b ON p.subject_type = 'booking' AND b.id = p.subject_id AND b
 LEFT JOIN clients sc ON p.subject_type = 'client' AND sc.id = p.subject_id
     AND sc.deleted_at IS NULL
 LEFT JOIN clients c ON c.id = COALESCE(t.client_id, i.client_id, pay.client_id, b.client_id, sc.id)
+LEFT JOIN invoices pi ON pi.id = pay.invoice_id
+LEFT JOIN bookings v ON v.deleted_at IS NULL AND v.id = COALESCE(b.id, pay.booking_id,
+    (SELECT vb.id FROM bookings vb WHERE vb.deleted_at IS NULL
+        AND vb.invoice_id = COALESCE(i.id, pay.invoice_id)
+        ORDER BY ${utcSql("vb.starts_at")} LIMIT 1))
 LEFT JOIN users u ON u.id = p.decided_by
 WHERE p.conversation_id IS NULL
 ORDER BY p.created_at`;
@@ -103,6 +119,14 @@ export interface ProposalRow {
     last_message_at: string | null;
     last_inbound_at: string | null;
     last_inbound_body: string | null;
+    visit_id: string | null;
+    visit_checked_in_at: string | null;
+    visit_completed_at: string | null;
+    receipt_invoice_id: string | null;
+    receipt_number: number | null;
+    agreement_id: string | null;
+    client_thread_id: string | null;
+    next_visit_at: string | null;
 }
 
 export interface StepNames {
@@ -225,6 +249,8 @@ export interface Proposal {
     subjectType: SubjectType | null;
     subjectId: string | null;
     clientId: string | null;
+    // the visit it concerns: the subject itself, the payment's or the invoice's
+    bookingId: string | null;
     title: string;
     // what was prepared, for a row on Today or a record
     detail: string;
@@ -326,6 +352,11 @@ export function buildProposal(
             : Math.max(0, -daysUntil(parseTimestamp(row.invoice_due_at), zone, now));
     const number = row.invoice_number ?? 0;
     const firstText = steps.map(textOf).find((t) => t !== null) ?? null;
+    const nextVisit = row.next_visit_at === null ? null : parseTimestamp(row.next_visit_at);
+    const visitSoon =
+        nextVisit !== null &&
+        nextVisit.getTime() > now.getTime() &&
+        nextVisit.getTime() <= now.getTime() + 7 * DAY;
     const copy: Record<ProposalKind, { title: string; detail: string; reason: string | null }> = {
         reply: {
             title: p.replyTitle(client),
@@ -345,7 +376,10 @@ export function buildProposal(
         },
         follow_up: {
             title: p.followUpTitle(number),
-            detail: p.followUpDetail(client, owed, late),
+            detail: formatParts([
+                p.followUpDetail(client, owed, late),
+                visitSoon && p.followUpNextVisit(formatWeekdayTime(nextVisit, zone)),
+            ]),
             reason:
                 row.overdue_notified_at === null
                     ? p.followUpReasonNoNotice(number, late, owed)
@@ -374,6 +408,7 @@ export function buildProposal(
         subjectType,
         subjectId: row.subject_id,
         clientId: row.client_id,
+        bookingId: row.visit_id,
         ...copy[kind],
         icon: KIND_ICON[kind],
         steps: changeSteps(steps, names, zone),
@@ -385,7 +420,7 @@ export function buildProposal(
                   ? ""
                   : textOf(steps[draftStep] ?? EMPTY_STEP),
         question,
-        sources: proposalSources(row),
+        sources: proposalSources(row, kind, zone),
         createdAt,
         expiresAt,
         snoozedUntil,
@@ -405,26 +440,62 @@ export function buildProposal(
     return { ...view, intent: proposalIntent(view) };
 }
 
-/** The records a proposal was prepared from; each opens. */
-function proposalSources(row: ProposalRow): ProposalLink[] {
+/** The records a proposal was prepared from, dispute evidence's in full; each opens. */
+function proposalSources(row: ProposalRow, kind: ProposalKind, zone: string): ProposalLink[] {
     const p = strings.proposals.sources;
     const out: ProposalLink[] = [];
-    const subject = row.subject_id;
-    if (subject !== null && row.subject_found !== null) {
-        if (row.subject_type === "thread")
-            out.push({ key: "thread", label: p.texts, target: "inbox", refId: subject });
-        if (row.subject_type === "invoice")
+    const subject = row.subject_found;
+    const evidence = kind === "dispute_evidence";
+    if (subject !== null && row.subject_type === "payment")
+        out.push({ key: "payment", label: p.dispute, target: "disputes", refId: subject });
+    if (subject !== null && row.subject_type === "invoice")
+        out.push({
+            key: "invoice",
+            label: p.invoice(row.invoice_number ?? 0),
+            target: "invoice",
+            refId: subject,
+        });
+    if (row.visit_id !== null) {
+        out.push({ key: "visit", label: p.visit, target: "booking", refId: row.visit_id });
+        const checkedIn =
+            row.visit_checked_in_at === null ? null : parseTimestamp(row.visit_checked_in_at);
+        const completed =
+            row.visit_completed_at === null ? null : parseTimestamp(row.visit_completed_at);
+        if (evidence && checkedIn !== null)
             out.push({
-                key: "invoice",
-                label: p.invoice(row.invoice_number ?? 0),
-                target: "invoice",
-                refId: subject,
+                key: "check",
+                label:
+                    completed === null
+                        ? p.checkedIn(formatDayTime(checkedIn, zone))
+                        : p.checkInOut(
+                              formatDayTime(checkedIn, zone),
+                              formatDayTime(completed, zone),
+                          ),
+                target: "booking",
+                refId: row.visit_id,
             });
-        if (row.subject_type === "payment")
-            out.push({ key: "payment", label: p.dispute, target: "disputes", refId: subject });
-        if (row.subject_type === "booking")
-            out.push({ key: "booking", label: p.visit, target: "booking", refId: subject });
     }
+    if (evidence && row.agreement_id !== null)
+        out.push({
+            key: "agreement",
+            label: p.agreement,
+            target: "agreement",
+            refId: row.agreement_id,
+        });
+    if (
+        row.client_id !== null &&
+        (row.subject_type === "thread"
+            ? subject !== null
+            : evidence && row.client_thread_id !== null)
+    )
+        out.push({ key: "texts", label: p.texts, target: "message", refId: row.client_id });
+    if (evidence && row.receipt_invoice_id !== null)
+        out.push({
+            key: "receipt",
+            label: p.receipt(row.receipt_number ?? 0),
+            target: "invoice",
+            refId: row.receipt_invoice_id,
+        });
     if (row.client_id !== null)
         out.push({
             key: "client",
@@ -448,6 +519,7 @@ export function chatProposal(out: ProposalOut, names: StepNames, zone: string): 
         subjectType: out.subject_type ?? null,
         subjectId: out.subject_id ?? null,
         clientId: null,
+        bookingId: out.subject_type === "booking" ? (out.subject_id ?? null) : null,
         title: strings.proposals.chatTitle,
         detail: "",
         reason: null,
@@ -513,6 +585,8 @@ function inScope(p: Proposal, scope: ProposalScope): boolean {
             return true;
         case "client":
             return p.clientId === scope.id;
+        case "booking":
+            return p.bookingId === scope.id;
         default:
             return p.subjectType === scope.kind && p.subjectId === scope.id;
     }
@@ -574,7 +648,7 @@ export function useProposals(scope: ProposalScope): ProposalList {
     const zone = useBusinessZone();
     const now = useNow();
     const names = useStepNames();
-    const query = useQuery<ProposalRow>(PROPOSALS_SQL);
+    const query = useQuery<ProposalRow>(PROPOSALS_SQL, [now.toISOString()]);
     const rows = query.data;
     const all = useMemo(
         () => (available ? rows.map((r) => buildProposal(r, names, now, zone)) : NOTHING),

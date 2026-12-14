@@ -15326,6 +15326,9 @@
     "proposals.followUpDetail": {
         "message": "[{days,plural,one{{client}, {amount}, # ðåý ļåţé} other{{client}, {amount}, # ðåýš ļåţé} =0{{client}, {amount}, ðûé ţöðåý}} one two three]"
     },
+    "proposals.followUpNextVisit": {
+        "message": "[Ñéẋţ ṽîšîţ {when} one two]"
+    },
     "proposals.followUpReason": {
         "message": "[{days,plural,one{Îñṽöîçé #{n, number, ::group-off} îš # ðåý öṽéŕðûé ŵîţĥ {amount} öŵéð.} other{Îñṽöîçé #{n, number, ::group-off} îš # ðåýš öṽéŕðûé ŵîţĥ {amount} öŵéð.} =0{Îñṽöîçé #{n, number, ::group-off} îš ðûé ţöðåý ŵîţĥ {amount} öŵéð.}} Ţĥé åûţöɱåţîç ñöţîçé ŵéñţ öûţ öñ {notified}. one two three four five six seven eight]"
     },
@@ -15355,6 +15358,18 @@
     },
     "proposals.sources.visit": {
         "message": "[Ţĥé ṽîšîţ one]"
+    },
+    "proposals.sources.checkedIn": {
+        "message": "[Çĥéçķéð îñ {checkedIn} one two]"
+    },
+    "proposals.sources.checkInOut": {
+        "message": "[Çĥéçķéð îñ {checkedIn}, çĥéçķéð öûţ {checkedOut} one two]"
+    },
+    "proposals.sources.agreement": {
+        "message": "[Šîĝñéð åĝŕééɱéñţ one two]"
+    },
+    "proposals.sources.receipt": {
+        "message": "[Ŕéçéîþţ, îñṽöîçé #{n, number, ::group-off} one two]"
     },
     "proposals.step.text": {
         "message": "[Ţéẋţ {client} one]"

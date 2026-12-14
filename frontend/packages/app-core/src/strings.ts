@@ -5470,6 +5470,7 @@ interface Strings {
         readonly questionReason: (client: string) => string;
         readonly followUpTitle: (n: number) => string;
         readonly followUpDetail: (client: string, amount: string, days: number) => string;
+        readonly followUpNextVisit: (when: string) => string;
         readonly followUpReason: (
             n: number,
             days: number,
@@ -5486,6 +5487,10 @@ interface Strings {
             readonly invoice: (n: number) => string;
             readonly dispute: string;
             readonly visit: string;
+            readonly checkedIn: (checkedIn: string) => string;
+            readonly checkInOut: (checkedIn: string, checkedOut: string) => string;
+            readonly agreement: string;
+            readonly receipt: (n: number) => string;
         };
         readonly step: {
             readonly text: (client: string) => string;

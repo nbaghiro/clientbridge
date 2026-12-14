@@ -422,7 +422,7 @@ test("AI-E2E-18 rate limits and server errors end a turn with a message, and the
     });
 });
 
-test("AI-E2E-27 the owner turns the assistant on in settings, sees its use this month, and at the limit nothing is prepared", async ({
+test("AI-E2E-27 the owner turns the assistant on in settings, its surfaces appear with the assistant label, an admin sees the switch read-only, and at the limit nothing is prepared", async ({
     page,
     browser,
     request,
@@ -449,6 +449,18 @@ test("AI-E2E-27 the owner turns the assistant on in settings, sees its use this 
     ).toBeVisible({ timeout: 60_000 });
 
     const client = await newClient(page);
+    const chat = await askFromPalette(page, "Who is booked today?");
+    await turnEnded(chat);
+    await expect(chat.getByText(a.chat.writtenByAssistant, { exact: true }).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(chat).toHaveCount(0);
+    await navigate(page, `/clients?open=${client.id}`);
+    await expect(
+        page
+            .getByRole("complementary", { name: client.name, exact: true })
+            .getByRole("button", { name: a.askAboutThis, exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+
     const thread = await clientTexts(request, business, client, "Do you sell gift cards?");
     await runPlaybooks(business.id, thread);
     await navigate(page, "/today");
@@ -591,11 +603,27 @@ test("AI-E2E-29 a comparison of two weeks matches the income report, and a phone
         return ((await report.json()) as { income: { received_cents: number } }).income
             .received_cents;
     };
+    // e-Transfers received on the Wednesday of each week, so the two weeks differ and neither is empty
+    const receive = async (cents: number, on: string): Promise<void> => {
+        const invoice = await sentInvoice(page);
+        const paid = await page.request.post(`${apiUrl()}/v1/invoices/${invoice.id}/payments`, {
+            headers: writeHeaders(page),
+            data: { method: "etransfer", amount_cents: cents, received_on: on },
+        });
+        expect(paid.status(), await paid.text()).toBe(201);
+    };
+    const wednesday = (monday: string): string =>
+        new Date(Date.parse(`${monday}T12:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10);
+    await receive(1000, wednesday(lastStart));
+    await receive(400, wednesday(beforeStart));
+    const lastWeek = await received(lastStart, lastEnd);
+    const weekBefore = await received(beforeStart, beforeEnd);
+    expect([lastWeek, weekBefore]).toEqual([1000, 400]);
     const chat = await askFromPalette(page, a.suggestions.lastWeek);
     await expect(
         answer(
             chat,
-            `Last week you took in ${String(await received(lastStart, lastEnd))} cents in all, and the week before ${String(await received(beforeStart, beforeEnd))} cents.`,
+            `Last week you took in ${String(lastWeek)} cents in all, and the week before ${String(weekBefore)} cents.`,
         ),
     ).toBeVisible({ timeout: 90_000 });
     await expect(chat.getByText(a.tools.read(a.tools.reports), { exact: true })).toHaveCount(2);

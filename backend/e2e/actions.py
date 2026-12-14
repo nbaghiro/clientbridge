@@ -38,6 +38,7 @@ from clientbridge.core.db import SessionLocal, engine
 from clientbridge.core.deps import Principal
 from clientbridge.core.ids import new_id
 from clientbridge.core.namespaces import confine_to_namespace
+from clientbridge.core.scoping import scoped_delete
 from clientbridge.core.zones import zone
 from clientbridge.integrations.expo import expo_message, get_push_sender
 from clientbridge.integrations.llm import (
@@ -62,6 +63,7 @@ from clientbridge.integrations.twilio import (
     get_sms_sender,
     twilio_signature,
 )
+from clientbridge.models.assistant import Proposal
 from clientbridge.models.billing import Invoice, Line, Order
 from clientbridge.models.business import Business, Staff
 from clientbridge.models.catalog import GiftCard, Item, Package, Subscription
@@ -1360,6 +1362,32 @@ async def playbooks(business_id: str, subject_id: str | None) -> Row:
     return {"business": business_id, "proposals": made}
 
 
+async def forget_proposals(business_id: str, keep: list[str]) -> Row:
+    """Delete a run business's playbook proposals except the case's own."""
+    namespace = _run_namespace(business_id)
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        rows = await db.scalars(
+            scoped_delete(Proposal, business_id)
+            .where(Proposal.conversation_id.is_(None), Proposal.id.not_in(keep))
+            .returning(Proposal.id)
+        )
+        deleted = list(rows.all())
+        await db.commit()
+    return {"business": business_id, "deleted": deleted}
+
+
+async def forget_proposals_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions forget-proposals")
+    parser.add_argument("business_id")
+    parser.add_argument("--keep", action="append", default=[], help="a proposal the case made")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await forget_proposals(args.business_id, args.keep)))
+    finally:
+        await engine.dispose()
+
+
 async def playbooks_main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(prog="python -m e2e.actions playbooks")
     parser.add_argument("business_id")
@@ -1792,6 +1820,7 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "check-in": lambda argv: asyncio.run(check_in_main(argv)),
     "model-fault": model_fault_main,
     "playbooks": lambda argv: asyncio.run(playbooks_main(argv)),
+    "forget-proposals": lambda argv: asyncio.run(forget_proposals_main(argv)),
     "invoice-overdue": lambda argv: asyncio.run(invoice_overdue_main(argv)),
     "assistant": lambda argv: asyncio.run(assistant_main(argv)),
 }
