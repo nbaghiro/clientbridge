@@ -83,15 +83,25 @@ async def submit_evidence(
     return dispute
 
 
+def held(dispute: stripe.Dispute) -> bool:
+    """Evidence the app sent is no sandbox verdict, so Stripe keeps that dispute under review."""
+    return (
+        dispute.status == "under_review"
+        and dispute.evidence.uncategorized_text not in EVIDENCE.values()
+    )
+
+
 async def settle_disputes(
     account: str, charge_id: str, metadata: dict[str, str], *, apply: bool
 ) -> int | None:
-    """What lost disputes took from an owned charge, losing any still open; None if only planned."""
+    """What lost or held disputes took from an owned charge, losing open ones; None if planned."""
     listed = await stripe.Dispute.list_async(charge=charge_id, stripe_account=account)
     disputes = [dispute async for dispute in listed.auto_paging_iter()]
     if any(dispute.livemode or dispute.charge != charge_id for dispute in disputes):
         raise ValueError("dispute does not belong to the owned charge")
-    open_disputes = [d for d in disputes if d.status in ("needs_response", "under_review")]
+    open_disputes = [
+        d for d in disputes if d.status in ("needs_response", "under_review") and not held(d)
+    ]
     if open_disputes and not apply:
         return None
     for dispute in open_disputes:
@@ -99,7 +109,7 @@ async def settle_disputes(
         disputes.append(
             await submit_evidence(account, dispute, "lose", metadata["clientbridge_qa_run"])
         )
-    return sum(dispute.amount for dispute in disputes if dispute.status == "lost")
+    return sum(dispute.amount for dispute in disputes if dispute.status == "lost" or held(dispute))
 
 
 async def settled(account: str, refund: stripe.Refund, *, slow: bool) -> stripe.Refund:
