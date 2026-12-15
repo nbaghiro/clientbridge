@@ -168,9 +168,13 @@ export async function leavePortal(page: Page): Promise<void> {
     });
 }
 
-/** Adds a Mastercard in the open Billing Portal, which becomes the plan's card. */
+/** Adds a Mastercard in the open Billing Portal's wallet as the default card, which the plan charges. */
 export async function addPortalCard(page: Page): Promise<void> {
-    await page.getByRole("link", { name: "Add payment method" }).click({ timeout: 60_000 });
+    await page.getByRole("link", { name: "Wallet", exact: true }).click({ timeout: 60_000 });
+    await page
+        .getByRole("link", { name: "Add payment method", exact: true })
+        .or(page.getByRole("button", { name: "Add payment method", exact: true }))
+        .click({ timeout: 60_000 });
     const card = page.locator('iframe[title="Secure payment input frame"]').first().contentFrame();
     await card
         .getByRole("textbox", { name: /Card number/ })
@@ -180,18 +184,30 @@ export async function addPortalCard(page: Page): Promise<void> {
     await card.locator("#payment-countryInput").selectOption("CA");
     const postal = card.getByRole("textbox", { name: /Postal|ZIP/ });
     if (await postal.isVisible()) await postal.fill("V8S 1Z1");
+    await page.getByRole("checkbox", { name: "Use as default payment method" }).check();
     // Link's offer can open under the pointer and take the first press
     await expect(async () => {
-        await page.getByTestId("confirm").click({ timeout: 5000 });
+        await page
+            .getByRole("button", { name: "Add payment method", exact: true })
+            .click({ timeout: 5000 });
         await expect(page.getByText(/Mastercard/).first()).toBeVisible({ timeout: 20_000 });
     }).toPass({ timeout: 90_000 });
 }
 
 /** Cancels the plan in the open Billing Portal, for the end of its period. */
 export async function cancelInPortal(page: Page): Promise<void> {
-    await page.getByRole("link", { name: "Cancel subscription" }).click({ timeout: 60_000 });
-    await page.getByTestId("confirm").click({ timeout: 60_000 });
-    await expect(page.getByText(/^Cancels /).first()).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("link", { name: "Overview", exact: true }).click({ timeout: 60_000 });
+    await page.getByTestId(/^overview-active-plan-sub_/).click({ timeout: 60_000 });
+    await page
+        .getByRole("button", { name: "Cancel plan", exact: true })
+        .or(page.getByRole("link", { name: "Cancel plan", exact: true }))
+        .click({ timeout: 60_000 });
+    await page
+        .getByRole("button", { name: "Confirm cancellation", exact: true })
+        .click({ timeout: 60_000 });
+    await expect(page.getByText("Plan cancelled", { exact: true })).toBeVisible({
+        timeout: 60_000,
+    });
 }
 
 export function invite(page: Page, email: string) {
