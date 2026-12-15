@@ -400,6 +400,42 @@ test("STR-E04 a lost dispute takes back a forfeited deposit, and a deposit paid 
     }
 });
 
+/** Waits until the dispute opened on the settled payment and Stripe's withdrawal is in the books. */
+async function disputeBooked(clientId: string) {
+    await expect
+        .poll(
+            async () =>
+                (await clientMoney(clientId)).payments.map((p) => [
+                    p.kind,
+                    p.status,
+                    p.dispute_status,
+                ]),
+            { timeout: 120_000 },
+        )
+        .toEqual([["payment", "succeeded", "needs_response"]]);
+    const [payment] = (await clientMoney(clientId)).payments;
+    if (payment === undefined) throw new Error("the disputed payment is missing");
+    const intentId = payment.provider_ref ?? "";
+    let opened = await stripeDispute("show", intentId);
+    let disputed = await clientMoney(clientId);
+    // Stripe books the withdrawal a moment after the dispute opens, so both sides are reread
+    await expect
+        .poll(
+            async () => {
+                opened = await stripeDispute("show", intentId);
+                disputed = await clientMoney(clientId);
+                return [
+                    opened.transactions.map((row) => row.reporting_category).sort(),
+                    (categoryTotals(disputed.entries).stripe ?? 0) - opened.net_cents,
+                ];
+            },
+            { timeout: 90_000 },
+        )
+        .toEqual([["charge", "dispute"], 0]);
+    await expectEventsHandled(opened.events);
+    return { payment, opened, disputed };
+}
+
 /** Every dispute event Stripe sent for the charge reached the app and was handled. */
 async function expectEventsHandled(events: { id: string; type: string }[]): Promise<void> {
     await expect
@@ -423,35 +459,9 @@ test("STR-E24 a won dispute gives back the sale and books the fee as Stripe sett
         await test.step("a won dispute reverses the withdrawal", async () => {
             const client = await createClient(owner);
             const invoiceId = await payInvoiceByLink(owner, customer, client, DISPUTE_CARD, info);
-            await expect
-                .poll(
-                    async () =>
-                        (await clientMoney(client.id)).payments.map((p) => [
-                            p.kind,
-                            p.status,
-                            p.dispute_status,
-                        ]),
-                    { timeout: 120_000 },
-                )
-                .toEqual([["payment", "succeeded", "needs_response"]]);
-            const paymentId = (await clientMoney(client.id)).payments[0]?.id ?? "";
-            const intentId = (await clientMoney(client.id)).payments[0]?.provider_ref ?? "";
-            let opened = await stripeDispute("show", intentId);
-            let disputed = await clientMoney(client.id);
-            // Stripe books the withdrawal a moment after the dispute opens, so both sides are reread
-            await expect
-                .poll(
-                    async () => {
-                        opened = await stripeDispute("show", intentId);
-                        disputed = await clientMoney(client.id);
-                        return [
-                            opened.transactions.map((row) => row.reporting_category).sort(),
-                            (categoryTotals(disputed.entries).stripe ?? 0) - opened.net_cents,
-                        ];
-                    },
-                    { timeout: 90_000 },
-                )
-                .toEqual([["charge", "dispute"], 0]);
+            const { payment, opened, disputed } = await disputeBooked(client.id);
+            const paymentId = payment.id;
+            const intentId = payment.provider_ref ?? "";
             expect(opened.disputes).toEqual([
                 expect.objectContaining({ status: "needs_response", amount: 2000 }),
             ]);
@@ -583,15 +593,8 @@ test("AI-E2E-20 dispute evidence the owner approves reaches the bank's dispute i
         await signIn(owner);
         const client = await createClient(owner);
         await payInvoiceByLink(owner, customer, client, DISPUTE_CARD, info);
-        await expect
-            .poll(
-                async () =>
-                    (await clientMoney(client.id)).payments.map((p) => [p.kind, p.dispute_status]),
-                { timeout: 120_000 },
-            )
-            .toEqual([["payment", "needs_response"]]);
-        const [payment] = (await clientMoney(client.id)).payments;
-        if (payment === undefined) throw new Error("the disputed payment is missing");
+        // a draft is stale once its payment changes, so the payment settles before the assistant drafts
+        const { payment } = await disputeBooked(client.id);
 
         // only the run's Birch & Bark holds the lane's Stripe account, and the lane runs one case at a time
         const business = demoId("bz_birchbark");
