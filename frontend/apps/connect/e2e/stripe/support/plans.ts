@@ -202,9 +202,11 @@ export async function cancelInPortal(page: Page): Promise<void> {
         .getByRole("button", { name: "Cancel plan", exact: true })
         .or(page.getByRole("link", { name: "Cancel plan", exact: true }))
         .click({ timeout: 60_000 });
-    await page
-        .getByRole("button", { name: "Confirm cancellation", exact: true })
-        .click({ timeout: 60_000 });
+    // the review page confirms with a second button of the same name
+    await expect(
+        page.getByRole("heading", { name: "Review your changes", exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+    await page.getByRole("button", { name: "Cancel plan", exact: true }).click({ timeout: 60_000 });
     await expect(page.getByText("Plan cancelled", { exact: true })).toBeVisible({
         timeout: 60_000,
     });
