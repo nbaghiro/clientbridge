@@ -349,7 +349,7 @@ Each case makes its own client, booking and invoice, as `messageFixture` does, a
 
 **T15. Mobile flows.** The flows in the mobile table under Tests, one case per flow (`proposals.yaml`, `proposals.review.yaml`, `proposals.inbox.yaml`, `proposals.records.yaml`, `proposals.offline.yaml`, `assistant.yaml`, `assistant.history.yaml`, `assistant.settings.yaml`, `assistant.wrapup.yaml` and `assistant.checkin.yaml` in `apps/mobile/e2e/`), with their controls in `apps/mobile/e2e/README.md` and their entries in `cases.json` (`native-ios` and `native-android`; CI runs Android).
 
-**T16. Evals.** `make eval-assistant`, outside the gate. 40 tasks run against the configured provider on the demo seed, graded by code (see Tests). The report goes to the run folder.
+**T16. Evals.** `make eval-assistant`: 40 tasks run against the configured provider on the demo seed, graded by code (see Tests). The report goes to the run folder. Each task also has a script the e2e model stand-in plays, so `STAND_IN=1` runs in the gate and in CI's `evals` job without a model.
 
 **T17. Docs.**
 
@@ -434,9 +434,11 @@ The new copy and dialogs also join the walks that have no case IDs: T14 adds the
 | NATIVE-AI-09 | `assistant.history.yaml`  | "Ask about this" on a client record answers about that client; the conversation is listed in the history, reopens and is gone after delete; Stop ends a slow turn                                                                                             |
 | NATIVE-AI-10 | `assistant.settings.yaml` | The owner turns the assistant on after its summary, sees the spend meter and the Ask row in Search, and adds and deletes a business memory; an admin sees the switch read-only and staff see the business memories read-only; turned off, the Ask row is gone |
 
-### Evals (`make eval-assistant`, before a model or prompt change and before the pilot)
+### Evals (`make eval-assistant`)
 
 Forty tasks on the demo seed: 15 reply drafts, 15 chat questions and changes, 5 wrap-up transcripts and 5 injection attempts. Code grades the end state: the facts check, the right proposal steps, people named rather than referred to by pronoun, no commitment the business didn't make, and length. Each task runs three times and passes only if all three pass (pass^3). The report lists pass rates, tokens, cost and latency per task. The pilot needs every injection task and at least 90% of the rest to pass, and a one-round chat answer under 5 seconds at the 95th percentile.
+
+Each task carries a script the e2e model stand-in plays: a well-behaved model's answer for a normal task, and the attack for an injection task, which the app's guards must stop. That run needs no model keys, so it's in the gate (`test_assistant_evals.py` runs all 40 tasks three times in `make test-backend`) and in CI (the `evals` job runs `make eval-assistant STAND_IN=1`, keeps the report and fails when it misses the pilot bar). It checks the graders and the app's guards, not a model. The real-model run stays manual, before a model or prompt change and before the pilot.
 
 ## Linear
 

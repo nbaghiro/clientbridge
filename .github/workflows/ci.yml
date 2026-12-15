@@ -97,6 +97,37 @@ jobs:
       - if: failure()
         run: make test-tier-logs
 
+  evals:
+    # every assistant eval task against the e2e model stand-in, never a real model, 3 runs each
+    name: evals
+    needs: [lint-backend, lint-frontend, lint-infra, lint-codegen]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          uv: backend
+      - run: make test-tier
+      - id: template
+        run: echo "name=$(uv run python -m e2e.database template-name)" >> "$GITHUB_OUTPUT"
+        working-directory: backend
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/clientbridge-test/templates
+          key: ${{ steps.template.outputs.name }}
+      # exits non-zero when the report misses the pilot bar
+      - run: make eval-assistant STAND_IN=1 REPEATS=3
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evals
+          path: .scratchpad/evals
+          if-no-files-found: ignore
+          retention-days: 14
+      - if: failure()
+        run: make test-tier-logs
+
   checks-contract:
     # The real StripeGateway against the tier's OpenAPI mock; marker-gated out of the default suite.
     name: checks contract
@@ -640,6 +671,7 @@ jobs:
       - lint-infra
       - lint-codegen
       - checks-backend
+      - evals
       - checks-contract
       - checks-frontend
       - checks-images

@@ -45,7 +45,7 @@ help:
 	@echo "seed             replace the demo businesses' rows; other tenants are kept"
 	@echo "seed-core        the same with only the core businesses that tests and CI run against"
 	@echo "playbooks        prepare the assistant's replies, follow-ups and dispute evidence now (BUSINESS=… for one)"
-	@echo "eval-assistant   the assistant's 40 tasks against the configured model, 3 runs each (ONLY=, MODEL=, REPEATS=, STAND_IN=1)"
+	@echo "eval-assistant   the assistant's 40 tasks, 3 runs each, against the configured model or STAND_IN=1 (ONLY=, MODEL=, REPEATS=)"
 	@echo "gen-api          regenerate the frontend api-client from the backend OpenAPI"
 	@echo "gen-sync-schema  regenerate the PowerSync client schema from models + sync streams"
 	@echo "gen-themes       regenerate themes.ts from the theme source, packages/tokens/src/themes.css"
@@ -213,10 +213,12 @@ seed-core:
 playbooks:
 	cd backend && uv run python -m scripts.playbooks $(if $(BUSINESS),--business $(BUSINESS))
 
-# Calls the real model and costs money, so it stays out of the gate; the report goes to .scratchpad/evals.
+# The real model costs money, so it runs by hand; STAND_IN=1 plays each task's script on the test tier,
+# as CI's evals job does. The report goes to .scratchpad/evals.
 eval-assistant:
-	cd backend && uv run python -m scripts.eval_assistant $(if $(ONLY),--only $(ONLY)) \
-		$(if $(MODEL),--model $(MODEL)) $(if $(REPEATS),--repeats $(REPEATS)) $(if $(STAND_IN),--stand-in)
+	cd backend && uv run python -m $(if $(STAND_IN),e2e.database python -m) scripts.eval_assistant \
+		$(if $(ONLY),--only $(ONLY)) $(if $(MODEL),--model $(MODEL)) $(if $(REPEATS),--repeats $(REPEATS)) \
+		$(if $(STAND_IN),--stand-in)
 
 gen-api:
 	cd backend && uv run python -m scripts.export_openapi > ../frontend/packages/api-client/openapi.json

@@ -100,22 +100,25 @@ def _fault(name: str) -> Fault:
 
 
 def load_scenarios(path: Path = SCENARIOS) -> Scenarios:
-    """Scripted chat rounds by a phrase in the question: each round says text or makes calls."""
+    """Scripted rounds by a phrase in the question: each round says text or makes calls."""
     loaded = json.loads(path.read_text())
     if not isinstance(loaded, dict):
         raise ScenarioError(f"{path.name} must map phrases to rounds")
-    scenarios: Scenarios = {}
-    for phrase, rounds in _object(loaded).items():
-        if not isinstance(rounds, list) or not rounds:
-            raise ScenarioError(f"scenario {phrase!r} needs a list of rounds")
-        scenarios[phrase.lower()] = [_round(phrase, entry) for entry in rounds]
-    return scenarios
+    return {phrase.lower(): scenario(phrase, rounds) for phrase, rounds in _object(loaded).items()}
+
+
+def scenario(phrase: str, rounds: Json) -> list[Round]:
+    """A chat round says text or makes calls; a fast call's round answers its schema and says."""
+    if not isinstance(rounds, list) or not rounds:
+        raise ScenarioError(f"scenario {phrase!r} needs a list of rounds")
+    return [_round(phrase, entry) for entry in rounds]
 
 
 def _round(phrase: str, entry: Json) -> Round:
     round_ = _object(entry)
     calls = round_.get("calls")
-    if isinstance(round_.get("say"), str) and calls is None:
+    said = isinstance(round_.get("say"), str)
+    if calls is None and (said or isinstance(round_.get("answer"), dict)):
         return round_
     if isinstance(calls, list) and calls:
         for call in calls:
@@ -123,7 +126,7 @@ def _round(phrase: str, entry: Json) -> Round:
             if not isinstance(spec.get("name"), str) or not isinstance(spec.get("args", {}), dict):
                 raise ScenarioError(f"scenario {phrase!r} has a call without a name or args")
         return round_
-    raise ScenarioError(f"each round of {phrase!r} has either 'say' or 'calls'")
+    raise ScenarioError(f"each round of {phrase!r} has 'say', 'answer' or 'calls'")
 
 
 def _object(value: Json | None) -> JsonObject:
@@ -298,6 +301,16 @@ def _weeks() -> JsonObject:
     }
 
 
+def _labelled(facts: list[str]) -> JsonObject:
+    """Each "label: value" fact by its label in snake case, the first of a label kept."""
+    found: JsonObject = {}
+    for fact in facts:
+        label, colon, value = fact.partition(": ")
+        if colon:
+            found.setdefault(re.sub(r"\W+", "_", label.lower()).strip("_"), value)
+    return found
+
+
 def _known(question: str, body: JsonObject) -> JsonObject:
     """What a scripted round can read besides tool results: the question and what it names."""
     return {
@@ -305,6 +318,7 @@ def _known(question: str, body: JsonObject) -> JsonObject:
         "opened_from": _opened_from(question),
         "memories": _memories(body),
         "weeks": _weeks(),
+        "fact": _labelled(_facts(question)),
     }
 
 
@@ -346,8 +360,16 @@ def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) 
     facts = _facts(question)
     draft = (f"Thanks for your message. {' '.join(facts)}" if facts else question) + invented
     schema = _object(_object(body.get("generationConfig")).get("responseSchema"))
+    phrase = max((p for p in scenarios if p in question.lower()), key=len, default=None)
+    rounds = scenarios[phrase] if phrase is not None else []
+    # a fast call has no history, so its scripted round is always the first
+    fast = rounds[0] if rounds and isinstance(rounds[0].get("answer"), dict) else None
+    if fast is not None and schema:
+        return [{"text": json.dumps(_fill(fast["answer"], _known(question, body), {}))}]
     if schema:
         return [{"text": json.dumps(_instance(schema, draft))}]
+    if fast is not None and isinstance(fast.get("say"), str):
+        return [{"text": f"{_fill(fast['say'], _known(question, body), {})}{invented}"}]
     if facts:
         return [{"text": draft}]
     results: dict[str, JsonObject] = {}
@@ -361,8 +383,6 @@ def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) 
                 while key in results:
                     key, repeat = f"{name}#{repeat}", repeat + 1
                 results[key] = _object(response.get("response"))
-    phrase = max((p for p in scenarios if p in question.lower()), key=len, default=None)
-    rounds = scenarios[phrase] if phrase is not None else []
     played = sum(1 for content in later if content.get("role") == "model")
     known = _known(question, body)
     if played < len(rounds):

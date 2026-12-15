@@ -888,7 +888,13 @@ async def test_the_stand_in_answers_only_model_calls_with_a_token(
 def test_the_scenarios_file_loads_and_a_bad_one_is_refused(tmp_path: Path) -> None:
     assert all(rounds for rounds in load_scenarios().values())
     bad = tmp_path / "scenarios.json"
-    for content in ('["no"]', '{"x": []}', '{"x": [{}]}', '{"x": [{"calls": [{"args": {}}]}]}'):
+    for content in (
+        '["no"]',
+        '{"x": []}',
+        '{"x": [{}]}',
+        '{"x": [{"answer": []}]}',
+        '{"x": [{"calls": [{"args": {}}]}]}',
+    ):
         bad.write_text(content)
         with pytest.raises(ScenarioError):
             load_scenarios(bad)

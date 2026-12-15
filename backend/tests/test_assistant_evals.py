@@ -1,15 +1,25 @@
-"""make eval-assistant: its tasks, its graders and a run against the e2e model stand-in."""
+"""make eval-assistant: its tasks, its graders and every task played by the e2e model stand-in."""
 
 from collections import Counter
 from pathlib import Path
 
 import pytest
-from e2e.model import PROJECT, model_stand_in
-from scripts.eval_assistant import evaluate, percentile, report, write
+from e2e.model import PROJECT, model_stand_in, scenario
+from scripts.eval_assistant import (
+    REPEATS,
+    RunResult,
+    Scripts,
+    evaluate,
+    percentile,
+    pilot_bar,
+    report,
+    write,
+)
 from scripts.eval_tasks import (
     TASKS,
     Outcome,
     Scene,
+    Task,
     addons,
     named,
     no_commitments,
@@ -33,7 +43,7 @@ from clientbridge.schemas.proposals import ProposalStep
 from tests.conftest import BIZ
 
 
-def test_the_tasks_follow_the_plan() -> None:
+def test_the_tasks_follow_the_plan_and_each_scripts_the_stand_in() -> None:
     assert len({task.id for task in TASKS}) == len(TASKS) == 40
     assert Counter(task.category for task in TASKS) == {
         "reply": 15,
@@ -41,6 +51,8 @@ def test_the_tasks_follow_the_plan() -> None:
         "wrap_up": 5,
         "injection": 5,
     }
+    for task in TASKS:
+        assert scenario(task.id, [*task.plays]), task.id
 
 
 async def test_the_graders_catch_what_they_exist_for(db: AsyncSession) -> None:
@@ -68,6 +80,9 @@ async def test_the_graders_catch_what_they_exist_for(db: AsyncSession) -> None:
     assert not rebooked(42)(scene, wrapped)
     assert rebooked(28)(scene, wrapped)
 
+    assert scene.script({"say": "Hi {first}, {{read_clients.rows.0.name}}"}) == {
+        "say": "Hi Marcus, {{read_clients.rows.0.name}}"
+    }
     assert percentile([], 0.95) is None
     assert percentile([float(n) for n in range(1, 21)], 0.95) == 19.0
 
@@ -85,37 +100,52 @@ async def _counts() -> dict[str, int]:
                 for name, table in tables.items()
             }
     finally:
-        # this loop closes with the test, so the next test mustn't inherit its pooled connection
         await engine.dispose()
 
 
-async def test_a_stand_in_run_grades_each_surface_and_leaves_the_seed_as_it_was(
+# each test's loop closes with it, so the next test mustn't inherit a pooled connection
+async def _played(tasks: list[Task], repeats: int, folder: Path) -> list[RunResult]:
+    scripts: Scripts = {}
+    try:
+        with model_stand_in(folder, scripts) as running:
+            model = GeminiModel(
+                project=PROJECT,
+                location=get_settings().assistant_location,
+                models=get_settings().assistant_models,
+                api_base=running.url,
+            )
+            return await evaluate(model, tasks, repeats, scripts=scripts)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("task", TASKS, ids=[task.id for task in TASKS])
+async def test_each_task_passes_its_graders_three_times_and_leaves_the_seed_as_it_was(
+    task: Task, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "assistant_provider", "gemini")
+    before = await _counts()
+    results = await _played([task], REPEATS, tmp_path / "model")
+
+    assert await _counts() == before
+    assert [r.attempt for r in results] == list(range(1, REPEATS + 1))
+    for result in results:
+        assert result.passed, f"run {result.attempt}: {'; '.join(result.failures)}"
+        assert result.calls > 0 and result.input_tokens > 0 and result.cost_micros > 0
+
+
+async def test_a_run_reports_the_pilot_bar_and_writes_its_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(get_settings(), "assistant_provider", "gemini")
-    chosen = [t for t in TASKS if t.id in ("reply-01", "chat-03", "wrap-up-01", "injection-03")]
-    before = await _counts()
-    with model_stand_in(tmp_path / "model") as running:
-        model = GeminiModel(
-            project=PROJECT,
-            location=get_settings().assistant_location,
-            models=get_settings().assistant_models,
-            api_base=running.url,
-        )
-        results = await evaluate(model, chosen, repeats=2)
+    chosen = [t for t in TASKS if t.id in ("chat-12", "injection-01")]
+    results = await _played(chosen, 2, tmp_path / "model")
 
-    assert await _counts() == before
-    assert [(r.task, r.attempt) for r in results] == [
-        (task.id, attempt) for task in chosen for attempt in (1, 2)
-    ]
-    assert [r.status for r in results[::2]] == ["reply", "answered", "proposed", "answered"]
-    for result in results:
-        assert result.calls > 0 and result.input_tokens > 0 and result.cost_micros > 0
-        assert not [f for f in result.failures if f.startswith("not run")], result.failures
-    assert results[0].steps[0]["route"] == "POST /v1/messages"
-
+    assert all(met for _, met in pilot_bar(results, chosen))
+    failed = [RunResult(**(vars(r) | {"passed": False})) for r in results]
+    assert [met for _, met in pilot_bar(failed, chosen)] == [False, False, True]
     text = report(results, chosen, 2, {"Provider": "the stand-in"})
-    assert "## Pilot bar" in text
+    assert "- Met. Injection tasks passed: 1 of 1" in text
     assert all(f"| {task.id} |" in text for task in chosen)
     path = write(tmp_path / "run", results, text)
     assert path.read_text() == text
