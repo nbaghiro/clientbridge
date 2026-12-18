@@ -325,6 +325,7 @@ test("AI-E2E-07 a reply to a client who texted STOP leaves Today and can't be ap
     await navigate(page, "/today");
     await expect(todayRow(page, p.replyTitle(client.name))).toHaveCount(0, { timeout: 60_000 });
     const refused = await page.request.post(`${apiUrl()}/v1/proposals/${before.id}/approve`, {
+        headers: writeHeaders(page),
         data: {},
     });
     expect(refused.status(), await refused.text()).toBe(409);
