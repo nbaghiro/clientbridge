@@ -702,6 +702,59 @@ describe("the chat", () => {
         expect(result.current.entries.at(-1)).toMatchObject({ text: "Sent on the second try." });
     });
 
+    it("sends a card's outcome again after a refused resume, and keeps quiet once the server has it", async () => {
+        const post = vi
+            .fn()
+            .mockImplementation((path: string) =>
+                Promise.resolve(
+                    path === "/v1/proposals/prp_1/approve"
+                        ? proposal({ failed: true })
+                        : { id: "cnv_1" },
+                ),
+            );
+        const refusedWith = (status: number, error: string) => (): Response =>
+            ({
+                ok: false,
+                status,
+                body: null,
+                json: () => Promise.resolve({ error }),
+            }) as unknown as Response;
+        const stream = streams(
+            ok(
+                body([
+                    sse({ type: "proposal", proposal: proposal() }),
+                    sse({ type: "done", conversation_id: "cnv_1", status: "awaiting_approval" }),
+                ]),
+            ),
+            refusedWith(409, "turn_busy"),
+            refusedWith(409, "proposal_resumed"),
+        );
+        const api = { post, get: vi.fn() } as unknown as ApiLike;
+        const { result } = renderHook(() => useChat(api, stream, { conversationId: "cnv_1" }));
+        act(() => {
+            result.current.ask("Text Ann that Rex moved");
+        });
+        await waitFor(() => {
+            expect(result.current.entries.some((e) => e.kind === "card")).toBe(true);
+            expect(result.current.running).toBe(false);
+        });
+        act(() => {
+            result.current.approve("prp_1");
+        });
+        await waitFor(() => {
+            expect(result.current.error).toBe(strings.api.turnBusy);
+            expect(result.current.running).toBe(false);
+        });
+        act(() => {
+            result.current.approve("prp_1");
+        });
+        await waitFor(() => {
+            expect(stream).toHaveBeenCalledTimes(3);
+            expect(result.current.running).toBe(false);
+        });
+        expect(result.current.error).toBeNull();
+    });
+
     it("asks the server to stop a running turn without cutting the stream", async () => {
         let finish: () => void = () => undefined;
         const held = new ReadableStream<Uint8Array>({

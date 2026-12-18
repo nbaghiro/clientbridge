@@ -475,6 +475,11 @@ _RECORD_ID = re.compile(rf"\b(?:{'|'.join(sorted(set(PREFIXES.values())))})_[0-9
 # a running turn's task, kept so it isn't collected while its stream has gone
 _RUNNING: set[asyncio.Task[None]] = set()
 _UNVISITED = frozenset({"canceled", "no_show"})
+_GONE: JsonObject = {
+    "status": "gone",
+    "note": "the card expired or was cleared before the model heard its outcome; "
+    "read the record to see where things stand",
+}
 _LABEL_SUFFIX = re.compile(r"_(?:ids?|cents)$")
 
 
@@ -1562,6 +1567,7 @@ class AssistantService:
                 opening["linked"] = await tools.record(data.record.type, data.record.id)
         else:
             opening = await self._resumed(conversation_id, entries, data.proposal_id or "")
+        caught_up = await self._decided(conversation_id, entries, data.proposal_id)
         setting = await self._setting(business)
         # the turn runs on short sessions of its own, so the request's holds nothing meanwhile
         await self.db.commit()
@@ -1569,7 +1575,9 @@ class AssistantService:
         if token is None:
             raise Conflict("a turn is already running in this conversation", code="turn_busy")
         queue: asyncio.Queue[TurnEvent | None] = asyncio.Queue()
-        task = asyncio.create_task(self._turn(conversation_id, opening, setting, queue, token))
+        task = asyncio.create_task(
+            self._turn(conversation_id, [*caught_up, opening], setting, queue, token)
+        )
         _RUNNING.add(task)
         task.add_done_callback(_RUNNING.discard)
         return _drained(queue)
@@ -1901,28 +1909,47 @@ class AssistantService:
         )
         if proposal is None:
             raise NotFound("proposal not found", code="proposal_not_found")
-        steps = [ProposalStep.model_validate(step) for step in proposal.steps]
-        results: list[Json] = [
-            {"route": step.route, "result": _json(step.result)} for step in steps
-        ]
-        failed = any(step.result is not None and not _step_succeeded(step.result) for step in steps)
-        if proposal.status == "approved":
-            content: JsonObject = {"status": "approved", "steps": results}
-        elif proposal.status == "dismissed":
-            content = {"status": "dismissed", "note": "the person dismissed this change"}
-        elif failed:
-            content = {"status": "failed", "steps": results}
-        else:
+        content = _outcome(proposal)
+        if content is None:
             raise Conflict("the card is still waiting for a decision", code="proposal_open")
-        # a failed card can be approved again, so its later success is a new outcome to send
-        if any(
-            e.get("kind") == "resume"
-            and e.get("proposal_id") == proposal_id
-            and _schema(e.get("content")).get("status") == content["status"]
-            for e in entries
-        ):
+        if _sent(entries, proposal_id, content):
             raise Conflict("this card's outcome was already sent", code="proposal_resumed")
         return {"kind": "resume", "proposal_id": proposal_id, "content": content}
+
+    async def _decided(
+        self, conversation_id: str, entries: Sequence[JsonObject], skip: str | None
+    ) -> list[JsonObject]:
+        """Outcomes of cards the model hasn't heard, since the app's resume can be lost."""
+        carded = [
+            proposal_id
+            for entry in entries
+            if entry.get("kind") == "model"
+            and (proposal_id := _str(entry.get("proposal"))) is not None
+            and proposal_id != skip
+        ]
+        if not carded:
+            return []
+        found = await self.db.scalars(
+            scoped(Proposal, self.biz).where(
+                Proposal.id.in_(carded), Proposal.conversation_id == conversation_id
+            )
+        )
+        proposals = {proposal.id: proposal for proposal in found}
+        caught_up: list[JsonObject] = []
+        for proposal_id in dict.fromkeys(carded):
+            proposal = proposals.get(proposal_id)
+            if proposal is not None:
+                content = _outcome(proposal)
+            # an expired card is deleted, and a decided one is pruned after the model heard it
+            elif any(
+                e.get("kind") == "resume" and e.get("proposal_id") == proposal_id for e in entries
+            ):
+                content = None
+            else:
+                content = _GONE
+            if content is not None and not _sent(entries, proposal_id, content):
+                caught_up.append({"kind": "resume", "proposal_id": proposal_id, "content": content})
+        return caught_up
 
     async def _setting(self, business: Business) -> _Setting:
         user = await self.db.get(User, self.principal.user_id)
@@ -1946,14 +1973,14 @@ class AssistantService:
     async def _turn(
         self,
         conversation_id: str,
-        opening: JsonObject,
+        openings: Sequence[JsonObject],
         setting: _Setting,
         queue: "asyncio.Queue[TurnEvent | None]",
         token: str,
     ) -> None:
         status: TurnStatus = "failed"
         try:
-            status = await self._loop(conversation_id, opening, setting, queue.put_nowait, token)
+            status = await self._loop(conversation_id, openings, setting, queue.put_nowait, token)
         except SpendLimitReached:
             status = "spend_limit"
         except ModelUnavailable as error:
@@ -1976,14 +2003,14 @@ class AssistantService:
     async def _loop(
         self,
         conversation_id: str,
-        opening: JsonObject,
+        openings: Sequence[JsonObject],
         setting: _Setting,
         emit: Callable[[TurnEvent], None],
         token: str,
     ) -> TurnStatus:
         chat = self.chat
         deadline = time.monotonic() + TURN_SECONDS
-        await self._append(conversation_id, [opening])
+        await self._append(conversation_id, openings)
         entries, memories = await self._history(conversation_id)
         await self._summarise(conversation_id, entries, setting, deadline)
         loaded: list[str] = []
@@ -2574,6 +2601,29 @@ def _ended(stop: StopReason) -> TurnStatus:
     if stop == "stop":
         return "answered"
     return "round_limit" if stop == "max_tokens" else "failed"
+
+
+def _outcome(proposal: Proposal) -> JsonObject | None:
+    """What came of a card, as the model reads it; None while it waits for a decision."""
+    steps = [ProposalStep.model_validate(step) for step in proposal.steps]
+    results: list[Json] = [{"route": step.route, "result": _json(step.result)} for step in steps]
+    if proposal.status == "approved":
+        return {"status": "approved", "steps": results}
+    if proposal.status == "dismissed":
+        return {"status": "dismissed", "note": "the person dismissed this change"}
+    if any(step.result is not None and not _step_succeeded(step.result) for step in steps):
+        return {"status": "failed", "steps": results}
+    return None
+
+
+def _sent(entries: Sequence[JsonObject], proposal_id: str, content: JsonObject) -> bool:
+    """Whether the model has this outcome; a failed card approved again has a new one to hear."""
+    return any(
+        e.get("kind") == "resume"
+        and e.get("proposal_id") == proposal_id
+        and _schema(e.get("content")).get("status") == content["status"]
+        for e in entries
+    )
 
 
 def _step_succeeded(result: Mapping[str, object]) -> bool:

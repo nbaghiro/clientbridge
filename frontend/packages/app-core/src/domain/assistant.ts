@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { type ApiLike, type Attempt, attemptKey, failureMessage } from "../api";
+import { type ApiLike, type Attempt, attemptKey, failedCode, failureMessage } from "../api";
 import {
     CALENDAR,
     formatMonthDay,
@@ -783,7 +783,7 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
         if (!finished && !abort.signal.aborted) await recover(id);
     };
 
-    const go = (body: Record<string, unknown>): void => {
+    const go = (body: Record<string, unknown>, outcome?: string): void => {
         if (busy.current) return;
         busy.current = true;
         begun.current = false;
@@ -792,6 +792,11 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
         setError(null);
         turn(body)
             .catch((failure: unknown) => {
+                if (outcome !== undefined && !begun.current) {
+                    // the server tells the model this outcome with the next question instead
+                    resumed.current.delete(outcome);
+                    if (failedCode(failure) === "proposal_resumed") return;
+                }
                 setError(
                     isConnectionFailure(failure)
                         ? t.connectionLost
@@ -816,7 +821,7 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
                 const key = `${proposalId}:${String(outcome)}`;
                 if (outcome === null || resumed.current.has(key)) return;
                 resumed.current.add(key);
-                go({ proposal_id: proposalId });
+                go({ proposal_id: proposalId }, key);
             })
             .catch((failure: unknown) => {
                 setError(failureMessage(failure, strings.proposals.actionError));
