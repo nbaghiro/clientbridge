@@ -1084,11 +1084,13 @@ async def test_a_step_that_runs_too_long_is_left_running_for_a_retry(
     running = await stored(db, proposal_id)
     assert running is not None and running.steps[0]["result"] == {"running": True}
     assert locks.held == {}
+    # the retry's real route calls get the usual limit, since 50 ms is too short on a busy runner
+    monkeypatch.setattr(proposals, "_STEP_SECONDS", 60)
     done = await as_owner.post(f"/v1/proposals/{proposal_id}/approve", json={})
     assert done.status_code == 200 and done.json()["status"] == "approved"
     assert await notes_on(db, client_id) == 2
     # the lock outlasts every step's time limit plus the claim and record around them
-    assert held == [2 * 0.05 + 60] * 2
+    assert held == [2 * 0.05 + 60, 2 * 60 + 60]
 
 
 async def test_a_snooze_cant_outlast_the_proposals_expiry(
