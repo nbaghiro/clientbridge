@@ -1281,7 +1281,9 @@ deleted from the database.
 ### Wrap-up
 
 `POST /v1/assistant/wrap-up` takes a checked-in visit and the transcript of what the member said about it,
-dictated on the phone with `expo-speech-recognition` so only text reaches the server. Owners, admins and
+dictated on the phone with `expo-speech-recognition`. Recognition is required to run on the device
+(`requiresOnDeviceRecognition`), so no audio goes to Apple or Google and only text reaches the server; a
+phone that can't transcribe on the device offers typing instead. Owners, admins and
 the visit's own staff can call it. The model reads the transcript into a note, the products used, when the
 next visit should be and whether to tell the client (`prompts/wrap_up.md`). Code matches each product to
 a catalog item and the next visit to an open time up to 14 days after the day asked for. The result is
