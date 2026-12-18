@@ -3,8 +3,8 @@
 from typing import Protocol
 from uuid import uuid4
 
-from clientbridge.core.config import get_settings
 from clientbridge.core.errors import AppError
+from clientbridge.core.shared_redis import shared_redis
 
 _RELEASE = (
     "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0"
@@ -18,14 +18,10 @@ class Locks(Protocol):
 
 class RedisLocks:
     async def _command(self, *args: str | int) -> object:
-        from redis.asyncio import Redis
         from redis.exceptions import RedisError
 
         try:
-            async with Redis.from_url(
-                get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2
-            ) as redis:
-                return await redis.execute_command(*args)
+            return await shared_redis().execute_command(*args)
         except RedisError as error:
             raise AppError(
                 "locking is temporarily unavailable", code="locks_unavailable", status_code=503

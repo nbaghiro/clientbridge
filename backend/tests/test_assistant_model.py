@@ -24,6 +24,7 @@ from e2e.model import (
 )
 from google.oauth2.credentials import Credentials
 from pydantic import BaseModel, Field, ValidationError
+from redis.asyncio import Redis
 
 from clientbridge.core import clock
 from clientbridge.core.config import get_settings
@@ -52,6 +53,7 @@ from clientbridge.integrations.llm import (
     spend_month,
     without_links,
 )
+from clientbridge.integrations.turns import RedisTurnState
 from clientbridge.services.assistant import REQUEST_CHECK_SCHEMA
 from tests.conftest import BIZ
 from tests.helpers import EnvSettings
@@ -622,6 +624,24 @@ async def test_spend_is_shared_through_redis() -> None:
     assert await RedisSpendStore().add(business, "2026-10", 50) == 300
     assert await store.spent(business, "2026-10") == 300
     assert await store.spent(business, "2026-11") == 0
+
+
+async def test_redis_commands_share_one_pooled_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[str] = []
+    original = Redis.from_url
+
+    def counted(url: str, *, socket_connect_timeout: int, socket_timeout: int) -> Redis:
+        opened.append(url)
+        return original(
+            url, socket_connect_timeout=socket_connect_timeout, socket_timeout=socket_timeout
+        )
+
+    monkeypatch.setattr(Redis, "from_url", counted)
+    store, turns = RedisSpendStore(), RedisTurnState()
+    for _ in range(5):
+        await store.spent(f"biz_{secrets.token_hex(4)}", "2026-10")
+        await turns.stopping("cnv_shared")
+    assert len(opened) <= 1
 
 
 async def test_without_redis_calls_stop_but_a_finished_call_is_kept(

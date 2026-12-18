@@ -551,7 +551,7 @@ async def test_remember_saves_the_business_for_owners_and_the_person_for_staff(
     personal = await staff.run("remember", {"text": "Keep my replies short"}, theirs)
     too_long = await owner.run("remember", {"text": "x" * 301}, mine)
     assert too_long.refused and too_long.content["error"] == "invalid_arguments"
-    team = {"text": "We close early on Fridays", "scope": "business"}
+    team: JsonObject = {"text": "We close early on Fridays", "scope": "business"}
     refused = await staff.run("remember", team, theirs)
     assert refused.refused and refused.content["status"] == 403
     assert "for this person instead" in str(refused.content["message"])
@@ -581,7 +581,7 @@ async def test_staff_get_no_card_for_a_change_only_an_owner_or_admin_makes(
 ) -> None:
     conversation = await _conversation(db, STAFF_USER)
     before = await _count(db, Proposal)
-    item = {"name": "Wax", "kind": "product", "price_cents": 1200}
+    item: JsonObject = {"name": "Wax", "kind": "product", "price_cents": 1200}
     for outcome in (
         await staff.run("create_item", item, conversation),
         await staff.changes(conversation, [("create_item", item)]),

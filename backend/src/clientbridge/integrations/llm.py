@@ -12,6 +12,7 @@ from typing import Literal, Protocol
 from clientbridge.core import clock
 from clientbridge.core.config import AssistantTier, get_settings
 from clientbridge.core.errors import AppError
+from clientbridge.core.shared_redis import shared_redis
 from clientbridge.core.zones import zone
 from clientbridge.models.business import Plan
 
@@ -241,14 +242,10 @@ class RedisSpendStore:
     """Micro-dollars per business and month, shared by every API and worker process."""
 
     async def _command(self, *args: str | int) -> int:
-        from redis.asyncio import Redis
         from redis.exceptions import RedisError
 
         try:
-            async with Redis.from_url(
-                get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2
-            ) as redis:
-                result = await redis.execute_command(*args)
+            result = await shared_redis().execute_command(*args)
         except RedisError as error:
             raise ModelUnavailable("assistant spend is temporarily unavailable") from error
         return int(result) if isinstance(result, (bytes, str, int)) else 0

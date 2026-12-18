@@ -3,11 +3,11 @@ import time
 from collections import defaultdict, deque
 
 from fastapi import Request
-from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from clientbridge.core.config import get_settings
 from clientbridge.core.errors import AppError, TooManyRequests
+from clientbridge.core.shared_redis import shared_redis
 
 
 class RateLimiter:
@@ -92,12 +92,9 @@ async def allow_action(address: str, scope: str, limiter: RateLimiter) -> bool:
         "if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; return n"
     )
     try:
-        async with Redis.from_url(
-            settings.redis_url, socket_connect_timeout=2, socket_timeout=2
-        ) as redis:
-            count = await redis.execute_command(
-                "EVAL", script, "1", key, str(int(limiter.window_s * 1000))
-            )
+        count = await shared_redis().execute_command(
+            "EVAL", script, "1", key, str(int(limiter.window_s * 1000))
+        )
         return isinstance(count, int) and count <= limiter.limit
     except RedisError as error:
         raise AppError("request limiting is temporarily unavailable", status_code=503) from error
@@ -112,10 +109,7 @@ async def release_action(address: str, scope: str, limiter: RateLimiter) -> None
     # only while the window's key lives: decrementing a lapsed one would recreate it with no expiry
     script = "if redis.call('EXISTS', KEYS[1]) == 1 then redis.call('DECR', KEYS[1]) end"
     try:
-        async with Redis.from_url(
-            settings.redis_url, socket_connect_timeout=2, socket_timeout=2
-        ) as redis:
-            await redis.execute_command("EVAL", script, "1", _action_key(address, scope))
+        await shared_redis().execute_command("EVAL", script, "1", _action_key(address, scope))
     except RedisError:
         return  # the count just lapses with its window
 
