@@ -1,8 +1,9 @@
 """The provider-neutral language model interface, the provider choice and each business's spend."""
 
+import json
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -18,6 +19,7 @@ _log = logging.getLogger(__name__)
 # a month's counter outlives the month, so a late call still counts against it
 _SPEND_TTL_SECONDS = 62 * 24 * 3600
 MICROS_PER_CENT = 10_000
+_CHARS_PER_TOKEN = 4
 
 type Json = str | int | float | bool | None | list[Json] | dict[str, Json]
 type JsonObject = dict[str, Json]
@@ -201,6 +203,28 @@ def cost_micros(usage: Usage) -> int:
         + (usage.output + usage.thinking) * price.output
     )
     return int(cost.to_integral_value(rounding="ROUND_CEILING"))
+
+
+def estimated_usage(request: Generation, written: Sequence[Part] = ()) -> Usage:
+    """A cut-off call's likely bill at about four characters a token, since it reports none."""
+    tools = sum(
+        len(tool.name) + len(tool.description) + len(json.dumps(tool.parameters))
+        for tool in request.tools
+    )
+    sent = len(request.system) + tools + sum(_chars(p) for t in request.turns for p in t.parts)
+    return Usage(
+        model=get_settings().assistant_models[request.tier],
+        input=-(-sent // _CHARS_PER_TOKEN),
+        output=-(-sum(_chars(part) for part in written) // _CHARS_PER_TOKEN),
+    )
+
+
+def _chars(part: Part) -> int:
+    if isinstance(part, Text):
+        return len(part.text)
+    if isinstance(part, ToolCall):
+        return len(part.name) + len(json.dumps(part.arguments))
+    return len(part.name) + len(json.dumps(part.content))
 
 
 def spend_month(now: datetime, timezone: str) -> str:

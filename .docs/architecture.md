@@ -1314,8 +1314,9 @@ class LanguageModel(Protocol):
 The adapter cleans schemas to the subset Vertex takes, retries 429 and 5xx answers twice with backoff
 within the deadline, and logs one usage line per call. Each call's cost, from `ASSISTANT_PRICES`, is added
 to the business's month in Redis (`RedisSpendStore`), and a call is refused with `assistant_limit` once the
-month's spend reaches the plan's limit. The chat and the playbooks share that limit. A call cut off by stop
-or the deadline returns no usage, so its cost isn't counted. Switching providers is described in
+month's spend reaches the plan's limit. The chat and the playbooks share that limit. A call cut off by stop,
+the deadline or an error partway through returns no usage, so its cost is estimated from its length and
+counted. Switching providers is described in
 [operations](operations.md#switching-providers).
 
 The apps share everything else through app-core: `domain/proposals.ts` (the replica queries,

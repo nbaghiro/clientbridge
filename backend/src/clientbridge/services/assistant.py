@@ -54,6 +54,7 @@ from clientbridge.integrations.llm import (
     Usage,
     assert_spend_left,
     assistant_offered,
+    estimated_usage,
     record_spend,
     spend_limit_cents,
     spend_month,
@@ -2125,20 +2126,33 @@ class AssistantService:
                     endings.append(chunk)
 
         task = asyncio.create_task(consume())
+        cut: TurnStatus | None = None
         try:
             while not task.done():
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    return "round_limit"
+                    cut = "round_limit"
+                    break
                 await asyncio.wait({task}, timeout=min(_STOP_POLL_SECONDS, left))
                 if not task.done() and await self.chat.turns.stopping(conversation_id):
-                    return "stopped"
+                    cut = "stopped"
+                    break
         finally:
             if not task.done():
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
-        task.result()
+        # a call cut off reports no usage, though Vertex bills what it read and wrote
+        if cut is not None:
+            await record_spend(self.chat.spend, self.biz, estimated_usage(request, parts), timezone)
+            return cut
+        try:
+            task.result()
+        except ModelUnavailable:
+            if parts:
+                usage = estimated_usage(request, parts)
+                await record_spend(self.chat.spend, self.biz, usage, timezone)
+            raise
         ending = endings[-1] if endings else None
         usage = ending.usage if ending is not None else None
         if usage is not None:
@@ -2224,25 +2238,30 @@ class AssistantService:
             "changes": [*changes],
             "offered": [*_offered(entries)],
         }
+        ends = min(deadline, time.monotonic() + REQUEST_CHECK_SECONDS)
+        check = Generation(
+            tier="fast",
+            system=request_check_prompt(),
+            turns=(Turn(role="user", parts=(Text(_dumped(request)),)),),
+            output_schema=REQUEST_CHECK_SCHEMA,
+            max_tokens=REQUEST_CHECK_TOKENS,
+            deadline=ends,
+        )
         try:
             model = self.chat.model
             if model is None:
                 raise ModelUnavailable("no language model is configured")
             await assert_spend_left(self.chat.spend, self.biz, setting.plan, setting.timezone)
-            ends = min(deadline, time.monotonic() + REQUEST_CHECK_SECONDS)
-            generated = await asyncio.wait_for(
-                model.generate(
-                    Generation(
-                        tier="fast",
-                        system=request_check_prompt(),
-                        turns=(Turn(role="user", parts=(Text(_dumped(request)),)),),
-                        output_schema=REQUEST_CHECK_SCHEMA,
-                        max_tokens=REQUEST_CHECK_TOKENS,
-                        deadline=ends,
-                    )
-                ),
-                max(ends - time.monotonic(), 0),
-            )
+            try:
+                generated = await asyncio.wait_for(
+                    model.generate(check), max(ends - time.monotonic(), 0)
+                )
+            except (ModelUnavailable, TimeoutError):
+                # a check that ran to its deadline was read by the model, so its input is billed
+                if time.monotonic() >= ends:
+                    usage = estimated_usage(check)
+                    await record_spend(self.chat.spend, self.biz, usage, setting.timezone)
+                raise
             await record_spend(self.chat.spend, self.biz, generated.usage, setting.timezone)
             asked = _Asked.model_validate_json(generated.text).asked
         except (ModelUnavailable, SpendLimitReached, TimeoutError, ValidationError) as error:

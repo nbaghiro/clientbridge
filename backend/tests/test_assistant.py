@@ -34,9 +34,12 @@ from clientbridge.integrations.llm import (
     Generation,
     JsonObject,
     ModelUnavailable,
+    Part,
     Text,
     ToolCall,
     ToolResult,
+    cost_micros,
+    estimated_usage,
     get_language_model,
     get_spend_store,
     record_spend,
@@ -752,6 +755,13 @@ async def test_a_request_check_that_fails_makes_no_card(
     (finished,) = [event for event in events if event["type"] == "tool_finished"]
     assert finished["refused"] is True and finished["error"] == "request_unchecked"
     assert done(events) == ("spend_limit" if failure == "spend_limit" else "answered")
+    if failure == "timeout":
+        # the check that ran out of time still read its request, so that's counted too
+        answers = MemorySpendStore()
+        for answer in (memory, says("")):
+            await record_spend(answers, BIZ, answer.usage, ZONE)
+        month = (BIZ, spend_month(clock.now(), ZONE))
+        assert spend.micros[month] > answers.micros[month]
 
 
 async def test_a_new_question_while_a_card_waits_tells_the_model_it_still_waits(
@@ -789,8 +799,15 @@ async def test_the_token_limit_ends_a_turn(
     assert len(model.requests) == 1
 
 
+def cut_cost(request: Generation, *written: Part) -> int:
+    return cost_micros(estimated_usage(request, written))
+
+
 async def test_the_time_limit_cancels_a_slow_answer(
-    as_owner: httpx.AsyncClient, chat: None, monkeypatch: pytest.MonkeyPatch
+    as_owner: httpx.AsyncClient,
+    chat: None,
+    spend: MemorySpendStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slow = SlowModel(60.0)
     app.dependency_overrides[get_language_model] = lambda: slow
@@ -803,6 +820,7 @@ async def test_the_time_limit_cancels_a_slow_answer(
     assert time.monotonic() - started < 10.0
     # the deadline went to the adapter too, so its own retries stop there
     assert slow.asked[0].deadline is not None
+    assert spend.micros == {(BIZ, spend_month(clock.now(), ZONE)): cut_cost(slow.asked[0])}
 
 
 class SlowRoutes:
@@ -916,7 +934,7 @@ async def test_stop_skips_the_reads_but_never_drops_a_change_already_asked_for(
 
 
 async def test_stop_ends_a_slow_answer_with_nothing_saved(
-    as_owner: httpx.AsyncClient, chat: None, turns: FakeTurnState
+    as_owner: httpx.AsyncClient, chat: None, turns: FakeTurnState, spend: MemorySpendStore
 ) -> None:
     slow = SlowModel(5.0)
     app.dependency_overrides[get_language_model] = lambda: slow
@@ -936,6 +954,28 @@ async def test_stop_ends_a_slow_answer_with_nothing_saved(
     out = (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()
     assert [item["kind"] for item in out["items"]] == ["question"]
     assert out["status"] == "stopped"
+    assert spend.micros == {(BIZ, spend_month(clock.now(), ZONE)): cut_cost(slow.asked[0])}
+
+
+class BrokenStream(FakeLanguageModel):
+    """Starts an answer, then loses the connection to the model partway through."""
+
+    async def stream(self, request: Generation) -> AsyncIterator[Chunk]:
+        self.requests.append(request)
+        yield Chunk(parts=(Text("Tuesday is"),))
+        raise ModelUnavailable("the model is unavailable, try again shortly")
+
+
+async def test_an_answer_cut_by_an_error_still_counts_what_it_cost(
+    as_owner: httpx.AsyncClient, chat: None, spend: MemorySpendStore
+) -> None:
+    broken = BrokenStream()
+    app.dependency_overrides[get_language_model] = lambda: broken
+    created = (await as_owner.post("/v1/assistant/conversations")).json()
+    events = await ask(as_owner, str(created["id"]), "When is Mia in?")
+    assert done(events) == "failed"
+    cost = cut_cost(broken.requests[0], Text("Tuesday is"))
+    assert spend.micros == {(BIZ, spend_month(clock.now(), ZONE)): cost}
 
 
 async def test_the_stop_route_flags_the_running_turn(
