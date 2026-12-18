@@ -274,32 +274,36 @@ export async function openConnectDay(
     openings: Openings,
     date: string,
 ): Promise<OpenTime[]> {
-    const strip = async (): Promise<{ date: string }[]> => {
+    const strip = async (): Promise<{ week: Response; shown: { date: string }[] }> => {
         await expect.poll(() => openings.days.length).toBeGreaterThan(0);
-        const last = openings.days[openings.days.length - 1];
-        if (last === undefined) throw new Error("No openings loaded");
-        return ((await last.json()) as { days: { date: string }[] }).days;
+        const week = openings.days[openings.days.length - 1];
+        if (week === undefined) throw new Error("No openings loaded");
+        return { week, shown: ((await week.json()) as { days: { date: string }[] }).days };
     };
-    const forDate = (): Response[] =>
-        openings.slots.filter(
-            (response) => new URL(response.url()).searchParams.get("date") === date,
-        );
+    // a day the page already picked isn't fetched again, so match the strip's query, not a count
+    const forDate = (week: Response): Response[] => {
+        const asked = new URL(week.url()).searchParams;
+        return openings.slots.filter((response) => {
+            const q = new URL(response.url()).searchParams;
+            return (
+                q.get("date") === date &&
+                q.get("staff_id") === asked.get("staff_id") &&
+                q.get("extra_min") === asked.get("extra_min")
+            );
+        });
+    };
     for (let week = 0; week < 8; week++) {
-        const shown = await strip();
+        const { week: shownWeek, shown } = await strip();
         const index = shown.findIndex((day) => day.date === date);
         if (index >= 0) {
-            const loaded = forDate().length;
             const radio = page
                 .getByRole("radiogroup", { name: b.date, exact: true })
                 .getByRole("radio")
                 .nth(index);
-            const already = (await radio.getAttribute("aria-checked")) === "true";
             await radio.click();
             await expect(radio).toHaveAttribute("aria-checked", "true");
-            await expect
-                .poll(() => forDate().length)
-                .toBeGreaterThan(already ? Math.max(loaded - 1, 0) : loaded);
-            const latest = forDate().at(-1);
+            await expect.poll(() => forDate(shownWeek).length).toBeGreaterThan(0);
+            const latest = forDate(shownWeek).at(-1);
             if (latest === undefined) throw new Error(`No times loaded for ${date}`);
             return ((await latest.json()) as { slots: OpenTime[] }).slots;
         }
