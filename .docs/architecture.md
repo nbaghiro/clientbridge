@@ -1276,7 +1276,7 @@ to that person in the `user_self` stream. Both go through the notes routes (`ser
 business holds at most 50 business memories and each person 20, of up to 300 characters; past a limit the
 route answers `memory_limit`, and a longer one `memory_too_long`. The model can't save a memory itself:
 `remember` makes a proposal, and a staff member's `remember` makes a personal memory. A deleted memory is
-deleted from the database.
+deleted from the database, and removing a member deletes their personal memories in that business.
 
 ### Wrap-up
 

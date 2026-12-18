@@ -8,7 +8,7 @@ from clientbridge.core import clock
 from clientbridge.core.ids import new_id
 from clientbridge.models.business import Business, Staff
 from clientbridge.models.catalog import Item
-from clientbridge.models.clients import Client
+from clientbridge.models.clients import Client, Note
 from clientbridge.models.platform import Audit
 from clientbridge.models.scheduling import Booking, Hours, Recurrence, Slot
 from clientbridge.services.deliveries import DELIVERIES_JOB, run_deliveries
@@ -137,6 +137,37 @@ async def test_removal_without_future_work_needs_no_choice(
         "series_ended": [],
     }
     assert await _status(db, leaving) == "removed"
+
+
+async def test_removal_deletes_the_members_personal_memories_and_keeps_the_rest(
+    as_owner: httpx.AsyncClient, db: AsyncSession, factory: Factory
+) -> None:
+    leaving = await _member(db, factory, "Memory Mo")
+    member = await db.get(Staff, leaving)
+    assert member is not None and member.user_id is not None
+    elsewhere = await factory.business()
+    kept = [
+        Note(id=new_id("note"), business_id=BIZ, parent_type="business", parent_id=BIZ, body="b"),
+        Note(
+            id=new_id("note"),
+            business_id=elsewhere.id,
+            parent_type="user",
+            parent_id=member.user_id,
+            body="their note at another business",
+        ),
+    ]
+    gone = Note(
+        id=new_id("note"),
+        business_id=BIZ,
+        parent_type="user",
+        parent_id=member.user_id,
+        body="Rufus's owner is going through a divorce",
+    )
+    db.add_all([*kept, gone])
+    await db.flush()
+    ok(await _remove(as_owner, leaving))
+    left = set(await db.scalars(select(Note.id).where(Note.id.in_([n.id for n in [*kept, gone]]))))
+    assert left == {n.id for n in kept}
 
 
 async def test_removal_reassigns_visits_and_series_to_a_named_member(
