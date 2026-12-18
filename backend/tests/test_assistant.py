@@ -66,6 +66,8 @@ from clientbridge.services.assistant import (
     tool_registry,
 )
 from clientbridge.services.bookings import BookingService
+from clientbridge.services.consents import record_text_reply
+from clientbridge.services.messaging import client_number
 from clientbridge.services.proposals import (
     AppRouteCaller,
     Called,
@@ -1466,6 +1468,34 @@ async def test_a_wrap_up_is_one_card_whose_steps_apply_once_approved(
     assert [sent.body for sent in sms.sent] == [steps[3]["body"]["body"]]
     texts = await db.scalars(select(Message).where(Message.direction == "out"))
     assert steps[3]["body"]["body"] in [text.body for text in texts]
+
+
+@pytest.mark.parametrize("reason", ["no_mobile_number", "texts_stopped"])
+async def test_a_wrap_up_for_a_client_who_cant_be_texted_lets_the_booking_tell_them(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession, reason: str
+) -> None:
+    booking_id, client_id = await visit(db)
+    client = await db.get(Client, client_id)
+    number = client_number(client) if client is not None else None
+    assert client is not None and number is not None
+    if reason == "no_mobile_number":
+        client.phone = None
+        await db.flush()
+    else:
+        await record_text_reply(db, BIZ, client_id, number, stop=True)
+    model.queue(reading(), says("Rufus did great today."))
+
+    res = await wrap(as_owner, booking_id)
+    assert res.status_code == 201, res.text
+    steps = res.json()["items"][2]["proposal"]["steps"]
+    assert [step["route"] for step in steps] == [
+        "POST /v1/notes",
+        f"POST /v1/bookings/{booking_id}/addons",
+        "POST /v1/bookings",
+    ]
+    assert steps[2]["body"]["notify"] is True
+    # no text is drafted for a client it can't reach
+    assert len(model.requests) == 1
 
 
 async def test_a_wrap_up_still_applies_after_the_visit_is_completed(

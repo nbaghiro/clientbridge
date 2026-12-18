@@ -108,7 +108,8 @@ from clientbridge.services.billing import BillingService
 from clientbridge.services.bookings import BookingService, local_day
 from clientbridge.services.catalog import CatalogService
 from clientbridge.services.clients import ClientService
-from clientbridge.services.messaging import MessageService
+from clientbridge.services.consents import texts_stopped
+from clientbridge.services.messaging import MessageService, client_number
 from clientbridge.services.plans import serving
 from clientbridge.services.playbooks import unsupported
 from clientbridge.services.proposals import (
@@ -1617,9 +1618,10 @@ class AssistantService:
                 f"next visit: {visit.service.name} on "
                 f"{format_day_and_time(locale, next_visit, business.timezone)}"
             )
+        # a client who can't be texted hears of the rebooking from its own confirmation instead
         message = (
             await self._wrap_up_message(business, facts, data.transcript, deadline)
-            if draft.tell_client
+            if draft.tell_client and await self._textable(business, visit.client)
             else None
         )
         steps: list[ProposalStep] = []
@@ -1653,6 +1655,13 @@ class AssistantService:
             raise Unprocessable("the wrap-up asked for nothing to do", code="wrap_up_empty")
         return await self._wrapped(
             visit, data, idempotency_key, draft.summary, steps, locale, business
+        )
+
+    async def _textable(self, business: Business, client: Client) -> bool:
+        return (
+            business.sms_number is not None
+            and client_number(client) is not None
+            and not await texts_stopped(self.db, self.biz, client.id)
         )
 
     async def _wrapped_before(self, data: WrapUpIn, key: str) -> ConversationOut | None:
