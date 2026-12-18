@@ -143,6 +143,7 @@ CHAT_FILE = PROMPTS / "chat.md"
 SUMMARY_FILE = PROMPTS / "summary.md"
 WRAP_UP_FILE = PROMPTS / "wrap_up.md"
 WRAP_UP_MESSAGE_FILE = PROMPTS / "wrap_up_message.md"
+REQUEST_CHECK_FILE = PROMPTS / "request_check.md"
 MAX_ROUNDS = 10
 TURN_SECONDS = 45.0
 # longer than a turn's 45 seconds, so a lock outlives only a turn whose process died
@@ -163,6 +164,22 @@ REBOOK_SEARCH_DAYS = 14
 MESSAGE_CHARS = 1000
 WRAP_UP_SUMMARY_CHARS = 300
 NOTE_CHARS = 4000
+REQUEST_CHECK_TOKENS = 256
+REQUEST_CHECK_SECONDS = 15.0
+REQUEST_MESSAGES = 20
+REQUEST_MESSAGE_CHARS = 2000
+NAME_CHARS = 40
+LISTED_VALUES = 10
+REQUEST_CHECK_SCHEMA: JsonObject = {
+    "type": "object",
+    "properties": {
+        "asked": {
+            "type": "boolean",
+            "description": "the person's own words ask for every change listed",
+        }
+    },
+    "required": ["asked"],
+}
 WRAP_UP_SCHEMA: JsonObject = {
     "type": "object",
     "properties": {
@@ -458,6 +475,8 @@ _RECORD_ID = re.compile(rf"\b(?:{'|'.join(sorted(set(PREFIXES.values())))})_[0-9
 # a running turn's task, kept so it isn't collected while its stream has gone
 _RUNNING: set[asyncio.Task[None]] = set()
 _UNVISITED = frozenset({"canceled", "no_show"})
+_LABEL_SUFFIX = re.compile(r"_(?:ids?|cents)$")
+_NAME_KEYS = frozenset({"name", "title", "first_name", "last_name"})
 
 
 async def offered_businesses(db: AsyncSession, user_id: str) -> list[str]:
@@ -823,6 +842,80 @@ class AssistantTools:
         if subject is not None:
             await self.record(*subject)
         return ProposalStep(route=f"{method} {path}", body=body), subject
+
+    async def changes(
+        self, conversation_id: str, calls: Sequence[tuple[str, JsonObject]]
+    ) -> list[str] | ToolOutcome:
+        """Each write call checked as a step and described by code, or the refusal it gets."""
+        try:
+            await self._own_conversation(conversation_id)
+            return [await self.change(name, arguments) for name, arguments in calls]
+        except ToolRefused as refusal:
+            return ToolOutcome(content=refusal.content, refused=True)
+        except AppError as error:
+            return ToolOutcome(content=_refusal(error), refused=True)
+
+    async def change(self, name: str, arguments: JsonObject) -> str:
+        """The change a write call makes, in words built from its checked step, never free text."""
+        step, _ = await self.step(name, arguments)
+        tool = self.registry.tools[name]
+        action = tool.description.split(". ")[0].rstrip(".")
+        parts = {param: _path_part(arguments, param) for param in tool.path_params}
+        fields = _schema(tool.parameters.get("properties"))
+        # remember's note body is built in code, while its arguments hold what the model chose
+        body = _validated(Remember, arguments).model_dump() if name == "remember" else step.body
+        details = [
+            f"{_LABEL_SUFFIX.sub('', key).replace('_', ' ')}: "
+            f"{await self._said(key, value, _schema(fields.get(key)))}"
+            for key, value in [*parts.items(), *body.items()]
+            if value is not None
+        ]
+        return f"{action}. {'; '.join(details)}" if details else f"{action}."
+
+    async def _said(self, key: str, value: object, schema: JsonObject) -> str:
+        """A value as code renders it; text the model chose shows only as one of its enum."""
+        business = await self.business()
+        locale = locale_for(business=business)
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        if isinstance(value, int) and key.endswith("_cents"):
+            return format_money(locale, value, currency_for(business))
+        if isinstance(value, int | float):
+            return str(value)
+        if isinstance(value, list):
+            items: list[object] = [*value]
+            single = key.removesuffix("s")
+            inner = _schema(schema.get("items"))
+            listed = [await self._said(single, item, inner) for item in items[:LISTED_VALUES]]
+            if len(items) > LISTED_VALUES:
+                listed.append(f"and {len(items) - LISTED_VALUES} more")
+            return "; ".join(listed) or "none"
+        if isinstance(value, dict):
+            nested = _schema(schema.get("properties"))
+            said = [
+                f"{k.replace('_', ' ')} {await self._said(k, v, _schema(nested.get(k)))}"
+                for k, v in {str(k): v for k, v in value.items()}.items()
+                if v is not None
+            ]
+            return f"({', '.join(said)})"
+        if not isinstance(value, str):
+            return "(not shown)"
+        subject = _SUBJECT_PARAMS.get(key)
+        if subject is not None:
+            return _named(await self.record(subject, value))
+        if key.endswith(("_id", "_ids")) and _RECORD_ID.fullmatch(value):
+            return value
+        with suppress(ValueError):
+            moment = datetime.fromisoformat(value)
+            if moment.tzinfo is not None:
+                return format_day_and_time(locale, moment, business.timezone)
+            return value
+        if key in _NAME_KEYS or key.endswith("_name"):
+            return _quoted(value)
+        if value in _strings(schema.get("enum")):
+            return value
+        # written by the model, so it could carry what a client wrote
+        return "(text not shown)"
 
     async def record(self, subject_type: ProposalSubject, subject_id: str) -> JsonObject:
         """A record the person can see, as the answer links it; NotFound otherwise."""
@@ -1235,6 +1328,25 @@ def _subject(
     return None
 
 
+def _quoted(name: object) -> str:
+    return f"'{' '.join(str(name).split())[:NAME_CHARS]}'"
+
+
+def _named(record: JsonObject) -> str:
+    """A record a change is about, as the request check reads it."""
+    kind, client = record.get("type"), record.get("client")
+    of = f" for the client {_quoted(client)}" if isinstance(client, str) else ""
+    if kind == "client":
+        return f"the client {_quoted(record.get('name'))}"
+    if kind == "thread":
+        return f"the text thread{of}"
+    if kind == "booking":
+        return f"the visit on {record.get('starts')}{of}"
+    if kind == "invoice":
+        return f"invoice {record.get('number')}{of}"
+    return f"the payment of {record.get('amount')}{of}"
+
+
 def _refusal(error: AppError) -> JsonObject:
     return {"error": error.code, "status": error.status_code, "message": error.message}
 
@@ -1261,6 +1373,10 @@ class _Setting:
 
 class _Gone(Exception):
     pass
+
+
+class _Asked(BaseModel):
+    asked: bool
 
 
 class _Product(BaseModel):
@@ -1915,7 +2031,7 @@ class AssistantService:
                 emit(_finished(call, finished))
             proposal_id: str | None = None
             if writes:
-                proposed = await self._propose(conversation_id, writes)
+                proposed = await self._propose(conversation_id, writes, entries, setting, deadline)
                 proposal_id = proposed.proposal_id
                 if proposal_id is None:
                     for call in writes:
@@ -2019,11 +2135,80 @@ class AssistantService:
             content: JsonObject = {"error": "timed_out", "message": "the read ran past the turn"}
             return ToolOutcome(content=content, refused=True)
 
-    async def _propose(self, conversation_id: str, writes: Sequence[ToolCall]) -> ToolOutcome:
+    async def _propose(
+        self,
+        conversation_id: str,
+        writes: Sequence[ToolCall],
+        entries: Sequence[JsonObject],
+        setting: _Setting,
+        deadline: float,
+    ) -> ToolOutcome:
+        """A card for the calls, once the request check finds the person asked for them."""
+        calls = [(call.name, call.arguments) for call in writes]
         async with self.chat.sessions() as db:
-            return await self._tools(db).propose(
-                conversation_id, [(call.name, call.arguments) for call in writes]
+            changes = await self._tools(db).changes(conversation_id, calls)
+        if isinstance(changes, ToolOutcome):
+            return changes
+        refusal = await self._requested(entries, changes, setting, deadline)
+        if refusal is not None:
+            return refusal
+        async with self.chat.sessions() as db:
+            return await self._tools(db).propose(conversation_id, calls)
+
+    async def _requested(
+        self,
+        entries: Sequence[JsonObject],
+        changes: Sequence[str],
+        setting: _Setting,
+        deadline: float,
+    ) -> ToolOutcome | None:
+        """None when the person's own words ask for the changes; a refusal for the model if not."""
+        said = [
+            _text(entry)[:REQUEST_MESSAGE_CHARS]
+            for entry in entries
+            if entry.get("kind") == "question"
+        ][-REQUEST_MESSAGES:]
+        # only the person's words and the app's own description, so nothing a client wrote
+        request: JsonObject = {"person_said": [*said], "changes": [*changes]}
+        try:
+            model = self.chat.model
+            if model is None:
+                raise ModelUnavailable("no language model is configured")
+            await assert_spend_left(self.chat.spend, self.biz, setting.plan)
+            ends = min(deadline, time.monotonic() + REQUEST_CHECK_SECONDS)
+            generated = await asyncio.wait_for(
+                model.generate(
+                    Generation(
+                        tier="fast",
+                        system=request_check_prompt(),
+                        turns=(Turn(role="user", parts=(Text(_dumped(request)),)),),
+                        output_schema=REQUEST_CHECK_SCHEMA,
+                        max_tokens=REQUEST_CHECK_TOKENS,
+                        deadline=ends,
+                    )
+                ),
+                max(ends - time.monotonic(), 0),
             )
+            await record_spend(self.chat.spend, self.biz, generated.usage)
+            asked = _Asked.model_validate_json(generated.text).asked
+        except (ModelUnavailable, SpendLimitReached, TimeoutError, ValidationError) as error:
+            _log.warning(
+                "request check failed", extra={"business": self.biz, "error": type(error).__name__}
+            )
+            unchecked: JsonObject = {
+                "error": "request_unchecked",
+                "message": "the change couldn't be checked against what the person asked; "
+                "tell them so and that they can try again",
+            }
+            return ToolOutcome(content=unchecked, refused=True)
+        if asked:
+            return None
+        refused: JsonObject = {
+            "error": "not_requested",
+            "message": "the person hasn't asked for this change; ask them first whether they "
+            "want it, and prepare it only once they say so",
+        }
+        return ToolOutcome(content=refused, refused=True)
 
     async def _proposal(self, proposal_id: str) -> ProposalOut:
         async with self.chat.sessions() as db:
@@ -2132,6 +2317,11 @@ async def _drained(queue: "asyncio.Queue[TurnEvent | None]") -> AsyncGenerator[T
 @cache
 def chat_prompt() -> str:
     return CHAT_FILE.read_text().strip()
+
+
+@cache
+def request_check_prompt() -> str:
+    return REQUEST_CHECK_FILE.read_text().strip()
 
 
 @cache

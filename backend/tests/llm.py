@@ -1,3 +1,4 @@
+import json
 from collections import defaultdict
 from collections.abc import AsyncIterator, Callable
 
@@ -35,6 +36,11 @@ def says(text: str) -> Generated:
 def calls(name: str, arguments: JsonObject | None = None, *, call_id: str = "call-1") -> Generated:
     call = ToolCall(id=call_id, name=name, arguments=arguments or {})
     return Generated(parts=(call,), stop="tool_calls", usage=usage())
+
+
+def checked(asked: bool = True) -> Generated:
+    """The request check's answer: whether the person asked for the change."""
+    return Generated(parts=(Text(json.dumps({"asked": asked})),), stop="stop", usage=usage())
 
 
 def answered(parts: tuple[Part, ...], stop: StopReason = "stop") -> Generated:
