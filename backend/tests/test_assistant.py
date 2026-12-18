@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -355,6 +356,22 @@ async def test_a_change_waits_for_approval_and_the_resume_continues_with_its_res
     refused(again, 409, "proposal_resumed")
 
 
+async def test_each_turn_logs_one_content_free_line_with_its_rounds_and_duration(
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    model: FakeLanguageModel,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="clientbridge.services.assistant")
+    model.queue(calls("find_tools", {"query": "clients"}), says("Mia Chen is booked."))
+    assert done(await ask(as_owner, conversation, "Who is Mia Chen?")) == "answered"
+    [line] = [r for r in caplog.records if r.getMessage() == "assistant turn"]
+    logged = {key: line.__dict__[key] for key in ("business", "status", "rounds")}
+    assert logged == {"business": BIZ, "status": "answered", "rounds": 2}
+    assert isinstance(line.__dict__["duration_ms"], float)
+    assert "Mia" not in caplog.text
+
+
 async def test_a_failed_card_approved_again_sends_its_new_outcome_once(
     as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
 ) -> None:
@@ -453,6 +470,29 @@ async def test_a_card_that_expired_unheard_reaches_the_model_as_gone(
 
     await ask(as_owner, conversation, "Is that saved?")
     assert [part.content["status"] for part in results(model.requests[2])] == ["gone"]
+
+
+async def test_a_card_whose_step_timed_out_is_running_not_failed_at_the_next_turn(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    model.queue(calls("remember", {"text": "Open late Thursdays"}), checked(), says("Okay."))
+    model.queue(says("Still going."))
+    events = await ask(as_owner, conversation, "Remember we open late Thursdays")
+    proposal = events[0]["proposal"]
+    assert isinstance(proposal, dict)
+    row = await db.get(Proposal, proposal["id"])
+    assert row is not None
+    row.steps = [{**row.steps[0], "result": {"running": True}}]
+    await db.flush()
+
+    await ask(as_owner, conversation, "Did that save?")
+    assert "failed" not in [part.content.get("status") for part in results(model.requests[2])]
+    card = await as_owner.get(f"/v1/proposals/{proposal['id']}")
+    assert card.status_code == 200 and card.json()["failed"] is False
+    waiting = await as_owner.post(
+        f"/v1/assistant/conversations/{conversation}/turns", json={"proposal_id": proposal["id"]}
+    )
+    refused(waiting, 409, "proposal_open")
 
 
 async def test_a_blocked_answer_leaves_no_empty_model_turn_for_the_next_question(

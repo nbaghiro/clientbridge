@@ -1449,6 +1449,11 @@ class _Setting:
     context: JsonObject
 
 
+@dataclass
+class _Tally:
+    rounds: int = 0
+
+
 class _Gone(Exception):
     pass
 
@@ -2058,8 +2063,11 @@ class AssistantService:
         token: str,
     ) -> None:
         status: TurnStatus = "failed"
+        tally, started = _Tally(), time.monotonic()
         try:
-            status = await self._loop(conversation_id, openings, setting, queue.put_nowait, token)
+            status = await self._loop(
+                conversation_id, openings, setting, queue.put_nowait, token, tally
+            )
         except SpendLimitReached:
             status = "spend_limit"
         except ModelUnavailable as error:
@@ -2076,6 +2084,15 @@ class AssistantService:
             except Exception:
                 _log.exception("assistant turn could not record its end")
             await self.chat.turns.end(conversation_id, token)
+            _log.info(
+                "assistant turn",
+                extra={
+                    "business": self.biz,
+                    "status": status,
+                    "rounds": tally.rounds,
+                    "duration_ms": round((time.monotonic() - started) * 1000, 1),
+                },
+            )
             queue.put_nowait(DoneEvent(conversation_id=conversation_id, status=status))
             queue.put_nowait(None)
 
@@ -2086,6 +2103,7 @@ class AssistantService:
         setting: _Setting,
         emit: Callable[[TurnEvent], None],
         token: str,
+        tally: _Tally,
     ) -> TurnStatus:
         chat = self.chat
         deadline = time.monotonic() + TURN_SECONDS
@@ -2102,6 +2120,7 @@ class AssistantService:
             if time.monotonic() >= deadline or used >= TURN_TOKENS:
                 return "round_limit"
             await assert_spend_left(chat.spend, self.biz, setting.plan, setting.timezone)
+            tally.rounds += 1
             request = Generation(
                 tier="chat",
                 system=system_text(setting.context, memories, entries),
@@ -2704,13 +2723,16 @@ def _ended(stop: StopReason) -> TurnStatus:
 
 
 def _outcome(proposal: Proposal) -> JsonObject | None:
-    """What came of a card, as the model reads it; None while it waits for a decision."""
+    """What came of a card, as the model reads it; None while it waits or a step still runs."""
     steps = [ProposalStep.model_validate(step) for step in proposal.steps]
     results: list[Json] = [{"route": step.route, "result": _json(step.result)} for step in steps]
     if proposal.status == "approved":
         return {"status": "approved", "steps": results}
     if proposal.status == "dismissed":
         return {"status": "dismissed", "note": "the person dismissed this change"}
+    # a step cut off by its time limit may have finished, so it isn't reported as failed
+    if any(step.result is not None and step.result.get("running") is True for step in steps):
+        return None
     if any(step.result is not None and not _step_succeeded(step.result) for step in steps):
         return {"status": "failed", "steps": results}
     return None

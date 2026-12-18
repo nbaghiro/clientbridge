@@ -140,7 +140,7 @@ const NO_NAMES: StepNames = { clients: new Map(), items: new Map() };
 interface StepData {
     route: string;
     body: Record<string, unknown>;
-    result: { status?: unknown; error?: unknown } | null;
+    result: { status?: unknown; error?: unknown; running?: unknown } | null;
     question: string | null;
 }
 
@@ -169,6 +169,9 @@ export function parseSteps(raw: string | readonly unknown[]): StepData[] {
 const ran = (step: StepData): boolean => step.result !== null;
 const succeeded = (step: StepData): boolean =>
     typeof step.result?.status === "number" && step.result.status < 400;
+// a step cut off by its time limit may still finish, so approving again completes it
+const errored = (step: StepData): boolean =>
+    ran(step) && !succeeded(step) && step.result?.running !== true;
 const textOf = (step: StepData): string | null =>
     typeof step.body.body === "string" ? step.body.body : null;
 const idIn = (body: Record<string, unknown>, key: string): string | null =>
@@ -176,7 +179,7 @@ const idIn = (body: Record<string, unknown>, key: string): string | null =>
 
 /** The catalog's reason a step was refused, from the error code its route returned. */
 function stepError(step: StepData): string | null {
-    if (step.result === null || succeeded(step)) return null;
+    if (step.result === null || !errored(step)) return null;
     const code = typeof step.result.error === "string" ? step.result.error : null;
     return failureMessage({ code }, strings.proposals.stepFailed);
 }
@@ -231,7 +234,7 @@ export function changeSteps(
         key: String(i),
         ...stepTitle(step, names, zone),
         text: step.question ?? textOf(step),
-        state: !ran(step) ? "pending" : succeeded(step) ? "done" : "failed",
+        state: succeeded(step) ? "done" : errored(step) ? "failed" : "pending",
         error: stepError(step),
     }));
 }
@@ -338,7 +341,7 @@ export function buildProposal(
     const expired = expiresAt !== null && expiresAt.getTime() <= now.getTime();
     const open = row.status === "open";
     const stale = open && !started && (changed || expired);
-    const failed = open && steps.some((s) => ran(s) && !succeeded(s));
+    const failed = open && steps.some(errored);
     const snoozedUntil = row.snoozed_until === null ? null : parseTimestamp(row.snoozed_until);
     const snoozed = snoozedUntil !== null && snoozedUntil.getTime() > now.getTime();
     const draftIndex = steps.findIndex((s) => textOf(s) !== null || s.question !== null);
@@ -703,7 +706,7 @@ export interface ProposalReview {
 /** Why an approval run left the proposal open: the first refused step's reason. */
 export function runFailure(out: ProposalOut): string | null {
     if (!out.failed) return null;
-    const failed = parseSteps(out.steps).find((s) => ran(s) && !succeeded(s));
+    const failed = parseSteps(out.steps).find(errored);
     return failed === undefined ? null : stepError(failed);
 }
 

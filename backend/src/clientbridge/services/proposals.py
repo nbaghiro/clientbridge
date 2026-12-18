@@ -263,7 +263,7 @@ def _running(step: ProposalStep) -> bool:
 
 
 def _errored(step: ProposalStep) -> bool:
-    return step.result is not None and not _succeeded(step)
+    return step.result is not None and not _succeeded(step) and not _running(step)
 
 
 def steps_of(proposal: Proposal) -> list[ProposalStep]:

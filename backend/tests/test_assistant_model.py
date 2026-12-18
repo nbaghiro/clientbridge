@@ -604,6 +604,19 @@ async def test_the_spend_month_is_the_business_s_own_month() -> None:
     assert set(store.micros) == {(BIZ, "2026-10")}
 
 
+async def test_each_recorded_spend_logs_its_business_and_cost(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="clientbridge.integrations.llm")
+    cost = await record_spend(MemorySpendStore(), BIZ, Usage(model=MODEL, input=1), ZONE)
+    [line] = [r for r in caplog.records if r.getMessage() == "assistant spend"]
+    assert {key: line.__dict__[key] for key in ("business", "model", "cost_micros")} == {
+        "business": BIZ,
+        "model": MODEL,
+        "cost_micros": cost,
+    }
+
+
 def test_the_apps_own_links_are_cut_and_others_kept() -> None:
     settings = get_settings()
     page = settings.business_page_url.format(slug="birchbark")

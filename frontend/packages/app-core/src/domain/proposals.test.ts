@@ -198,6 +198,22 @@ describe("a prepared reply", () => {
         expect(failed.steps[0]?.error).toBe(strings.api.disputeClosed);
     });
 
+    it("shows a step cut off by its time limit as still to finish, not failed", () => {
+        const running = build({
+            steps: JSON.stringify([
+                {
+                    route: "POST /v1/messages",
+                    body: { client_id: "cl_ann", body: "Hi" },
+                    result: { running: true },
+                },
+            ]),
+        });
+        expect(running.stale).toBe(false);
+        expect(running.failed).toBe(false);
+        expect(running.steps[0]?.state).toBe("pending");
+        expect(running.steps[0]?.error).toBeNull();
+    });
+
     it("asks the owner a question when the reply needs a fact, with an empty answer", () => {
         const p = build({
             steps: JSON.stringify([

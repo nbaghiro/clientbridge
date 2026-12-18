@@ -286,4 +286,9 @@ async def record_spend(store: SpendStore, business_id: str, usage: Usage, timezo
         await store.add(business_id, spend_month(clock.now(), timezone), cost)
     except ModelUnavailable:
         _log.warning("could not record %s micro-dollars for %s", cost, business_id)
+    # the Redis counter lapses, so this line is the lasting record of cost per business
+    _log.info(
+        "assistant spend",
+        extra={"business": business_id, "model": usage.model, "cost_micros": cost},
+    )
     return cost
