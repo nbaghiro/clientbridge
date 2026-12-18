@@ -874,11 +874,16 @@ async def test_the_spend_limit_stops_the_turn_before_any_call(
 
 
 async def test_a_model_failure_ends_the_turn_and_the_next_question_works(
-    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    model: FakeLanguageModel,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     model.queue(calls("read_catalog"), ModelUnavailable("down"), says("Back again."))
     events = await ask(as_owner, conversation, "What do we sell?")
     assert done(events) == "failed"
+    [failed] = [r for r in caplog.records if r.getMessage() == "assistant turn failed"]
+    assert failed.__dict__["business"] == BIZ
     out = (await as_owner.get(f"/v1/assistant/conversations/{conversation}")).json()
     # the first round was saved before the second failed
     assert [item["kind"] for item in out["items"]] == ["question", "tool"]

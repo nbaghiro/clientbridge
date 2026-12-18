@@ -971,6 +971,25 @@ def test_a_rejected_webhook_raises_an_alert(cloud: Built) -> None:
     assert "severity>=ERROR" in query
 
 
+def test_a_failed_assistant_model_call_or_error_raises_an_alert(cloud: Built) -> None:
+    source = PROGRAM.parents[1] / "backend" / "src" / "clientbridge"
+    models = log_alert(cloud, "assistant-model-failures")
+    errors = log_alert(cloud, "assistant-errors")
+    for container in ("api", "worker"):
+        assert f'resource.labels.container_name="{container}"' in models
+        assert f'resource.labels.container_name="{container}"' in errors
+    for message, path in (
+        ("assistant model call failed", "integrations/gemini.py"),
+        ("playbook model call failed", "services/playbooks.py"),
+    ):
+        assert f'"{message}"' in (source / path).read_text()
+        assert f'jsonPayload.message="{message}"' in models
+    for name in ("assistant", "playbooks", "proposals"):
+        assert (source / "services" / f"{name}.py").exists()
+        assert f'jsonPayload.logger="clientbridge.services.{name}"' in errors
+    assert "severity>=ERROR" in errors
+
+
 def test_the_registry_never_deletes_a_deployed_image(cloud: Built) -> None:
     (repository,) = of_type(cloud, "gcp:artifactregistry/repository:Repository")
     policies = {dig(each, "id"): each for each in listed(dig(repository.inputs, "cleanupPolicies"))}

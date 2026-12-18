@@ -59,6 +59,24 @@ LOG_METRICS = (
         'AND jsonPayload.logger="clientbridge.services.payments" '
         'AND jsonPayload.message=~"^ledger drift" AND severity>=ERROR',
     ),
+    # a failed model call is a WARNING the person sees as a failed turn or a missing draft
+    LogMetric(
+        "assistant-model-failures",
+        "Assistant model calls that failed after their retries",
+        'resource.type="k8s_container" '
+        'AND (resource.labels.container_name="api" OR resource.labels.container_name="worker") '
+        'AND (jsonPayload.message="assistant model call failed" '
+        'OR jsonPayload.message="playbook model call failed")',
+    ),
+    LogMetric(
+        "assistant-errors",
+        "The assistant's chat, playbooks or approvals raised an error",
+        'resource.type="k8s_container" '
+        'AND (resource.labels.container_name="api" OR resource.labels.container_name="worker") '
+        'AND (jsonPayload.logger="clientbridge.services.assistant" '
+        'OR jsonPayload.logger="clientbridge.services.playbooks" '
+        'OR jsonPayload.logger="clientbridge.services.proposals") AND severity>=ERROR',
+    ),
 )
 
 

@@ -2063,11 +2063,11 @@ class AssistantService:
         except SpendLimitReached:
             status = "spend_limit"
         except ModelUnavailable as error:
-            _log.warning("assistant turn failed: %s", error.code)
+            _log.warning("assistant turn failed", extra={"business": self.biz, "code": error.code})
         except _Gone:
             _log.info("assistant conversation deleted during its turn")
         except Exception:
-            _log.exception("assistant turn failed")
+            _log.exception("assistant turn failed", extra={"business": self.biz})
         finally:
             try:
                 await self._append(conversation_id, [{"kind": "done", "status": status}])
