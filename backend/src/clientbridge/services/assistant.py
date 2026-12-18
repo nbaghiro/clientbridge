@@ -57,6 +57,7 @@ from clientbridge.integrations.llm import (
     record_spend,
     spend_limit_cents,
     spend_month,
+    without_links,
 )
 from clientbridge.integrations.locks import Locks
 from clientbridge.integrations.stripe import PaymentGateway
@@ -1172,7 +1173,7 @@ class AssistantTools:
                 "last_message": None
                 if thread.last_direction is None
                 else {
-                    "text": thread.last_body,
+                    "text": None if thread.last_body is None else without_links(thread.last_body),
                     "written_by": "client" if thread.last_direction == "in" else "business",
                     "at": _when(locale, thread.last_at, business.timezone),
                 },
@@ -1228,7 +1229,9 @@ def _json(value: object, *, redact: bool = True) -> Json:
         return out
     if isinstance(value, (list, tuple)):
         return [_json(item, redact=redact) for item in value]
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if isinstance(value, str):
+        return without_links(value) if redact else value
+    if value is None or isinstance(value, (int, float, bool)):
         return value
     return str(value)
 

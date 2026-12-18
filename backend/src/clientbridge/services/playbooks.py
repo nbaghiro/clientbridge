@@ -40,6 +40,7 @@ from clientbridge.integrations.llm import (
     assert_spend_left,
     assistant_offered,
     record_spend,
+    without_links,
 )
 from clientbridge.integrations.locks import Locks
 from clientbridge.models.assistant import Proposal, ProposalSubject
@@ -700,6 +701,7 @@ class Playbook:
             .limit(HISTORY)
         )
         return [
-            f"{'client' if message.direction == 'in' else 'business'}: {message.body}"
+            f"{'client' if message.direction == 'in' else 'business'}: "
+            f"{without_links(message.body or '')}"
             for message in reversed(recent.all())
         ]

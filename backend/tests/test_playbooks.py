@@ -283,6 +283,31 @@ async def test_the_client_texts_each_carry_the_clients_words_as_theirs(
     assert decision.output_schema is not None and draft.output_schema is None
 
 
+async def test_a_manage_link_in_the_thread_is_cut_before_the_model_reads_it(
+    db: AsyncSession, prepare: Prepare, model: Drafting
+) -> None:
+    client_id = await new_client(db, name="Ines Marr")
+    link = f"{get_settings().book_base_url}/m/secret-manage-token"
+    thread_id = await inbound(db, client_id, "Can I move my visit?", at=clock.now())
+    db.add(
+        Message(
+            id=new_id("message"),
+            business_id=BIZ,
+            thread_id=thread_id,
+            direction="out",
+            body=f"Booked! Manage it here: {link}",
+            status="sent",
+            created_at=clock.now() - timedelta(hours=1),
+        )
+    )
+    await db.flush()
+    await prepare(subject_id=thread_id)
+    assert model.requests
+    for request in model.requests:
+        assert "secret-manage-token" not in text_of(request)
+        assert "business: Booked! Manage it here: (link)" in text_of(request)
+
+
 @pytest.mark.parametrize(("notice_days", "made"), [(6, 0), (7, 1)])
 async def test_a_follow_up_waits_a_week_after_the_automatic_notice(
     db: AsyncSession, prepare: Prepare, notice_days: int, made: int

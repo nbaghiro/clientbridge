@@ -1,6 +1,7 @@
 """The provider-neutral language model interface, the provider choice and each business's spend."""
 
 import logging
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -130,6 +131,35 @@ def assistant_offered(business_id: str) -> bool:
     settings = get_settings()
     pilot = settings.assistant_pilot()
     return bool(settings.assistant_provider) and (not pilot or business_id in pilot)
+
+
+def without_links(text: str) -> str:
+    """Text with the app's own links cut out, since a manage or pay link works as a password."""
+    return _app_links(_link_bases()).sub("(link)", text)
+
+
+def _link_bases() -> tuple[str, ...]:
+    settings = get_settings()
+    return (
+        settings.book_base_url,
+        settings.shop_base_url,
+        settings.pay_base_url,
+        settings.web_base_url,
+        settings.api_base_url,
+        settings.auth_public_url,
+        settings.business_page_url,
+    )
+
+
+@lru_cache
+def _app_links(bases: tuple[str, ...]) -> re.Pattern[str]:
+    origins = [
+        re.escape(base.rstrip("/")).replace(re.escape("{slug}"), "[a-z0-9-]+")
+        for base in bases
+        if base
+    ]
+    # the path stops before closing punctuation, so the sentence around the link stays whole
+    return re.compile(rf"(?:{'|'.join(origins)})(?:[/?#]\S*[^\s.,;:!?)\]'\"])?", re.IGNORECASE)
 
 
 def get_language_model() -> LanguageModel | None:

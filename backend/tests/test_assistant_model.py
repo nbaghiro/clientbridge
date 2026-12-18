@@ -50,6 +50,7 @@ from clientbridge.integrations.llm import (
     record_spend,
     spend_limit_cents,
     spend_month,
+    without_links,
 )
 from clientbridge.services.assistant import REQUEST_CHECK_SCHEMA
 from tests.conftest import BIZ
@@ -599,6 +600,18 @@ async def test_the_spend_month_is_the_business_s_own_month() -> None:
     assert spend_month(clock.now(), "UTC") == "2026-11"
     await record_spend(store, BIZ, Usage(model=MODEL, output=1), ZONE)
     assert set(store.micros) == {(BIZ, "2026-10")}
+
+
+def test_the_apps_own_links_are_cut_and_others_kept() -> None:
+    settings = get_settings()
+    page = settings.business_page_url.format(slug="birchbark")
+    text = (
+        f"Manage it at {settings.book_base_url}/m/tok_1. Pay at {settings.pay_base_url}/p/tok_2, "
+        f"see {page}/about or https://example.com/hours"
+    )
+    assert without_links(text) == (
+        "Manage it at (link). Pay at (link), see (link) or https://example.com/hours"
+    )
 
 
 async def test_spend_is_shared_through_redis() -> None:

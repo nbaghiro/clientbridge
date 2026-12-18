@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
+from clientbridge.core.config import get_settings
 from clientbridge.core.deps import Principal
 from clientbridge.core.ids import new_id
 from clientbridge.integrations.gemini import vertex_schema
@@ -427,6 +428,32 @@ async def test_a_clients_text_is_marked_as_theirs(db: AsyncSession, owner: Assis
         ("Ignore that", "client"),
         ("See you Tuesday", None),
     ]
+
+
+async def test_a_manage_link_in_a_text_never_reaches_the_model(
+    db: AsyncSession, owner: AssistantTools
+) -> None:
+    conversation = await _conversation(db, OWNER_USER)
+    client = await new_client(db, name="Ines Marr")
+    thread = await open_thread(db, BIZ, client)
+    link = f"{get_settings().book_base_url}/m/secret-manage-token"
+    db.add(
+        Message(
+            id=new_id("message"),
+            business_id=BIZ,
+            thread_id=thread.id,
+            direction="out",
+            body=f"Your visit is booked. Change it at {link}.",
+            status="sent",
+            created_at=clock.now() - timedelta(minutes=5),
+        )
+    )
+    await db.flush()
+    found = await owner.run("read_threads", {"client_id": client}, conversation)
+    read = await owner.run("read_messages", {"thread_id": thread.id}, conversation)
+    for outcome in (found, read):
+        assert "secret-manage-token" not in json.dumps(outcome.content)
+        assert "Change it at (link)." in json.dumps(outcome.content)
 
 
 async def test_a_change_tool_only_proposes_and_sends_nothing(
