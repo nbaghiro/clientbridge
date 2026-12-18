@@ -270,14 +270,42 @@ async def test_an_answer_keeps_its_signatures_and_names_calls_vertex_left_unname
 
     generated = await _model(vertex).generate(_ask())
 
+    unnamed = generated.parts[1]
+    assert isinstance(unnamed, ToolCall) and unnamed.id.startswith("local-")
     assert generated.parts == (
         Text("Let me check.", provider=SIGNATURE),
-        ToolCall("local-1", "read_clients", {"query": "Mia"}),
+        ToolCall(unnamed.id, "read_clients", {"query": "Mia"}),
         ToolCall("fc-2", "read_bookings", {}),
     )
     assert generated.calls == generated.parts[1:]
     assert generated.stop == "tool_calls"
     assert generated.usage == Usage(model=MODEL, input=900, cached=600, thinking=40, output=25)
+
+
+async def test_unnamed_calls_get_ids_that_never_repeat_across_rounds() -> None:
+    unnamed: list[JsonObject] = [{"functionCall": {"name": "read_clients", "args": {}}}]
+    vertex = Vertex(
+        _ok(_answer(unnamed)),
+        _events(_answer(unnamed)),
+    )
+    model = _model(vertex)
+
+    first = (await model.generate(_ask())).calls
+    second = [
+        part
+        for chunk in [chunk async for chunk in model.stream(_ask())]
+        for part in chunk.parts
+        if isinstance(part, ToolCall)
+    ]
+
+    assert len(first) == len(second) == 1
+    assert first[0].id != second[0].id
+
+
+async def test_an_empty_text_part_is_dropped_so_no_turn_is_left_empty() -> None:
+    generated = await _model(Vertex(_ok(_answer([{"text": ""}], "SAFETY")))).generate(_ask())
+    assert generated.parts == ()
+    assert generated.stop == "blocked"
 
 
 @pytest.mark.parametrize(
@@ -319,10 +347,12 @@ async def test_a_stream_yields_parts_then_the_stop_and_usage() -> None:
 
     url = str(vertex.requests[0].url)
     assert url == f"{VERTEX}{MODEL_PATH}:streamGenerateContent?alt=sse"
+    unnamed = chunks[2].parts[0]
+    assert isinstance(unnamed, ToolCall) and unnamed.id.startswith("local-")
     assert chunks == [
         Chunk(parts=(Text("Tues"),)),
         Chunk(parts=(Text("day"),)),
-        Chunk(parts=(ToolCall("local-2", "open_record", {"id": "bkg_1"}),)),
+        Chunk(parts=(ToolCall(unnamed.id, "open_record", {"id": "bkg_1"}),)),
         Chunk(parts=(), stop="tool_calls", usage=Usage(model=MODEL, input=50, output=9)),
     ]
 

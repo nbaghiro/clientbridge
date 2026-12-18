@@ -2052,8 +2052,10 @@ class AssistantService:
                 "parts": [_part_json(p) for p in generated.parts],
             }
             if not calls:
-                await self._append(conversation_id, [answer])
-                entries.append(answer)
+                # a blocked answer has no parts, and a model turn without any fails every later call
+                if _spoken(answer):
+                    await self._append(conversation_id, [answer])
+                    entries.append(answer)
                 return _ended(generated.stop)
             reads = [call for call in calls if not self._writes(call.name)]
             writes = [call for call in calls if self._writes(call.name)]
@@ -2457,8 +2459,9 @@ def _rendered(live: Sequence[JsonObject], shorten_before: int) -> list[Turn]:
                 parts.append(Text(json.dumps({"opened_from": linked}, ensure_ascii=False)))
             turns.append(Turn(role="user", parts=tuple(parts)))
         elif kind == "model":
-            spoken = _parts(entry)
-            turns.append(Turn(role="model", parts=tuple(_part(p) for p in spoken)))
+            spoken = _spoken(entry)
+            if spoken:
+                turns.append(Turn(role="model", parts=tuple(_part(p) for p in spoken)))
             waiting_ids = set(_strings(entry.get("pending")))
             pending = [
                 (call.id, call.name)
@@ -2652,6 +2655,11 @@ def _entries(turns: object) -> list[JsonObject]:
 def _parts(entry: JsonObject) -> list[JsonObject]:
     parts = entry.get("parts")
     return [_schema(part) for part in parts] if isinstance(parts, list) else []
+
+
+def _spoken(entry: JsonObject) -> list[JsonObject]:
+    """A model entry's parts that say something: a call, text or a thought signature."""
+    return [p for p in _parts(entry) if "call" in p or _text(p) or p.get("provider")]
 
 
 def _text(entry: JsonObject) -> str:

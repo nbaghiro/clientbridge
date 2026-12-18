@@ -6,6 +6,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import cast
+from uuid import uuid4
 
 import httpx
 from google import genai
@@ -121,7 +122,7 @@ class GeminiModel:
                     last = response
                     if response.usage_metadata is not None:
                         usage = _usage(model, response.usage_metadata)
-                    chunk = _parts(response, offset=len(parts))
+                    chunk = _parts(response)
                     parts.extend(chunk)
                     if chunk:
                         yield Chunk(parts=chunk)
@@ -247,7 +248,7 @@ def _to_part(part: Part) -> types.Part:
     return types.Part(function_response=reply)
 
 
-def _parts(response: types.GenerateContentResponse, offset: int = 0) -> tuple[Part, ...]:
+def _parts(response: types.GenerateContentResponse) -> tuple[Part, ...]:
     candidates = response.candidates or []
     content = candidates[0].content if candidates else None
     parts: list[Part] = []
@@ -259,9 +260,10 @@ def _parts(response: types.GenerateContentResponse, offset: int = 0) -> tuple[Pa
         )
         call = part.function_call
         if call is not None and call.name:
-            call_id = call.id or f"{_LOCAL_CALL}{offset + len(parts)}"
+            # unique across the conversation, since the apps and the stored turns key on it
+            call_id = call.id or f"{_LOCAL_CALL}{uuid4().hex[:12]}"
             parts.append(ToolCall(call_id, call.name, _object(call.args), signature))
-        elif part.text is not None or signature is not None:
+        elif part.text or signature is not None:
             parts.append(Text(part.text or "", signature))
     return tuple(parts)
 
