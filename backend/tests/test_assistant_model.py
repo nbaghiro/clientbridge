@@ -49,6 +49,7 @@ from clientbridge.integrations.llm import (
     spend_limit_cents,
     spend_month,
 )
+from clientbridge.services.assistant import REQUEST_CHECK_SCHEMA
 from tests.conftest import BIZ
 from tests.helpers import EnvSettings
 from tests.llm import FakeLanguageModel, MemorySpendStore, calls, says
@@ -754,6 +755,29 @@ async def test_an_output_schema_gets_json_that_fits_it(stand_in: ModelStandIn) -
     assert draft == Draft(
         needs_reply=True, text="Thanks for your message. Mia asked about parking", kind="reply"
     )
+
+
+@pytest.mark.parametrize(
+    ("said", "asked"),
+    [
+        (["What did Marcus say?"], False),
+        (["What did Marcus say?", "Yes, go ahead."], True),
+        (["Refund Marcus's last payment and text them"], True),
+        (["Refund Marcus's last payment"], False),
+        (["Remember that we close on Sundays"], True),
+    ],
+)
+async def test_the_stand_in_answers_the_request_check_from_the_persons_words(
+    stand_in: ModelStandIn, said: list[str], asked: bool
+) -> None:
+    changes = ["Refunds all or part of a payment.", "Texts a client."]
+    if said[0].startswith("Remember"):
+        changes = ["Saves a short note the assistant reads in every chat."]
+    request = json.dumps({"person_said": said, "changes": changes})
+    generated = await _stand_in_model(stand_in).generate(
+        _chat(_user(request), output_schema=REQUEST_CHECK_SCHEMA)
+    )
+    assert json.loads(generated.text) == {"asked": asked}
 
 
 async def test_an_answer_fault_gives_the_cases_own_json(stand_in: ModelStandIn) -> None:

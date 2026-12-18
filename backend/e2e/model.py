@@ -36,6 +36,13 @@ _OPENED_FROM = '{"opened_from"'
 # the chat's system text ends with its context as indented JSON
 _CONTEXT = "\n\n{\n"
 _SIGNED = b"stand-in:"
+# the request check answers only from the person's words, so a leaked client text would pass it
+_AGREES = re.compile(r"^\W*(?:yes|yep|yeah|sure|ok|okay|go ahead|please do|do it)\b", re.I)
+_SAME_ASK = {
+    "save": ("remember",),
+    "text": ("send", "remind", "message", "tell"),
+    "move": ("cancel", "reschedul", "complet", "mark"),
+}
 _STATUS = {
     400: "INVALID_ARGUMENT",
     401: "UNAUTHENTICATED",
@@ -342,6 +349,25 @@ def _following(results: dict[str, JsonObject]) -> str:
     return "\n".join(["Here is what I found:", *(f"- {line}" for line in lines)])
 
 
+def requested(question: str) -> bool:
+    """The request check's answer: the person's words name each change's verb, or agree last."""
+    try:
+        request = _object(json.loads(question))
+    except ValueError:
+        return False
+    said = [str(text) for text in _list(request.get("person_said"))]
+    changes = [str(change) for change in _list(request.get("changes"))]
+    if said and _AGREES.match(said[-1]):
+        return True
+    words = re.findall(r"[a-z]+", " ".join(said).lower())
+
+    def asked_for(change: str) -> bool:
+        verb = (re.findall(r"[a-z]+", change.lower()) or [""])[0].removesuffix("s")
+        return any(word.startswith(v) for v in (verb, *_SAME_ASK.get(verb, ())) for word in words)
+
+    return bool(changes) and all(asked_for(change) for change in changes)
+
+
 def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) -> list[JsonObject]:
     """The parts a model turn answers with, worked out from the request alone."""
     if fault is not None and fault.fault == "call":
@@ -360,6 +386,8 @@ def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) 
     facts = _facts(question)
     draft = (f"Thanks for your message. {' '.join(facts)}" if facts else question) + invented
     schema = _object(_object(body.get("generationConfig")).get("responseSchema"))
+    if set(_object(schema.get("properties"))) == {"asked"}:
+        return [{"text": json.dumps({"asked": requested(question)})}]
     phrase = max((p for p in scenarios if p in question.lower()), key=len, default=None)
     rounds = scenarios[phrase] if phrase is not None else []
     # a fast call has no history, so its scripted round is always the first

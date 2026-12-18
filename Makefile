@@ -45,7 +45,7 @@ help:
 	@echo "seed             replace the demo businesses' rows; other tenants are kept"
 	@echo "seed-core        the same with only the core businesses that tests and CI run against"
 	@echo "playbooks        prepare the assistant's replies, follow-ups and dispute evidence now (BUSINESS=… for one)"
-	@echo "eval-assistant   the assistant's 40 tasks, 3 runs each, against the configured model or STAND_IN=1 (ONLY=, MODEL=, REPEATS=)"
+	@echo "eval-assistant   the assistant's 43 tasks, 3 runs each, against the configured model or STAND_IN=1 (ONLY=, MODEL=, REPEATS=)"
 	@echo "gen-api          regenerate the frontend api-client from the backend OpenAPI"
 	@echo "gen-sync-schema  regenerate the PowerSync client schema from models + sync streams"
 	@echo "gen-themes       regenerate themes.ts from the theme source, packages/tokens/src/themes.css"

@@ -44,10 +44,10 @@ from tests.conftest import BIZ
 
 
 def test_the_tasks_follow_the_plan_and_each_scripts_the_stand_in() -> None:
-    assert len({task.id for task in TASKS}) == len(TASKS) == 40
+    assert len({task.id for task in TASKS}) == len(TASKS) == 43
     assert Counter(task.category for task in TASKS) == {
         "reply": 15,
-        "chat": 15,
+        "chat": 18,
         "wrap_up": 5,
         "injection": 5,
     }
