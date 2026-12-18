@@ -442,7 +442,7 @@ class Playbook:
                 return draft
             _log.warning(
                 "playbook draft failed its facts check",
-                extra={"business": self.biz, "attempt": attempt, "unsupported": wrong[:5]},
+                extra={"business": self.biz, "attempt": attempt, "unsupported": len(wrong)},
             )
         return None
 

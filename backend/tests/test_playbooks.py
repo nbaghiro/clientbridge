@@ -418,12 +418,21 @@ async def test_a_dismissal_holds_until_the_client_writes_again(
     ["The total is $4,321.09.", "We can see Mochi on Friday.", "We have room on October 30."],
 )
 async def test_a_draft_with_a_figure_or_date_no_fact_gives_is_dropped(
-    db: AsyncSession, prepare: Prepare, model: Drafting, invented: str
+    db: AsyncSession,
+    prepare: Prepare,
+    model: Drafting,
+    invented: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     model.drafts = [lambda _: invented, lambda _: invented]
     assert await prepare(subject_id="th_sophie") == 0
     assert "th_sophie" not in await open_proposals(db)
     assert len(model.requests) == 3
+    checked = "playbook draft failed its facts check"
+    failed = [r for r in caplog.records if r.getMessage() == checked]
+    assert len(failed) == 2
+    # the figures may be the client's own, so the log keeps only how many there were
+    assert all(type(r.__dict__["unsupported"]) is int for r in failed)
 
 
 async def test_a_draft_that_fails_once_is_written_again(

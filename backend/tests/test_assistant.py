@@ -1706,7 +1706,11 @@ async def test_a_next_visit_with_no_open_time_refuses_the_wrap_up(
 
 
 async def test_a_text_that_fails_its_facts_check_twice_is_left_out(
-    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+    as_owner: httpx.AsyncClient,
+    chat: None,
+    model: FakeLanguageModel,
+    db: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     booking_id, _ = await visit(db)
     model.queue(
@@ -1720,6 +1724,9 @@ async def test_a_text_that_fails_its_facts_check_twice_is_left_out(
     assert [step["route"] for step in steps] == ["POST /v1/notes", "POST /v1/bookings"]
     assert steps[1]["body"]["notify"] is True
     assert len(model.requests) == 3
+    checked = "wrap-up message failed its facts check"
+    failed = [r for r in caplog.records if r.getMessage() == checked]
+    assert [type(r.__dict__["unsupported"]) for r in failed] == [int, int]
 
 
 async def test_an_unreadable_or_empty_wrap_up_is_refused(
