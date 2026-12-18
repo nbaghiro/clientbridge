@@ -350,14 +350,15 @@ def _following(results: dict[str, JsonObject]) -> str:
 
 
 def requested(question: str) -> bool:
-    """The request check's answer: the person's words name each change's verb, or agree last."""
+    """The request check's answer: the person's words name each change's verb, or agree to it."""
     try:
         request = _object(json.loads(question))
     except ValueError:
         return False
     said = [str(text) for text in _list(request.get("person_said"))]
     changes = [str(change) for change in _list(request.get("changes"))]
-    if said and _AGREES.match(said[-1]):
+    offered = {str(change) for change in _list(request.get("offered"))}
+    if said and _AGREES.match(said[-1]) and changes and all(c in offered for c in changes):
         return True
     words = re.findall(r"[a-z]+", " ".join(said).lower())
 

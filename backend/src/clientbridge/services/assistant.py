@@ -476,7 +476,6 @@ _RECORD_ID = re.compile(rf"\b(?:{'|'.join(sorted(set(PREFIXES.values())))})_[0-9
 _RUNNING: set[asyncio.Task[None]] = set()
 _UNVISITED = frozenset({"canceled", "no_show"})
 _LABEL_SUFFIX = re.compile(r"_(?:ids?|cents)$")
-_NAME_KEYS = frozenset({"name", "title", "first_name", "last_name"})
 
 
 async def offered_businesses(db: AsyncSession, user_id: str) -> list[str]:
@@ -892,11 +891,15 @@ class AssistantTools:
             return "; ".join(listed) or "none"
         if isinstance(value, dict):
             nested = _schema(schema.get("properties"))
+            given = {str(k): v for k, v in value.items() if v is not None}
+            # only keys the tool's schema names, since a free-form object's keys are model text
             said = [
-                f"{k.replace('_', ' ')} {await self._said(k, v, _schema(nested.get(k)))}"
-                for k, v in {str(k): v for k, v in value.items()}.items()
-                if v is not None
+                f"{k.replace('_', ' ')} {await self._said(k, v, _schema(nested[k]))}"
+                for k, v in given.items()
+                if k in nested
             ]
+            if unnamed := len(given) - len(said):
+                said.append(f"values not shown: {unnamed}")
             return f"({', '.join(said)})"
         if not isinstance(value, str):
             return "(not shown)"
@@ -910,8 +913,6 @@ class AssistantTools:
             if moment.tzinfo is not None:
                 return format_day_and_time(locale, moment, business.timezone)
             return value
-        if key in _NAME_KEYS or key.endswith("_name"):
-            return _quoted(value)
         if value in _strings(schema.get("enum")):
             return value
         # written by the model, so it could carry what a client wrote
@@ -2030,8 +2031,11 @@ class AssistantService:
                 loaded.extend(finished.loaded)
                 emit(_finished(call, finished))
             proposal_id: str | None = None
+            offered: list[str] = []
             if writes:
-                proposed = await self._propose(conversation_id, writes, entries, setting, deadline)
+                proposed, offered = await self._propose(
+                    conversation_id, writes, entries, setting, deadline
+                )
                 proposal_id = proposed.proposal_id
                 if proposal_id is None:
                     for call in writes:
@@ -2042,7 +2046,7 @@ class AssistantService:
                     answer["pending"] = [call.id for call in writes]
             saved: list[JsonObject] = [answer]
             if results:
-                saved.append({"kind": "results", "parts": results})
+                saved.append({"kind": "results", "parts": results, "offered": [*offered]})
             await self._append(conversation_id, saved)
             entries.extend(saved)
             if proposal_id is not None:
@@ -2142,18 +2146,19 @@ class AssistantService:
         entries: Sequence[JsonObject],
         setting: _Setting,
         deadline: float,
-    ) -> ToolOutcome:
-        """A card for the calls, once the request check finds the person asked for them."""
+    ) -> tuple[ToolOutcome, list[str]]:
+        """A card for the calls once the request check passes them, else the changes it refused."""
         calls = [(call.name, call.arguments) for call in writes]
         async with self.chat.sessions() as db:
             changes = await self._tools(db).changes(conversation_id, calls)
         if isinstance(changes, ToolOutcome):
-            return changes
+            return changes, []
         refusal = await self._requested(entries, changes, setting, deadline)
         if refusal is not None:
-            return refusal
+            offered = changes if refusal.content.get("error") == "not_requested" else []
+            return refusal, offered
         async with self.chat.sessions() as db:
-            return await self._tools(db).propose(conversation_id, calls)
+            return await self._tools(db).propose(conversation_id, calls), []
 
     async def _requested(
         self,
@@ -2168,8 +2173,12 @@ class AssistantService:
             for entry in entries
             if entry.get("kind") == "question"
         ][-REQUEST_MESSAGES:]
-        # only the person's words and the app's own description, so nothing a client wrote
-        request: JsonObject = {"person_said": [*said], "changes": [*changes]}
+        # only the person's words and the app's own descriptions, so nothing a client wrote
+        request: JsonObject = {
+            "person_said": [*said],
+            "changes": [*changes],
+            "offered": [*_offered(entries)],
+        }
         try:
             model = self.chat.model
             if model is None:
@@ -2442,6 +2451,20 @@ def _rendered(live: Sequence[JsonObject], shorten_before: int) -> list[Turn]:
                 said = {"proposal_id": entry.get("proposal_id"), **content}
                 turns.append(Turn(role="user", parts=(Text(json.dumps(said)),)))
     return _merged(turns)
+
+
+def _offered(entries: Sequence[JsonObject]) -> list[str]:
+    """Changes refused in the turn the person's latest message answers, unless a card came since."""
+    asked = [index for index, entry in enumerate(entries) if entry.get("kind") == "question"]
+    if not asked or any("proposal" in entry for entry in entries[asked[-1] :]):
+        return []
+    since = asked[-2] + 1 if len(asked) > 1 else 0
+    return [
+        change
+        for entry in entries[since : asked[-1]]
+        if entry.get("kind") == "results"
+        for change in _strings(entry.get("offered"))
+    ]
 
 
 def _results_turn(calls: Sequence[tuple[str, str]], content: JsonObject) -> Turn:

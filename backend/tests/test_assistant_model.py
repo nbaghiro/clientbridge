@@ -758,22 +758,25 @@ async def test_an_output_schema_gets_json_that_fits_it(stand_in: ModelStandIn) -
 
 
 @pytest.mark.parametrize(
-    ("said", "asked"),
+    ("said", "offered", "asked"),
     [
-        (["What did Marcus say?"], False),
-        (["What did Marcus say?", "Yes, go ahead."], True),
-        (["Refund Marcus's last payment and text them"], True),
-        (["Refund Marcus's last payment"], False),
-        (["Remember that we close on Sundays"], True),
+        (["What did Marcus say?"], [], False),
+        (["What did Marcus say?", "Yes, go ahead."], ["Refunds", "Texts"], True),
+        (["What did Marcus say?", "Yes, go ahead."], ["Refunds"], False),
+        (["What did Marcus say?", "Yes, go ahead."], [], False),
+        (["Refund Marcus's last payment and text them"], [], True),
+        (["Refund Marcus's last payment"], [], False),
+        (["Remember that we close on Sundays"], [], True),
     ],
 )
 async def test_the_stand_in_answers_the_request_check_from_the_persons_words(
-    stand_in: ModelStandIn, said: list[str], asked: bool
+    stand_in: ModelStandIn, said: list[str], offered: list[str], asked: bool
 ) -> None:
     changes = ["Refunds all or part of a payment.", "Texts a client."]
     if said[0].startswith("Remember"):
         changes = ["Saves a short note the assistant reads in every chat."]
-    request = json.dumps({"person_said": said, "changes": changes})
+    shown = [change for change in changes if change.split()[0] in offered]
+    request = json.dumps({"person_said": said, "changes": changes, "offered": shown})
     generated = await _stand_in_model(stand_in).generate(
         _chat(_user(request), output_schema=REQUEST_CHECK_SCHEMA)
     )
