@@ -1369,6 +1369,7 @@ class Chat:
 @dataclass(frozen=True)
 class _Setting:
     plan: Plan | None
+    timezone: str
     context: JsonObject
 
 
@@ -1532,7 +1533,7 @@ class AssistantService:
         business = await self.db.get(Business, self.biz)
         if business is None or not assistant_offered(self.biz):
             raise Forbidden("the assistant isn't offered to this business", code="assistant_off")
-        month = spend_month(clock.now())
+        month = spend_month(clock.now(), business.timezone)
         spent = await self.chat.spend.spent(self.biz, month)
         return SpendOut(
             month=month,
@@ -1733,7 +1734,7 @@ class AssistantService:
         model = self.chat.model
         if model is None:
             raise ModelUnavailable("no language model is configured")
-        await assert_spend_left(self.chat.spend, self.biz, business.plan)
+        await assert_spend_left(self.chat.spend, self.biz, business.plan, business.timezone)
         # no transaction stays open while the model writes
         await self.db.commit()
         generated = await model.generate(
@@ -1746,7 +1747,7 @@ class AssistantService:
                 deadline=deadline,
             )
         )
-        await record_spend(self.chat.spend, self.biz, generated.usage)
+        await record_spend(self.chat.spend, self.biz, generated.usage, business.timezone)
         return generated
 
     async def _products(self, asked: Sequence[_Product]) -> list[tuple[Item, int]]:
@@ -1940,7 +1941,7 @@ class AssistantService:
                 "now": format_day_and_time(locale, now, business.timezone),
             },
         }
-        return _Setting(plan=business.plan, context=context)
+        return _Setting(plan=business.plan, timezone=business.timezone, context=context)
 
     async def _turn(
         self,
@@ -1994,7 +1995,7 @@ class AssistantService:
                 return "stopped"
             if time.monotonic() >= deadline or used >= TURN_TOKENS:
                 return "round_limit"
-            await assert_spend_left(chat.spend, self.biz, setting.plan)
+            await assert_spend_left(chat.spend, self.biz, setting.plan, setting.timezone)
             request = Generation(
                 tier="chat",
                 system=system_text(setting.context, memories, entries),
@@ -2003,7 +2004,9 @@ class AssistantService:
                 max_tokens=CHAT_TOKENS,
                 deadline=deadline,
             )
-            generated = await self._generate(conversation_id, request, emit, deadline)
+            generated = await self._generate(
+                conversation_id, request, emit, deadline, setting.timezone
+            )
             if isinstance(generated, str):
                 return generated
             used += generated.usage.input + generated.usage.output + generated.usage.thinking
@@ -2062,6 +2065,7 @@ class AssistantService:
         request: Generation,
         emit: Callable[[TurnEvent], None],
         deadline: float,
+        timezone: str,
     ) -> Generated | TurnStatus:
         """One model call, streamed as it comes; a stop or the turn's deadline cancels it."""
         model = self.chat.model
@@ -2097,7 +2101,7 @@ class AssistantService:
         ending = endings[-1] if endings else None
         usage = ending.usage if ending is not None else None
         if usage is not None:
-            await record_spend(self.chat.spend, self.biz, usage)
+            await record_spend(self.chat.spend, self.biz, usage, timezone)
         return Generated(
             parts=tuple(parts),
             stop=ending.stop if ending is not None and ending.stop is not None else "other",
@@ -2183,7 +2187,7 @@ class AssistantService:
             model = self.chat.model
             if model is None:
                 raise ModelUnavailable("no language model is configured")
-            await assert_spend_left(self.chat.spend, self.biz, setting.plan)
+            await assert_spend_left(self.chat.spend, self.biz, setting.plan, setting.timezone)
             ends = min(deadline, time.monotonic() + REQUEST_CHECK_SECONDS)
             generated = await asyncio.wait_for(
                 model.generate(
@@ -2198,7 +2202,7 @@ class AssistantService:
                 ),
                 max(ends - time.monotonic(), 0),
             )
-            await record_spend(self.chat.spend, self.biz, generated.usage)
+            await record_spend(self.chat.spend, self.biz, generated.usage, setting.timezone)
             asked = _Asked.model_validate_json(generated.text).asked
         except (ModelUnavailable, SpendLimitReached, TimeoutError, ValidationError) as error:
             _log.warning(
@@ -2289,7 +2293,7 @@ class AssistantService:
         model = self.chat.model
         if model is None:
             return
-        await assert_spend_left(self.chat.spend, self.biz, setting.plan)
+        await assert_spend_left(self.chat.spend, self.biz, setting.plan, setting.timezone)
         previous = earlier.get("summary") if earlier else None
         transcript: JsonObject = {"summary_so_far": previous, "turns": [*older]}
         try:
@@ -2305,7 +2309,7 @@ class AssistantService:
         except ModelUnavailable:
             _log.warning("assistant could not summarise a conversation")
             return
-        await record_spend(self.chat.spend, self.biz, generated.usage)
+        await record_spend(self.chat.spend, self.biz, generated.usage, setting.timezone)
         kept = earlier.get("records") if earlier else None
         records = {*_RECORD_ID.findall(_dumped(older)), *(_strings(kept))}
         summary: JsonObject = {

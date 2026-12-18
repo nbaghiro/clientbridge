@@ -4,7 +4,7 @@ import logging
 import secrets
 import time
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -54,7 +54,7 @@ from clientbridge.integrations.llm import (
 from clientbridge.services.assistant import REQUEST_CHECK_SCHEMA
 from tests.conftest import BIZ
 from tests.helpers import EnvSettings
-from tests.llm import FakeLanguageModel, MemorySpendStore, calls, says
+from tests.llm import ZONE, FakeLanguageModel, MemorySpendStore, calls, says
 
 MODEL = "gemini-3.8-flash"
 REGION = "northamerica-northeast1"
@@ -548,17 +548,27 @@ def test_each_plan_has_its_monthly_limit() -> None:
 
 async def test_the_spend_limit_stops_calls_until_the_next_month() -> None:
     store = MemorySpendStore()
-    month = spend_month(clock.now())
+    month = spend_month(clock.now(), ZONE)
     store.micros[(BIZ, month)] = 2000 * 10_000 - 1
-    await assert_spend_left(store, BIZ, "premium")
-    await record_spend(store, BIZ, Usage(model=MODEL, output=1))
+    await assert_spend_left(store, BIZ, "premium", ZONE)
+    await record_spend(store, BIZ, Usage(model=MODEL, output=1), ZONE)
     with pytest.raises(SpendLimitReached) as refused:
-        await assert_spend_left(store, BIZ, "premium")
+        await assert_spend_left(store, BIZ, "premium", ZONE)
     assert refused.value.code == "assistant_limit"
-    await assert_spend_left(store, BIZ, "team")
-    await assert_spend_left(store, "biz_other", "premium")
+    await assert_spend_left(store, BIZ, "team", ZONE)
+    await assert_spend_left(store, "biz_other", "premium", ZONE)
     clock.travel(clock.now() + timedelta(days=31))
-    await assert_spend_left(store, BIZ, "premium")
+    await assert_spend_left(store, BIZ, "premium", ZONE)
+
+
+async def test_the_spend_month_is_the_business_s_own_month() -> None:
+    store = MemorySpendStore()
+    # 11:30 p.m. on Oct 31 in Vancouver is already November in UTC
+    clock.travel(datetime(2026, 11, 1, 6, 30, tzinfo=UTC), tick=False)
+    assert spend_month(clock.now(), ZONE) == "2026-10"
+    assert spend_month(clock.now(), "UTC") == "2026-11"
+    await record_spend(store, BIZ, Usage(model=MODEL, output=1), ZONE)
+    assert set(store.micros) == {(BIZ, "2026-10")}
 
 
 async def test_spend_is_shared_through_redis() -> None:
@@ -576,8 +586,8 @@ async def test_without_redis_calls_stop_but_a_finished_call_is_kept(
 ) -> None:
     monkeypatch.setattr(get_settings(), "redis_url", "redis://127.0.0.1:1/0")
     with pytest.raises(ModelUnavailable):
-        await assert_spend_left(RedisSpendStore(), BIZ, "premium")
-    assert await record_spend(RedisSpendStore(), BIZ, Usage(model=MODEL, output=1)) == 9
+        await assert_spend_left(RedisSpendStore(), BIZ, "premium", ZONE)
+    assert await record_spend(RedisSpendStore(), BIZ, Usage(model=MODEL, output=1), ZONE) == 9
     assert "could not record" in caplog.text
 
 

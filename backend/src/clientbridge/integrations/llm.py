@@ -10,6 +10,7 @@ from typing import Literal, Protocol
 from clientbridge.core import clock
 from clientbridge.core.config import AssistantTier, get_settings
 from clientbridge.core.errors import AppError
+from clientbridge.core.zones import zone
 from clientbridge.models.business import Plan
 
 _log = logging.getLogger(__name__)
@@ -172,8 +173,9 @@ def cost_micros(usage: Usage) -> int:
     return int(cost.to_integral_value(rounding="ROUND_CEILING"))
 
 
-def spend_month(now: datetime) -> str:
-    return now.strftime("%Y-%m")
+def spend_month(now: datetime, timezone: str) -> str:
+    """The business's own month, so its limit resets at its midnight."""
+    return now.astimezone(zone(timezone)).strftime("%Y-%m")
 
 
 class SpendStore(Protocol):
@@ -217,18 +219,20 @@ def get_spend_store() -> SpendStore:
     return RedisSpendStore()
 
 
-async def assert_spend_left(store: SpendStore, business_id: str, plan: Plan | None) -> None:
+async def assert_spend_left(
+    store: SpendStore, business_id: str, plan: Plan | None, timezone: str
+) -> None:
     """Refuses a model call once the business has spent its month's limit."""
-    spent = await store.spent(business_id, spend_month(clock.now()))
+    spent = await store.spent(business_id, spend_month(clock.now(), timezone))
     if spent >= spend_limit_cents(plan) * MICROS_PER_CENT:
         raise SpendLimitReached("the assistant has reached this month's spending limit")
 
 
-async def record_spend(store: SpendStore, business_id: str, usage: Usage) -> int:
+async def record_spend(store: SpendStore, business_id: str, usage: Usage, timezone: str) -> int:
     """Adds a call's cost to the business's month; a lost count is logged, not raised."""
     cost = cost_micros(usage)
     try:
-        await store.add(business_id, spend_month(clock.now()), cost)
+        await store.add(business_id, spend_month(clock.now(), timezone), cost)
     except ModelUnavailable:
         _log.warning("could not record %s micro-dollars for %s", cost, business_id)
     return cost

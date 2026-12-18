@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import datetime, timedelta
@@ -35,6 +36,7 @@ from clientbridge.models.messaging import Message, Thread
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Audit
 from clientbridge.models.scheduling import Booking
+from clientbridge.services import playbooks
 from clientbridge.services.playbooks import (
     MOST_DRAFTS,
     PLAYBOOKS_JOB,
@@ -52,8 +54,17 @@ from tests.conftest import (
     FakeJobs,
     session_token,
 )
-from tests.helpers import STRIPE, new_client, ok, sent_invoice, text_in, unique_phone
-from tests.llm import MemorySpendStore, says
+from tests.helpers import (
+    STRIPE,
+    key,
+    new_client,
+    ok,
+    replied_stop,
+    sent_invoice,
+    text_in,
+    unique_phone,
+)
+from tests.llm import ZONE, MemorySpendStore, says
 
 # what the seed leaves for Birchbark: four unanswered questions, one follow-up and a dispute
 SEED_THREADS = {"th_amelie", "th_david", "th_marcus", "th_sophie"}
@@ -103,9 +114,17 @@ class Drafting:
         self.failing = False
         self.broken: str | None = None
         self.decided: list[str] = []
+        # runs once, during the next call, as a change made while the model writes would
+        self.during: Callable[[], Awaitable[None]] | None = None
+        self.hanging = False
 
     async def generate(self, request: Generation) -> Generated:
         self.requests.append(request)
+        if self.during is not None:
+            during, self.during = self.during, None
+            await during()
+        if self.hanging:
+            await asyncio.sleep(60)
         if self.failing:
             raise ModelUnavailable("the model is unavailable, try again shortly")
         if self.broken is not None and self.broken in text_of(request):
@@ -446,14 +465,15 @@ async def test_a_missing_fact_becomes_a_question_and_its_answer_a_memory(
     app.dependency_overrides[get_locks] = FakeLocks
     answer = "Free street parking out front."
     ok(await as_owner.post(f"/v1/proposals/{question.id}/answer", json={"text": answer}))
+    memory = f"{model.question} {answer}"
     assert sent == [
-        ("POST", "/v1/notes", {"parent_type": "business", "parent_id": BIZ, "body": answer})
+        ("POST", "/v1/notes", {"parent_type": "business", "parent_id": BIZ, "body": memory})
     ]
 
     model.decision = "reply"
     model.requests.clear()
     assert await prepare(subject_id="th_sophie") == 1
-    assert f"business note: {answer}" in facts_of(model.requests[-1])
+    assert f"business note: {memory}" in facts_of(model.requests[-1])
     (reply,) = (await open_proposals(db))["th_sophie"].steps
     assert reply["route"] == "POST /v1/messages"
 
@@ -509,7 +529,7 @@ async def test_the_spend_limit_stops_every_call_and_every_proposal(
 ) -> None:
     business = await db.get(Business, BIZ)
     assert business is not None
-    spend.micros[(BIZ, spend_month(clock.now()))] = spend_limit_cents(business.plan) * 10_000
+    spend.micros[(BIZ, spend_month(clock.now(), ZONE))] = spend_limit_cents(business.plan) * 10_000
     assert await prepare() == 0
     assert model.requests == [] and await open_proposals(db) == {}
 
@@ -526,14 +546,14 @@ async def test_reaching_the_limit_mid_run_stops_and_leaves_the_rest_for_later(
     limit = spend_limit_cents(business.plan) * 10_000
 
     def costly(request: Generation) -> str:
-        spend.micros[(BIZ, spend_month(clock.now()))] = limit
+        spend.micros[(BIZ, spend_month(clock.now(), ZONE))] = limit
         return f"Thanks for your message. {facts_of(request)[0]}"
 
     model.drafts = [costly]
     made = await prepare()
     proposals = await open_proposals(db)
-    assert made == len(proposals) == 2  # the follow-up, then the first reply
-    assert len(model.requests) == 2
+    assert made == len(proposals) == 2  # the follow-up, then the dispute's evidence
+    assert len(model.requests) == 1
     assert len(locks.held) == 1
     spend.micros.clear()
     await prepare()
@@ -572,7 +592,7 @@ async def test_each_business_gets_only_its_own_facts(
         id=new_id("client"),
         business_id=other.id,
         name="Quentin Other",
-        phone=None,
+        phone=unique_phone(),
         tags=[],
         custom_fields={},
     )
@@ -597,7 +617,7 @@ async def test_one_business_failing_leaves_the_rest_of_the_run_going(
         id=new_id("client"),
         business_id=other.id,
         name="Quentin Other",
-        phone=None,
+        phone=unique_phone(),
         tags=[],
         custom_fields={},
     )
@@ -899,3 +919,166 @@ async def test_an_unreadable_spend_skips_the_business_without_failing_the_job(
 
     assert await run_playbooks(db, model, Unreadable(), locks, clock.now()) == 0
     assert model.requests == []
+
+
+async def test_a_text_that_arrives_while_a_reply_is_drafted_outdates_the_draft(
+    db: AsyncSession, as_owner: httpx.AsyncClient, prepare: Prepare, model: Drafting
+) -> None:
+    async def wednesday() -> None:
+        await inbound(db, "cl_sophie", "Actually, could we do Wednesday?")
+
+    model.during = wednesday
+    assert await prepare(subject_id="th_sophie") == 1
+    first = (await open_proposals(db))["th_sophie"]
+    assert (await as_owner.get(f"/v1/proposals/{first.id}")).json()["stale"] is True
+    assert await prepare(subject_id="th_sophie") == 1
+    second = (await open_proposals(db))["th_sophie"]
+    assert second.id != first.id
+    assert "Wednesday" in text_of(model.requests[-1])
+
+
+@pytest.mark.parametrize("reachable", ["no phone", "stopped"])
+async def test_no_reply_is_drafted_for_a_client_who_cant_be_texted(
+    db: AsyncSession, prepare: Prepare, model: Drafting, reachable: str
+) -> None:
+    client = await new_client(db, phone=None if reachable == "no phone" else "")
+    if reachable == "stopped":
+        await replied_stop(db, client)
+    thread = await inbound(db, client, "Can I move my visit?")
+    assert await prepare(subject_id=thread) == 0
+    assert model.requests == []
+
+
+async def test_a_failed_reply_makes_way_for_a_new_draft_when_the_client_writes_again(
+    db: AsyncSession, prepare: Prepare
+) -> None:
+    await prepare(subject_id="th_sophie")
+    first = (await open_proposals(db))["th_sophie"]
+    failed = [{**first.steps[0], "result": {"status": 503, "error": "sms_unavailable"}}]
+    await db.execute(update(Proposal).where(Proposal.id == first.id).values(steps=failed))
+    await inbound(db, "cl_sophie", "I can't do Tuesday", at=first.created_at + timedelta(minutes=1))
+    assert await prepare(subject_id="th_sophie") == 1
+    assert await db.get(Proposal, first.id, populate_existing=True) is None
+
+
+async def test_an_expired_follow_up_makes_way_for_the_next(
+    db: AsyncSession, prepare: Prepare
+) -> None:
+    await db.execute(
+        update(Invoice)
+        .where(Invoice.id == SEED_FOLLOW_UP)
+        .values(updated_at=clock.now() - timedelta(days=20))
+    )
+    old = Proposal(
+        id=new_id("proposal"),
+        business_id=BIZ,
+        subject_type="invoice",
+        subject_id=SEED_FOLLOW_UP,
+        status="open",
+        steps=[{"route": f"POST /v1/invoices/{SEED_FOLLOW_UP}/remind", "body": {}}],
+        created_at=clock.now() - timedelta(days=7, minutes=1),
+    )
+    db.add(old)
+    await db.flush()
+    assert await prepare(subject_id=SEED_FOLLOW_UP) == 1
+    assert await db.get(Proposal, old.id, populate_existing=True) is None
+
+
+async def test_each_run_counts_subjects_and_drafts_dispute_evidence_first(
+    db: AsyncSession, prepare: Prepare, model: Drafting
+) -> None:
+    for _ in range(MOST_DRAFTS + 2):
+        await inbound(db, await new_client(db), "Any openings?")
+    await prepare()
+    proposals = await open_proposals(db)
+    assert SEED_DISPUTE in proposals
+    replies = [p for p in proposals.values() if p.subject_type == "thread"]
+    assert len(replies) == MOST_DRAFTS - 1
+
+
+async def test_a_model_outage_ends_the_run_for_every_business(
+    db: AsyncSession, prepare: Prepare, model: Drafting, factory: Factory
+) -> None:
+    other = await factory.business(name="Other Studio")
+    await db.execute(update(Business).where(Business.id == other.id).values(assistant_enabled=True))
+    db.add(
+        Client(
+            id=(client := new_id("client")),
+            business_id=other.id,
+            name="Quentin Other",
+            phone=unique_phone(),
+            tags=[],
+            custom_fields={},
+        )
+    )
+    await db.flush()
+    await inbound(db, client, "Do you groom cats?", business_id=other.id)
+    model.failing = True
+    await prepare()
+    assert len(model.requests) == 1
+
+
+async def test_a_model_call_that_hangs_is_cut_off(
+    db: AsyncSession, prepare: Prepare, model: Drafting, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(playbooks, "CALL_SECONDS", 0.05)
+    model.hanging = True
+    assert await asyncio.wait_for(prepare(), 5) == 1  # the follow-up needs no model
+    assert len(model.requests) == 1
+
+
+async def test_a_run_stops_at_its_deadline(
+    db: AsyncSession, prepare: Prepare, model: Drafting, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(playbooks, "RUN_SECONDS", 0.0)
+    assert await prepare() == 0
+    assert model.requests == []
+
+
+async def test_each_run_starts_one_business_further_along(
+    db: AsyncSession, prepare: Prepare, model: Drafting, factory: Factory, locks: FakeLocks
+) -> None:
+    other = await factory.business(name="Other Studio")
+    await db.execute(update(Business).where(Business.id == other.id).values(assistant_enabled=True))
+    db.add(
+        Client(
+            id=(client := new_id("client")),
+            business_id=other.id,
+            name="Quentin Other",
+            phone=unique_phone(),
+            tags=[],
+            custom_fields={},
+        )
+    )
+    await db.flush()
+    await inbound(db, client, "Do you groom cats?", business_id=other.id)
+    model.decision = "skip"
+    firsts: list[bool] = []
+    for _ in range(2):
+        await prepare()
+        firsts.append("Other Studio" in text_of(model.requests[0]))
+        model.requests.clear()
+        locks.held.clear()
+        clock.travel(clock.now() + timedelta(minutes=15))
+    assert firsts[0] != firsts[1]
+
+
+async def test_a_manage_page_message_starts_a_run_for_its_thread(
+    db: AsyncSession, api: httpx.AsyncClient, jobs: FakeJobs
+) -> None:
+    booking = await db.scalar(
+        select(Booking).where(
+            Booking.business_id == BIZ,
+            Booking.manage_token.is_not(None),
+            Booking.starts_at > clock.now(),
+            Booking.status == "confirmed",
+        )
+    )
+    assert booking is not None and booking.client_id is not None
+    sent = await api.post(
+        f"/manage/{booking.manage_token}/message", json={"body": "Running late"}, headers=key()
+    )
+    assert sent.status_code == 200, sent.text
+    thread = await db.scalar(select(Thread.id).where(Thread.client_id == booking.client_id))
+    started = (PLAYBOOKS_JOB, f"playbooks:{BIZ}:{thread}", (BIZ, thread))
+    assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == [started]

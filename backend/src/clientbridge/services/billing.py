@@ -67,6 +67,7 @@ from clientbridge.services.notifications import (
     visit_link,
 )
 from clientbridge.services.payments import close_settled_visit, sync_invoice
+from clientbridge.services.proposals import approving, expire_for
 from clientbridge.services.tax import (
     TaxSettings,
     tax_for_lines,
@@ -232,6 +233,10 @@ class BillingService:
             raise Conflict("this invoice has nothing left to pay")
 
         async def run(cmd: Command) -> InvoiceOut:
+            # a reminder sent by hand ends the follow-up that would send it again
+            await expire_for(
+                self.db, self.biz, "invoice", invoice.id, keep=approving(idempotency_key)
+            )
             cmd.record("invoice.remind", entity_type="invoice", entity_id=invoice.id)
             key = delivery_key("invoice-reminder", invoice.id, each=True)
             await queued_notifier(self.db, self.biz, key).on_invoice_reminder(self.db, invoice.id)

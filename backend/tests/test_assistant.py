@@ -83,6 +83,7 @@ from tests.conftest import (
 )
 from tests.helpers import new_client
 from tests.llm import (
+    ZONE,
     Answer,
     FakeLanguageModel,
     MemorySpendStore,
@@ -642,7 +643,7 @@ async def test_a_change_the_person_asked_for_is_checked_once_for_the_whole_answe
     ]
     counted = MemorySpendStore()
     for answer in (answered(both, "tool_calls"), costly):
-        await record_spend(counted, BIZ, answer.usage)
+        await record_spend(counted, BIZ, answer.usage, ZONE)
     assert spend.micros == counted.micros
 
 
@@ -677,7 +678,7 @@ async def test_a_request_check_that_fails_makes_no_card(
     if failure == "spend_limit":
 
         def at_the_limit(request: Generation) -> Generated:
-            spend.micros[(BIZ, spend_month(clock.now()))] = 10**12
+            spend.micros[(BIZ, spend_month(clock.now(), ZONE))] = 10**12
             return memory
 
         model.queue(at_the_limit)
@@ -788,7 +789,7 @@ async def test_the_spend_limit_stops_the_turn_before_any_call(
     model: FakeLanguageModel,
     spend: MemorySpendStore,
 ) -> None:
-    spend.micros[(BIZ, spend_month(clock.now()))] = 10**12
+    spend.micros[(BIZ, spend_month(clock.now(), ZONE))] = 10**12
     events = await ask(as_owner, conversation, "How was this month?")
     assert done(events) == "spend_limit"
     assert model.requests == []
@@ -1249,7 +1250,7 @@ async def test_questions_are_rate_limited_per_person(
 async def test_owners_see_the_months_spend(
     as_owner: httpx.AsyncClient, chat: None, spend: MemorySpendStore, staff: dict[str, str]
 ) -> None:
-    month = spend_month(clock.now())
+    month = spend_month(clock.now(), ZONE)
     spend.micros[(BIZ, month)] = 12 * MICROS_PER_CENT + 1
     res = await as_owner.get("/v1/assistant/spend")
     assert res.status_code == 200, res.text
@@ -1608,7 +1609,7 @@ async def test_an_unreadable_or_empty_wrap_up_is_refused(
     model.queue(reading(note="", products=[], rebook_days=0, tell_client=False))
     refused(await wrap(as_owner, booking_id), 422, "wrap_up_empty")
 
-    spend.micros[(BIZ, spend_month(clock.now()))] = 10**12
+    spend.micros[(BIZ, spend_month(clock.now(), ZONE))] = 10**12
     refused(await wrap(as_owner, booking_id), 429, "assistant_limit")
     assert len(model.requests) == 3
 

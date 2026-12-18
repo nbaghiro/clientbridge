@@ -1,9 +1,11 @@
 """Playbooks: jobs that find work for owners and admins and prepare it as proposals."""
 
+import asyncio
 import hashlib
 import json
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta
 from functools import cache, partial
@@ -52,14 +54,28 @@ from clientbridge.models.platform import Audit
 from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.schemas.proposals import ProposalStep
 from clientbridge.services import ledger
+from clientbridge.services.consents import stopped_clients
+from clientbridge.services.messaging import client_number
 from clientbridge.services.plans import serving
-from clientbridge.services.proposals import LIFETIMES
+from clientbridge.services.proposals import (
+    LIFETIMES,
+    lifetime_ended,
+    log_outcome,
+    source_of,
+    started,
+    steps_of,
+)
 
 PLAYBOOKS_JOB = "run_playbooks"
 PROMPTS = Path(__file__).resolve().parents[1] / "prompts"
 FOLLOW_UP_GAP = timedelta(days=7)
 # model-backed subjects each business gets per run, so one busy inbox can't hold up the rest
 MOST_DRAFTS = 10
+# under the worker's 900-second job timeout, so a slow run ends before the job is cancelled
+RUN_SECONDS = 600.0
+CALL_SECONDS = 60.0
+# the cron's interval: each run starts one business further along the order
+_ROTATION_SECONDS = 15 * 60
 HISTORY = 12
 UPCOMING = 3
 QUESTION_CHARS = 300
@@ -184,12 +200,19 @@ async def run_playbooks(
     if business_id is not None:
         stmt = stmt.where(Business.id == business_id)
     ids = list((await db.scalars(stmt.order_by(Business.id))).all())
+    if ids:
+        first = int(now.timestamp()) // _ROTATION_SECONDS % len(ids)
+        ids = ids[first:] + ids[:first]
+    deadline = time.monotonic() + RUN_SECONDS
     made = 0
     for biz in ids:
+        if time.monotonic() >= deadline:
+            _log.warning("playbooks ran out of time", extra={"business": biz})
+            break
         business = await db.get(Business, biz, populate_existing=True)
         if business is None or not assistant_offered(biz):
             continue
-        runner = Playbook(db, model, spend, locks, business, now, subject_id)
+        runner = Playbook(db, model, spend, locks, business, now, subject_id, deadline)
         try:
             await runner.run()
         except SpendLimitReached:
@@ -201,6 +224,9 @@ async def run_playbooks(
             _log.exception("playbooks failed for a business", extra={"business": biz})
             await db.rollback()
         made += runner.made
+        if runner.down:
+            # the model is likely down for everyone, so the rest wait for the next run
+            break
     return made
 
 
@@ -228,6 +254,7 @@ class Playbook:
         business: Business,
         now: datetime,
         subject_id: str | None,
+        deadline: float,
     ) -> None:
         self.db = db
         self.model = model
@@ -237,6 +264,7 @@ class Playbook:
         self.biz = business.id
         self.now = now
         self.only = subject_id
+        self.deadline = deadline
         self.locale = locale_for(business=business)
         self.drafts = 0
         self.made = 0
@@ -244,11 +272,15 @@ class Playbook:
         self.down = False
 
     async def run(self) -> None:
-        await assert_spend_left(self.spend, self.biz, self.business.plan)
+        await assert_spend_left(self.spend, self.biz, self.business.plan, self.business.timezone)
         memories = await self._memories()
         await self.follow_ups()
-        await self.replies(memories)
+        # evidence has a bank's deadline, so a busy inbox never holds it up
         await self.disputes(memories)
+        await self.replies(memories)
+
+    def _done(self) -> bool:
+        return self.drafts >= MOST_DRAFTS or self.down or time.monotonic() >= self.deadline
 
     async def follow_ups(self) -> None:
         """Overdue invoices whose automatic notice and last reminder are both a week old."""
@@ -278,7 +310,7 @@ class Playbook:
             await self._propose("invoice", invoice.id, [step])
 
     async def replies(self, memories: list[str]) -> None:
-        """Client texts from the last three days that nobody from the business has answered."""
+        """Unanswered client texts from the last three days, from clients who can be texted back."""
         latest = (
             select(Message.id)
             .where(Message.thread_id == Thread.id)
@@ -301,15 +333,18 @@ class Playbook:
         if self.only is not None:
             stmt = stmt.where(Thread.id == self.only)
         rows = (await self.db.execute(stmt.order_by(Message.created_at.desc()))).tuples().all()
+        stopped = await stopped_clients(self.db, self.biz, [client.id for _, client, _ in rows])
         for thread, client, last in rows:
-            if self.drafts >= MOST_DRAFTS or self.down:
+            if self._done():
                 break
+            if client_number(client) is None or client.id in stopped:
+                continue
             if await self._blocked("thread", thread.id, last.created_at):
                 continue
             await self._once(
                 _claim_key(thread.id, last.id, *memories),
                 LIFETIMES["reply"],
-                partial(self._reply, thread, client, memories),
+                partial(self._reply, thread, client, last, memories),
             )
 
     async def disputes(self, memories: list[str]) -> None:
@@ -322,7 +357,7 @@ class Playbook:
             stmt = stmt.where(Payment.id == self.only)
         for payment in (await self.db.scalars(stmt.order_by(Payment.dispute_respond_by))).all():
             due = payment.dispute_respond_by
-            if self.drafts >= MOST_DRAFTS or self.down or due is None:
+            if self._done() or due is None:
                 break
             if await self._blocked("payment", payment.id, payment.updated_at):
                 continue
@@ -332,7 +367,9 @@ class Playbook:
                 partial(self._evidence, payment, memories),
             )
 
-    async def _reply(self, thread: Thread, client: Client, memories: list[str]) -> None:
+    async def _reply(
+        self, thread: Thread, client: Client, last: Message, memories: list[str]
+    ) -> None:
         facts = [*await self._client_facts(client), *memories]
         content = "\n".join(
             [
@@ -353,14 +390,14 @@ class Playbook:
                 body={"parent_type": "business", "parent_id": self.biz, "body": ""},
                 question=question,
             )
-            await self._propose("thread", thread.id, [step])
+            await self._propose("thread", thread.id, [step], based_on=last.created_at)
             return
         draft = await self._checked(prompt("reply"), content, facts, REPLY_CHARS)
         if draft is not None:
             step = ProposalStep(
                 route="POST /v1/messages", body={"client_id": client.id, "body": draft}
             )
-            await self._propose("thread", thread.id, [step])
+            await self._propose("thread", thread.id, [step], based_on=last.created_at)
 
     async def _evidence(self, payment: Payment, memories: list[str]) -> None:
         facts = [*await self._payment_facts(payment), *memories]
@@ -377,7 +414,7 @@ class Playbook:
             step = ProposalStep(
                 route=f"POST /v1/payments/{payment.id}/dispute-evidence", body={"body": summary}
             )
-            await self._propose("payment", payment.id, [step])
+            await self._propose("payment", payment.id, [step], based_on=payment.updated_at)
 
     async def _decide(self, content: str) -> Decision | None:
         """Whether to reply, from at most two tries at an answer that fits the schema."""
@@ -411,8 +448,9 @@ class Playbook:
     async def _generate(
         self, system: str, content: str, *, output_schema: JsonObject | None = None
     ) -> Generated:
-        await assert_spend_left(self.spend, self.biz, self.business.plan)
-        self.drafts += 1
+        timezone = self.business.timezone
+        await assert_spend_left(self.spend, self.biz, self.business.plan, timezone)
+        ends = min(self.deadline, time.monotonic() + CALL_SECONDS)
         request = Generation(
             tier="fast",
             system=system,
@@ -420,15 +458,23 @@ class Playbook:
             output_schema=output_schema,
             max_tokens=_OUTPUT_TOKENS,
             thinking="low",
+            deadline=ends,
         )
         # no transaction stays open while the model writes
         await self.db.commit()
         try:
-            generated = await self.model.generate(request)
-            await record_spend(self.spend, self.biz, generated.usage)
+            generated = await asyncio.wait_for(
+                self.model.generate(request), max(ends - time.monotonic(), 0)
+            )
+            await record_spend(self.spend, self.biz, generated.usage, timezone)
         except ModelUnavailable as error:
             _log.warning(
                 "playbook model call failed", extra={"business": self.biz, "code": error.code}
+            )
+            raise _ModelFailed from error
+        except TimeoutError as error:
+            _log.warning(
+                "playbook model call failed", extra={"business": self.biz, "code": "timeout"}
             )
             raise _ModelFailed from error
         return generated
@@ -440,6 +486,7 @@ class Playbook:
         token = await self.locks.acquire(key, max(int(lifetime.total_seconds()), 60))
         if token is None:
             return
+        self.drafts += 1
         done = False
         try:
             await prepare()
@@ -464,17 +511,25 @@ class Playbook:
         )
         blocked = False
         for proposal in existing.all():
-            started = any(step.get("result") is not None for step in proposal.steps)
-            if proposal.created_at >= changed or started:
+            ended = proposal.status == "open" and lifetime_ended(proposal, self.now)
+            if started(steps_of(proposal)) or (proposal.created_at >= changed and not ended):
                 blocked = True
             elif proposal.status == "open":
                 await self.db.delete(proposal)
+                log_outcome(self.biz, source_of(proposal), proposal.created_at, "expired")
         await self.db.commit()
         return blocked
 
     async def _propose(
-        self, subject_type: ProposalSubject, subject_id: str, steps: list[ProposalStep]
+        self,
+        subject_type: ProposalSubject,
+        subject_id: str,
+        steps: list[ProposalStep],
+        *,
+        based_on: datetime | None = None,
     ) -> None:
+        """Stores the proposal as of the version it was drafted from, so a change since is newer."""
+        dated = {} if based_on is None else {"created_at": based_on}
         made = await self.db.scalar(
             insert(Proposal)
             .values(
@@ -484,6 +539,7 @@ class Playbook:
                 subject_id=subject_id,
                 status="open",
                 steps=[step.model_dump() for step in steps],
+                **dated,
             )
             .on_conflict_do_nothing(
                 index_elements=["business_id", "subject_type", "subject_id"],

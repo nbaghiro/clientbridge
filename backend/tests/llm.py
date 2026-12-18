@@ -16,6 +16,9 @@ from clientbridge.integrations.llm import (
     Usage,
 )
 
+# the seeded business's time zone, which its spend month follows
+ZONE = "America/Vancouver"
+
 type Answer = Generated | ModelUnavailable | Callable[[Generation], Generated]
 
 

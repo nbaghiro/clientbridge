@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
-from clientbridge.core.deps import CurrentPrincipal, DbSession
+from clientbridge.core.deps import CurrentPrincipal, DbSession, JobsDep
 from clientbridge.integrations.locks import Locks, get_locks
 from clientbridge.schemas.proposals import (
     ApprovalOut,
@@ -12,6 +12,7 @@ from clientbridge.schemas.proposals import (
     ProposalsApprove,
     ProposalSnooze,
 )
+from clientbridge.services.playbooks import start_playbooks
 from clientbridge.services.proposals import ProposalService, RouteCaller, get_route_caller
 
 router = APIRouter(prefix="/proposals", tags=["proposals"])
@@ -58,8 +59,13 @@ async def answer_proposal(
     db: DbSession,
     locks: LocksDep,
     caller: CallerDep,
+    jobs: JobsDep,
 ) -> ProposalOut:
-    return await ProposalService(db, principal, locks).answer(proposal_id, body.text, caller)
+    answered = await ProposalService(db, principal, locks).answer(proposal_id, body.text, caller)
+    # the thread's reply can now be drafted with the answer
+    if answered.subject_type == "thread" and answered.subject_id is not None:
+        await start_playbooks(db, jobs, principal.business_id, answered.subject_id)
+    return answered
 
 
 @router.post("/{proposal_id}/dismiss", response_model=ProposalOut)

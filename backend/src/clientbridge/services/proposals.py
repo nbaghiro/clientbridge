@@ -1,11 +1,13 @@
 """Changes the assistant prepared, run through the app's own routes once a person approves them."""
 
+import asyncio
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
-from typing import Protocol
+from typing import Literal, Protocol
 
 import httpx
 from fastapi import Request
@@ -45,12 +47,15 @@ LIFETIMES: dict[ProposalSource, timedelta] = {
     "reply": timedelta(days=3),
     "follow_up": timedelta(days=7),
 }
-# longer than the gateway's 90-second timeout, so a run it cut off has ended
-CLAIM_SECONDS = 120
+DISMISS_SECONDS = 60
 DECIDED_RETENTION = timedelta(days=30)
 CONVERSATION_RETENTION = timedelta(days=30)
 LONGEST_SNOOZE = timedelta(days=30)
-_STEP_SECONDS = 60.0
+_STEP_SECONDS = 60
+# time to claim and record around the steps, each of which is cut off at _STEP_SECONDS
+_RECORD_SECONDS = 60
+# stored on a step while its route runs, so a run that dies mid-step replays the same request
+_RUNNING: dict[str, object] = {"running": True}
 _STEP_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 _OWN_ROUTES = ("/v1/proposals", "/v1/assistant")
 # these routes' bodies take notify, which tells the client unless a step turns it off
@@ -64,6 +69,10 @@ NOTIFYING_ROUTES = frozenset(
     }
 )
 _FORWARDED = ("cookie", "x-session-token", "origin", "x-business-id", "x-expected-user")
+
+ProposalOutcome = Literal["approved", "edited", "dismissed", "expired", "failed"]
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -90,9 +99,9 @@ class AppRouteCaller:
         self, method: str, path: str, body: dict[str, object], idempotency_key: str
     ) -> Called:
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app),
+            # a route that crashes answers 500 here instead of raising into the approval
+            transport=httpx.ASGITransport(app=self.app, raise_app_exceptions=False),
             base_url=self.base_url,
-            timeout=_STEP_SECONDS,
         ) as client:
             response = await client.request(
                 method,
@@ -140,16 +149,37 @@ async def expire_for(
     *,
     keep: str | None = None,
 ) -> None:
-    """Deletes the subject's open playbook proposal, except the one whose step is running."""
+    """Deletes the subject's open playbook proposal, except one whose step is running."""
     stmt = scoped_delete(Proposal, business_id).where(
         Proposal.subject_type == subject_type,
         Proposal.subject_id == subject_id,
         Proposal.status == "open",
         Proposal.conversation_id.is_(None),
+        ~Proposal.steps.contains([{"result": _RUNNING}]),
     )
     if keep is not None:
         stmt = stmt.where(Proposal.id != keep)
-    await db.execute(stmt)
+    expired = await db.execute(stmt.returning(Proposal.created_at))
+    for (created_at,) in expired.tuples():
+        log_outcome(business_id, PLAYBOOK_SOURCES.get(subject_type), created_at, "expired")
+
+
+def log_outcome(
+    business_id: str,
+    source: ProposalSource | None,
+    created_at: datetime,
+    outcome: ProposalOutcome,
+) -> None:
+    """One content-free line per decided or expired proposal, for the pilot's measures."""
+    _log.info(
+        "assistant proposal",
+        extra={
+            "business": business_id,
+            "playbook": source,
+            "outcome": outcome,
+            "age_seconds": round((clock.now() - created_at).total_seconds()),
+        },
+    )
 
 
 async def run_prune_proposals(db: AsyncSession, now: datetime) -> int:
@@ -177,9 +207,19 @@ async def run_prune_proposals(db: AsyncSession, now: datetime) -> int:
                 and_(playbook_open, Proposal.subject_type == "payment", ~exists(disputed)),
             )
         )
-        .returning(Proposal.id)
+        .returning(
+            Proposal.business_id,
+            Proposal.status,
+            Proposal.subject_type,
+            Proposal.conversation_id,
+            Proposal.created_at,
+        )
     )
-    pruned = len(result.all())
+    pruned = 0
+    for business_id, status, subject_type, conversation_id, created_at in result.tuples():
+        pruned += 1
+        if status == "open" and conversation_id is None and subject_type is not None:
+            log_outcome(business_id, PLAYBOOK_SOURCES.get(subject_type), created_at, "expired")
     # a conversation's own proposals go with it
     await db.execute(
         delete(Conversation).where(Conversation.updated_at < now - CONVERSATION_RETENTION)
@@ -218,13 +258,21 @@ def _succeeded(step: ProposalStep) -> bool:
     return isinstance(status, int) and status < 400
 
 
+def _running(step: ProposalStep) -> bool:
+    return step.result is not None and step.result.get("running") is True
+
+
 def _errored(step: ProposalStep) -> bool:
     return step.result is not None and not _succeeded(step)
 
 
-def _ran(steps: Sequence[ProposalStep]) -> bool:
-    """A step has been tried, so a later change to the subject may be the run's own."""
-    return any(step.result is not None for step in steps)
+def steps_of(proposal: Proposal) -> list[ProposalStep]:
+    return _steps(proposal)
+
+
+def started(steps: Sequence[ProposalStep]) -> bool:
+    """A step has had an effect, or may have, so a later change to the subject may be its own."""
+    return any(_succeeded(step) or _running(step) for step in steps)
 
 
 @cache
@@ -275,6 +323,17 @@ def _result(called: Called) -> dict[str, object]:
     return {"status": called.status, "error": error if isinstance(error, str) else "step_failed"}
 
 
+def lifetime_ended(proposal: Proposal, now: datetime) -> bool:
+    """A reply or follow-up past its lifetime; dispute evidence ends with its due date instead."""
+    source = source_of(proposal)
+    return source in LIFETIMES and proposal.created_at + LIFETIMES[source] <= now
+
+
+def _hold_seconds(proposal: Proposal) -> int:
+    """How long a run can take, so its lock lapses only when the process running it has died."""
+    return len(proposal.steps) * _STEP_SECONDS + _RECORD_SECONDS
+
+
 def source_of(proposal: Proposal) -> ProposalSource | None:
     if proposal.conversation_id is not None:
         return "chat"
@@ -301,13 +360,13 @@ class ProposalService:
         if proposal.status == "approved" and not edits:
             return await self.out(proposal)
         key = f"proposal:{proposal.id}"
-        token = await self.locks.acquire(key, CLAIM_SECONDS)
+        token = await self.locks.acquire(key, _hold_seconds(proposal))
         if token is None:
             raise Conflict("someone else is approving this proposal", code="proposal_busy")
         try:
             proposal = await self._claim(proposal.id, edits)
             if proposal.status == "open":
-                await self._run(proposal, caller)
+                await self._run(proposal, caller, edited=bool(edits))
         finally:
             await self.locks.release(key, token)
         return await self.out(proposal)
@@ -325,13 +384,16 @@ class ProposalService:
         return approvals
 
     async def answer(self, proposal_id: str, text: str, caller: RouteCaller) -> ProposalOut:
-        """Saves the owner's answer as the asking step's text, then approves the proposal."""
+        """Saves the question with the owner's answer as the asking step's text, then approves."""
         await assert_assistant_on(self.db, self.biz)
         proposal = await self._visible(proposal_id)
-        asking = next((i for i, step in enumerate(_steps(proposal)) if step.question), None)
+        steps = _steps(proposal)
+        asking = next((i for i, step in enumerate(steps) if step.question), None)
         if asking is None:
             raise Unprocessable("this proposal asks no question", code="proposal_no_question")
-        return await self.approve(proposal_id, [StepEdit(step=asking, text=text)], caller)
+        # the memory reads on its own in every later draft, so it keeps what it answers
+        memory = f"{steps[asking].question} {text}"
+        return await self.approve(proposal_id, [StepEdit(step=asking, text=memory)], caller)
 
     async def dismiss(self, proposal_id: str) -> ProposalOut:
         await assert_assistant_on(self.db, self.biz)
@@ -339,7 +401,7 @@ class ProposalService:
         if proposal.status == "dismissed":
             return await self.out(proposal)
         key = f"proposal:{proposal.id}"
-        token = await self.locks.acquire(key, CLAIM_SECONDS)
+        token = await self.locks.acquire(key, DISMISS_SECONDS)
         if token is None:
             raise Conflict("someone else is approving this proposal", code="proposal_busy")
         try:
@@ -354,6 +416,7 @@ class ProposalService:
                     current.snoozed_until = None
                     await self.db.flush()
                     cmd.record("proposal.dismiss", entity_type="proposal", entity_id=current.id)
+                    log_outcome(self.biz, source_of(current), current.created_at, "dismissed")
                 return await self.out(current)
 
             return await run_command(
@@ -379,6 +442,12 @@ class ProposalService:
             current = await self._fresh(proposal.id)
             if current.status != "open":
                 raise _stale_error()
+            # a card past its expiry is gone, so a snooze can't outlast it
+            expires_at = await self._expires_at(current)
+            if expires_at is not None and until > expires_at:
+                raise Unprocessable(
+                    "snooze until a time before the proposal expires", code="snooze_out_of_range"
+                )
             current.snoozed_until = until
             await self.db.flush()
             cmd.record(
@@ -398,8 +467,8 @@ class ProposalService:
         steps = _steps(proposal)
         expires_at = await self._expires_at(proposal)
         now = clock.now()
-        started = _ran(steps)
-        stale = proposal.status == "open" and not started and await self._stale(proposal)
+        ran = started(steps)
+        stale = proposal.status == "open" and not ran and await self._stale(proposal)
         return ProposalOut(
             id=proposal.id,
             subject_type=proposal.subject_type,
@@ -413,7 +482,7 @@ class ProposalService:
             updated_at=proposal.updated_at,
             source=source_of(proposal),
             expires_at=expires_at,
-            stale=stale or (expires_at is not None and expires_at <= now and not started),
+            stale=stale or (expires_at is not None and expires_at <= now and not ran),
             failed=proposal.status == "open" and any(_errored(step) for step in steps),
             snoozed=proposal.snoozed_until is not None and proposal.snoozed_until > now,
         )
@@ -456,15 +525,16 @@ class ProposalService:
             if proposal.status == "dismissed":
                 raise _stale_error()
             steps = _steps(proposal)
-            started = _ran(steps)
-            if edits and (started or proposal.status != "open"):
+            ran = started(steps)
+            if edits and (ran or proposal.status != "open"):
                 raise Conflict("a step has run, so the draft can't change", code="proposal_started")
             if proposal.status != "open":
                 return proposal
-            if not started and await self._outdated(proposal):
+            if not ran and await self._outdated(proposal):
                 stale = True
                 if proposal.conversation_id is None:
                     await self.db.delete(proposal)
+                    log_outcome(self.biz, source_of(proposal), proposal.created_at, "expired")
             else:
                 for edit in edits:
                     if edit.step >= len(steps):
@@ -479,25 +549,24 @@ class ProposalService:
             raise _stale_error()
         return proposal
 
-    async def _run(self, proposal: Proposal, caller: RouteCaller) -> None:
+    async def _run(self, proposal: Proposal, caller: RouteCaller, *, edited: bool) -> None:
         proposal_id, steps = proposal.id, _steps(proposal)
+        source, created_at = source_of(proposal), proposal.created_at
         for index in run_order(steps):
             step = steps[index]
             if _succeeded(step):
                 continue
             route = _route(step)
-            result = (
-                _result(await caller.call(*route, step.body, f"{proposal_id}:{index}"))
-                if route is not None
-                else {"status": 422, "error": "step_refused"}
-            )
+            if route is None:
+                result: dict[str, object] = {"status": 422, "error": "step_refused"}
+            else:
+                steps[index] = step.model_copy(update={"result": dict(_RUNNING)})
+                await self._record(proposal_id, steps)
+                result = await self._call(caller, route, step.body, f"{proposal_id}:{index}")
             steps[index] = step.model_copy(update={"result": result})
-            # a hand-sent reply or a settled payment may have expired it while the step ran
-            async with transaction(self.db):
-                current = await self._fresh(proposal_id)
-                current.steps = [each.model_dump() for each in steps]
-                await self.db.flush()
+            await self._record(proposal_id, steps)
             if not _succeeded(steps[index]):
+                log_outcome(self.biz, source, created_at, "failed")
                 return
 
         async def decide(cmd: Command) -> ProposalOut:
@@ -507,6 +576,7 @@ class ProposalService:
             current.snoozed_until = None
             await self.db.flush()
             cmd.record("proposal.approve", entity_type="proposal", entity_id=current.id)
+            log_outcome(self.biz, source, created_at, "edited" if edited else "approved")
             return await self.out(current)
 
         await run_command(
@@ -516,6 +586,26 @@ class ProposalService:
             run=decide,
             response_model=ProposalOut,
         )
+
+    async def _record(self, proposal_id: str, steps: Sequence[ProposalStep]) -> None:
+        async with transaction(self.db):
+            current = await self._fresh(proposal_id)
+            current.steps = [each.model_dump() for each in steps]
+            await self.db.flush()
+
+    async def _call(
+        self, caller: RouteCaller, route: tuple[str, str], body: dict[str, object], key: str
+    ) -> dict[str, object]:
+        """The step's result; one that runs too long stays running, so a retry replays its key."""
+        try:
+            called = await asyncio.wait_for(caller.call(*route, body, key), _STEP_SECONDS)
+        except TimeoutError as error:
+            raise AppError(
+                "the step is taking too long, approve again to finish it",
+                code="proposal_step_timeout",
+                status_code=504,
+            ) from error
+        return _result(called)
 
     async def _outdated(self, proposal: Proposal) -> bool:
         expires_at = await self._expires_at(proposal)

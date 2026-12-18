@@ -479,7 +479,7 @@ async def public_manage_message(
     _: BookingRateLimited,
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
 ) -> ManageMessageResult:
-    result = await PublicManageService(db, gateway).message(token, data, idempotency_key)
+    result = await PublicManageService(db, gateway).message(token, data, idempotency_key, jobs)
     await send_queued(db, email, sms, push, jobs)
     return result
 

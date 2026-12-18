@@ -1285,10 +1285,12 @@ async def spend(business_id: str, cents: int) -> Row:
     namespace = _run_namespace(business_id)
     async with SessionLocal() as db:
         _confine(db, namespace)
-        if await db.get(Business, business_id) is None:
+        business = await db.get(Business, business_id)
+        if business is None:
             raise RuntimeError("only a business in the run's namespace")
+        timezone = business.timezone
     store = RedisSpendStore()
-    month = spend_month(clock.now())
+    month = spend_month(clock.now(), timezone)
     spent = await store.spent(business_id, month)
     micros = await store.add(business_id, month, cents * _MICROS_PER_CENT - spent)
     return {"business": business_id, "month": month, "micros": micros}

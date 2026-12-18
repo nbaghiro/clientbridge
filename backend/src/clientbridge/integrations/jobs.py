@@ -29,7 +29,7 @@ class ArqJobs:
             finally:
                 await pool.aclose()
         except (RedisError, OSError):
-            # the cron run within the minute picks the work up instead
+            # the job's next cron run picks the work up instead
             _log.warning("could not enqueue %s", name)
 
 
