@@ -31,6 +31,8 @@ from clientbridge.integrations.llm import (
     JsonObject,
     LanguageModel,
     ModelUnavailable,
+    Text,
+    ToolResult,
     Usage,
     cost_micros,
     get_language_model,
@@ -92,8 +94,10 @@ class RecordedModel:
     def __init__(self, model: LanguageModel) -> None:
         self.model = model
         self.calls: list[Call] = []
+        self.sent: list[str] = []
 
     async def generate(self, request: Generation) -> Generated:
+        self.sent.append(_sent(request))
         started = time.perf_counter()
         try:
             generated = await self.model.generate(request)
@@ -104,6 +108,7 @@ class RecordedModel:
         return generated
 
     async def stream(self, request: Generation) -> AsyncIterator[Chunk]:
+        self.sent.append(_sent(request))
         started = time.perf_counter()
         usage: Usage | None = None
         error: str | None = None
@@ -116,6 +121,18 @@ class RecordedModel:
             raise
         finally:
             self.calls.append(Call(request.tier, time.perf_counter() - started, usage, error))
+
+
+def _sent(request: Generation) -> str:
+    """The prompt, texts and tool results a request put in front of the model."""
+    said = [request.system]
+    for turn in request.turns:
+        for part in turn.parts:
+            if isinstance(part, Text):
+                said.append(part.text)
+            elif isinstance(part, ToolResult):
+                said.append(json.dumps(part.content, ensure_ascii=False))
+    return "\n".join(said)
 
 
 class MemoryLocks:
@@ -228,6 +245,7 @@ class Harness:
 
     async def run(self, task: Task, attempt: int) -> RunResult:
         self.model.calls = []
+        self.model.sent = []
         outcome = Outcome(status="not_run")
         failures: list[str] = []
         seconds = 0.0
@@ -245,6 +263,7 @@ class Harness:
                 started = time.perf_counter()
                 async with asyncio.timeout(RUN_SECONDS):
                     outcome = await self.perform(scene, ask)
+                outcome.sent = [*self.model.sent]
                 seconds = time.perf_counter() - started
                 checks = (*SURFACE_CHECKS[ask.surface], *task.checks)
                 failures = [failure for check in checks for failure in check(scene, outcome)]
