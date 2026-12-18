@@ -275,7 +275,7 @@ T8 and T9 can run in parallel. T10 follows T9, because both edit `services/assis
 - `tasks/worker.py`: `run_playbooks` every 15 minutes and in `functions` for enqueueing; `run_prune_proposals` daily.
 - Turning the assistant on enqueues `run_playbooks`, and `make playbooks` (development only) runs it at once for local QA. The e2e action `playbooks <business> [--subject id]` does the same in a run.
 - `get_jobs().enqueue("run_playbooks")` after an inbound text (`process_inbound_sms`, `services/messaging.py:337`) and a `charge.dispute.*` webhook, so a reply is usually ready within a minute.
-- Demo data in `scripts/seed_demo.py`: Birchbark's overdue invoices get an automatic notice dated 8 days before the seed instant, and one client's question about an upcoming visit is left unanswered, so the demo and QA have a follow-up and a reply to review. `demo.md` lists both.
+- Demo data in `scripts/seed_demo.py`: Birchbark's overdue invoices get an automatic notice dated the day after they fell due. Marcus's `inv_1003` was noticed 11 days before the seed instant, so it has a follow-up; Liam's `inv_1005` was noticed 3 days before, so it doesn't yet. One client's question about an upcoming visit is left unanswered, so the demo and QA have a follow-up and a reply to review. `demo.md` lists both.
 - Only businesses that aren't lapsed (`serving`, `services/plans.py:117`), have the assistant on and have spend left are processed.
 - Checks: `test_playbooks.py`:
   - each playbook's candidates on the seed, and nothing when nothing qualifies;

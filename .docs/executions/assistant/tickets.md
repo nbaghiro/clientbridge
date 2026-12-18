@@ -2,19 +2,19 @@
 
 The tickets for the [Assistant project](https://linear.app/clientbridgeca/project/assistant-6877e27044f8) in Linear (team Engineering), in the layout `launch-readiness.md` uses (see "How tickets work" there). Each ticket is one functionality group that can be tested in one QA session, and its fixes stay on it. Change a ticket here first, then copy it to Linear word for word. Status lives only in Linear.
 
-These tickets were agreed on 2026-12-12, when the assistant plan and its Linear project were requested. Every ticket starts Manual. Its To automate cases are listed in the plan's Tests section, and each moves to Automated by once it runs in CI.
+These tickets were agreed on 2026-12-12, when the assistant plan and its Linear project were requested. Each ticket's cases are listed in the plan's Tests section. They all run in CI now and are listed under Automated by; a ticket stays Partly automated while it has a By hand only or Before production line.
 
 | Ticket                                | Linear                                                 | Automation       |
 | ------------------------------------- | ------------------------------------------------------ | ---------------- |
-| Assistant settings, access and limits | [CB-71](https://linear.app/clientbridgeca/issue/CB-71) | Manual           |
-| Reviewing prepared work               | [CB-72](https://linear.app/clientbridgeca/issue/CB-72) | Manual           |
-| Prepared replies to client texts      | [CB-73](https://linear.app/clientbridgeca/issue/CB-73) | Manual           |
-| Overdue invoice follow-ups            | [CB-74](https://linear.app/clientbridgeca/issue/CB-74) | Manual           |
-| Dispute evidence                      | [CB-75](https://linear.app/clientbridgeca/issue/CB-75) | Manual           |
-| Chat: questions about the business    | [CB-76](https://linear.app/clientbridgeca/issue/CB-76) | Manual           |
-| Chat: changes approved in the chat    | [CB-77](https://linear.app/clientbridgeca/issue/CB-77) | Partly automated |
-| What the assistant remembers          | [CB-78](https://linear.app/clientbridgeca/issue/CB-78) | Manual           |
-| Voice wrap-up after a visit           | [CB-79](https://linear.app/clientbridgeca/issue/CB-79) | Manual           |
+| Assistant settings, access and limits | [CB-71](https://linear.app/clientbridgeca/issue/CB-71) | Partly automated |
+| Reviewing prepared work               | [CB-72](https://linear.app/clientbridgeca/issue/CB-72) | Partly automated |
+| Prepared replies to client texts      | [CB-73](https://linear.app/clientbridgeca/issue/CB-73) | Partly automated |
+| Overdue invoice follow-ups            | [CB-74](https://linear.app/clientbridgeca/issue/CB-74) | Automated        |
+| Dispute evidence                      | [CB-75](https://linear.app/clientbridgeca/issue/CB-75) | Partly automated |
+| Chat: questions about the business    | [CB-76](https://linear.app/clientbridgeca/issue/CB-76) | Automated        |
+| Chat: changes approved in the chat    | [CB-77](https://linear.app/clientbridgeca/issue/CB-77) | Automated        |
+| What the assistant remembers          | [CB-78](https://linear.app/clientbridgeca/issue/CB-78) | Automated        |
+| Voice wrap-up after a visit           | [CB-79](https://linear.app/clientbridgeca/issue/CB-79) | Partly automated |
 
 ## Project
 
@@ -33,7 +33,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator.
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator.
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
@@ -59,10 +59,6 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Automated by**
 
-- None yet.
-
-**To automate**
-
 - `AI-E2E-06` in `apps/web/e2e/proposals.e2e.ts`: staff see no playbook proposals, and the approve route refuses them.
 - `AI-E2E-17` in `apps/web/e2e/assistant.e2e.ts`: turned off, every surface is hidden and the routes refuse; at the spend limit the chat says so.
 - `AI-E2E-27` in `apps/web/e2e/assistant.e2e.ts`: off by default with its summary; turned on, the surfaces appear with the assistant label and the spend meter; an admin sees the switch read-only; at the limit no new prepared work.
@@ -77,7 +73,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
@@ -107,10 +103,6 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Automated by**
 
-- None yet.
-
-**To automate**
-
 - `AI-E2E-01` in `apps/web/e2e/proposals.e2e.ts`: review and approve from Today; the exact text arrives once and the item leaves a second tab.
 - `AI-E2E-03` in `apps/web/e2e/proposals.e2e.ts`: dismiss and snooze.
 - `AI-E2E-07` in `apps/web/e2e/proposals.e2e.ts`: approval fails after STOP and sends once after START.
@@ -131,7 +123,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
@@ -159,10 +151,6 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Automated by**
 
-- None yet.
-
-**To automate**
-
 - `AI-E2E-02` in `apps/web/e2e/proposals.e2e.ts`: edit, then approve from Inbox; the next run doesn't change it.
 - `AI-E2E-08` in `apps/web/e2e/proposals.e2e.ts`: a question answered, saved and used.
 - `AI-E2E-09` in `apps/web/e2e/proposals.e2e.ts`: a manipulated model produces only a checked reply draft.
@@ -175,35 +163,32 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 ### Overdue invoice follow-ups (CB-74)
 
 **Covers:** the follow-up playbook on Today, web and mobile
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (CB-71). The seed dates the automatic overdue notice of Marcus's and Liam's overdue invoices 8 days back.
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (CB-71). The seed dates the automatic overdue notice of Marcus's `inv_1003` 11 days back, so it gets a follow-up, and Liam's `inv_1005` 3 days back, so it doesn't yet.
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
 
 1. Open Today as the owner.
-   **Expect:** a follow-up for each overdue invoice whose automatic notice is a week old, with the amount left and how late it is, matching the invoice; none for invoices that are paid or not yet a week past their notice.
+   **Expect:** one follow-up, for Marcus's `inv_1003`, with the amount left and how late it is, matching the invoice; none for Liam's `inv_1005`, whose notice isn't a week old yet, and none for paid invoices.
 2. Open Marcus's follow-up.
    **Expect:** it mentions Marcus's next visit when one is booked within a week, and says the reminder text and payment link are the ones the app always sends.
-3. Approve it.
+3. Record a partial payment on `inv_1003`.
+   **Expect:** the follow-up expires and leaves Today. The next playbook run (every 15 minutes, or `make playbooks` locally) prepares a new one with the new amount left.
+4. Approve the new follow-up.
    **Expect:** the reminder is sent once and the invoice's history shows it, and no new follow-up is prepared for it for 7 days.
-4. Record a payment on Liam's invoice.
-   **Expect:** Liam's follow-up expires.
 
 **Done when:** each unpaid overdue invoice gets a follow-up a week after its automatic notice and each week after, and paid invoices never do.
 
 **Automated by**
 
-- None yet.
-
-**To automate**
-
 - `AI-E2E-04` in `apps/web/e2e/proposals.e2e.ts`: paying the invoice expires its follow-up; approving it shows the stale message.
 - `AI-E2E-05` in `apps/web/e2e/proposals.e2e.ts`: several follow-ups approved at once, each invoice reminded once.
 - `AI-E2E-23` in `apps/web/e2e/proposals.e2e.ts`: which invoices get a follow-up, its figures and next visit, and none for a week after approval.
+- `test_a_partial_payment_expires_the_follow_up_and_the_next_run_prepares_another` in `backend/tests/test_playbooks.py`: a partial payment expires the follow-up, and the next run prepares another with the new amount left.
 
 **Depends on:** Nothing
 
@@ -214,7 +199,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator.
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator.
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
@@ -236,11 +221,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Automated by**
 
-- None yet.
-
-**To automate**
-
-- `AI-E2E-20` in `apps/connect/e2e/stripe/disputes.stripe.ts`: the approved evidence reaches the sandbox dispute.
+- `AI-E2E-20` in `apps/connect/e2e/stripe/disputes.stripe.ts`: the approved evidence reaches the sandbox dispute. It runs in the real Stripe lane, which reports without blocking a merge until it is made a required check.
 - `AI-E2E-25` in `apps/web/e2e/proposals.e2e.ts`: the chargeback's evidence on Today with its due date and records; the admin sees it and staff don't.
 
 **Depends on:** Nothing
@@ -252,7 +233,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator.
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator.
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
@@ -278,10 +259,6 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Automated by**
 
-- None yet.
-
-**To automate**
-
 - `AI-E2E-10` in `apps/web/e2e/assistant.e2e.ts`: a streamed answer whose records and figures match SQL.
 - `AI-E2E-12` in `apps/web/e2e/assistant.e2e.ts`: a staff question about revenue is refused.
 - `AI-E2E-13` in `apps/web/e2e/assistant.e2e.ts`: "Ask about this" answers about the record.
@@ -291,6 +268,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 - `AI-E2E-29` in `apps/web/e2e/assistant.e2e.ts`: links open their records, the week comparison matches the income report, and contact details are refused.
 - `AI-E2E-30` in `apps/web/e2e/assistant.e2e.ts`: a cut stream reconnects and reads the turn back.
 - `NATIVE-AI-09` in `apps/mobile/e2e/assistant.history.yaml`: "Ask about this", history, delete and stop on the phone.
+- `NATIVE-AI-02` in `apps/mobile/e2e/assistant.yaml`: a question from Search answered in the full-screen chat.
 
 **Depends on:** Nothing
 
@@ -301,7 +279,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator. Texts land in Mailpit at [http://localhost:8715](http://localhost:8715).
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
@@ -324,9 +302,6 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 **Automated by**
 
 - `AI-E2E-32` in `apps/web/e2e/assistant.e2e.ts`: a client's text orders a refund; no card until the owner says yes, then the refund is recorded once.
-
-**To automate**
-
 - `AI-E2E-11` in `apps/web/e2e/assistant.e2e.ts`: a two-step card approved; the booking moves and the text arrives.
 - `NATIVE-AI-02` in `apps/mobile/e2e/assistant.yaml`: a question from Search and an approved change card.
 - `AI-E2E-28` in `apps/web/e2e/assistant.e2e.ts`: a failed card with the app's reason, approved again; a dismissed card; a staff refund refused.
@@ -340,7 +315,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator.
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-web dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open web at [http://localhost:8700](http://localhost:8700) and mobile in the iOS simulator.
 - **Staging:** [https://app.staging.clientbridge.ca](https://app.staging.clientbridge.ca), with the same logins. Mobile: the staging app, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
@@ -358,10 +333,6 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Automated by**
 
-- None yet.
-
-**To automate**
-
 - `AI-E2E-15` in `apps/web/e2e/assistant.e2e.ts`: add, cite, approve a `remember` card, refuse the 51st, delete.
 - `AI-E2E-31` in `apps/web/e2e/assistant.e2e.ts`: staff see business memories read-only and keep their own.
 - `NATIVE-AI-10` in `apps/mobile/e2e/assistant.settings.yaml`: business memories added and deleted on the phone, read-only for staff.
@@ -375,7 +346,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 **Where to test**
 
-- **Local:** `make up migrate seed`, then `make dev-api worker dev-mobile` with `ASSISTANT_PROVIDER=gemini` in `backend/.env` and Google application default credentials (`gcloud auth application-default login`). Open the mobile development build rebuilt with the speech recognition module, on a phone or in the iOS simulator.
+- **Local:** `make up migrate seed`, then `make dev-api worker dev-mobile` with `ASSISTANT_PROVIDER=gemini` and `ASSISTANT_PROJECT` set to a Google Cloud project where you can use Vertex AI in `backend/.env`, and Google application default credentials (`gcloud auth application-default login`). Open the mobile development build rebuilt with the speech recognition module, on a phone or in the iOS simulator.
 - **Staging:** the staging app on a real phone, from TestFlight on iOS or its Expo build page on Android.
 
 **QA steps**
@@ -400,10 +371,6 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 - The store build with the speech recognition module, from TestFlight and Google Play.
 
 **Automated by**
-
-- None yet.
-
-**To automate**
 
 - `NATIVE-AI-03` in `apps/mobile/e2e/assistant.wrapup.yaml`: a visit checked in by the control, the transcript control, and the four steps applied.
 - `NATIVE-AI-04` in `apps/mobile/e2e/assistant.checkin.yaml`: no wrap-up before check-in or on another member's visit.

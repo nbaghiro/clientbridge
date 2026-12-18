@@ -1018,6 +1018,23 @@ async def test_an_expired_follow_up_makes_way_for_the_next(
     assert await db.get(Proposal, old.id, populate_existing=True) is None
 
 
+async def test_a_partial_payment_expires_the_follow_up_and_the_next_run_prepares_another(
+    db: AsyncSession, prepare: Prepare, as_owner: httpx.AsyncClient, locks: FakeLocks
+) -> None:
+    await prepare(subject_id=SEED_FOLLOW_UP)
+    first = (await open_proposals(db))[SEED_FOLLOW_UP]
+    paid = await as_owner.post(
+        f"/v1/invoices/{SEED_FOLLOW_UP}/payments",
+        json={"amount_cents": 500, "method": "cash"},
+        headers=key(),
+    )
+    assert paid.status_code == 201, paid.text
+    assert SEED_FOLLOW_UP not in await open_proposals(db)
+    locks.held.clear()
+    assert await prepare(subject_id=SEED_FOLLOW_UP) == 1
+    assert (await open_proposals(db))[SEED_FOLLOW_UP].id != first.id
+
+
 async def test_each_run_counts_subjects_and_drafts_dispute_evidence_first(
     db: AsyncSession, prepare: Prepare, model: Drafting
 ) -> None:
