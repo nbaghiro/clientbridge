@@ -1,6 +1,5 @@
 """Playbooks: jobs that find work for owners and admins and prepare it as proposals."""
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -39,7 +38,7 @@ from clientbridge.integrations.llm import (
     Turn,
     assert_spend_left,
     assistant_offered,
-    record_spend,
+    generate_counted,
     without_links,
 )
 from clientbridge.integrations.locks import Locks
@@ -464,18 +463,17 @@ class Playbook:
         # no transaction stays open while the model writes
         await self.db.commit()
         try:
-            generated = await asyncio.wait_for(
-                self.model.generate(request), max(ends - time.monotonic(), 0)
+            generated = await generate_counted(
+                self.model,
+                request,
+                store=self.spend,
+                business_id=self.biz,
+                timezone=timezone,
+                ends=ends,
             )
-            await record_spend(self.spend, self.biz, generated.usage, timezone)
         except ModelUnavailable as error:
             _log.warning(
                 "playbook model call failed", extra={"business": self.biz, "code": error.code}
-            )
-            raise _ModelFailed from error
-        except TimeoutError as error:
-            _log.warning(
-                "playbook model call failed", extra={"business": self.biz, "code": "timeout"}
             )
             raise _ModelFailed from error
         return generated

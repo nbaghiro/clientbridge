@@ -209,6 +209,6 @@ class TurnEvents(RootModel[TurnEvent]):
 
 
 class SpendOut(BaseModel):
-    month: str = Field(description="The UTC month counted, as YYYY-MM")
+    month: str = Field(description="The business's month counted, in its time zone, as YYYY-MM")
     spent_cents: int = Field(description="US cents spent this month, rounded up")
     limit_cents: int = Field(description="The month's limit in US cents")

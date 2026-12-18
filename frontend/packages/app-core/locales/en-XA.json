@@ -15215,6 +15215,9 @@
     "api.proposalNotFound": {
         "message": "[Ţĥîš çĥåñĝé îš ñö ļöñĝéŕ åṽåîļåƀļé. one two three]"
     },
+    "api.proposalStepTimeout": {
+        "message": "[Ţĥîš îš ţåķîñĝ ļöñĝéŕ ţĥåñ ûšûåļ. Åþþŕöṽé îţ åĝåîñ ţö ƒîñîšĥ îţ. one two three four]"
+    },
     "api.snoozeOutOfRange": {
         "message": "[Çĥööšé å ţîɱé ŵîţĥîñ ţĥé ñéẋţ 30 ðåýš. one two three]"
     },

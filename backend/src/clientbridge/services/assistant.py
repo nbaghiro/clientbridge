@@ -55,6 +55,7 @@ from clientbridge.integrations.llm import (
     assert_spend_left,
     assistant_offered,
     estimated_usage,
+    generate_counted,
     record_spend,
     spend_limit_cents,
     spend_month,
@@ -1829,18 +1830,22 @@ class AssistantService:
         await assert_spend_left(self.chat.spend, self.biz, business.plan, business.timezone)
         # no transaction stays open while the model writes
         await self.db.commit()
-        generated = await model.generate(
-            Generation(
-                tier="fast",
-                system=system,
-                turns=(Turn(role="user", parts=(Text(content),)),),
-                output_schema=output_schema,
-                max_tokens=WRAP_UP_TOKENS,
-                deadline=deadline,
-            )
+        request = Generation(
+            tier="fast",
+            system=system,
+            turns=(Turn(role="user", parts=(Text(content),)),),
+            output_schema=output_schema,
+            max_tokens=WRAP_UP_TOKENS,
+            deadline=deadline,
         )
-        await record_spend(self.chat.spend, self.biz, generated.usage, business.timezone)
-        return generated
+        return await generate_counted(
+            model,
+            request,
+            store=self.chat.spend,
+            business_id=self.biz,
+            timezone=business.timezone,
+            ends=deadline,
+        )
 
     async def _products(self, asked: Sequence[_Product]) -> list[tuple[Item, int]]:
         """Each product named, matched to the catalog; a name that matches none is refused."""
@@ -2337,19 +2342,16 @@ class AssistantService:
             if model is None:
                 raise ModelUnavailable("no language model is configured")
             await assert_spend_left(self.chat.spend, self.biz, setting.plan, setting.timezone)
-            try:
-                generated = await asyncio.wait_for(
-                    model.generate(check), max(ends - time.monotonic(), 0)
-                )
-            except (ModelUnavailable, TimeoutError):
-                # a check that ran to its deadline was read by the model, so its input is billed
-                if time.monotonic() >= ends:
-                    usage = estimated_usage(check)
-                    await record_spend(self.chat.spend, self.biz, usage, setting.timezone)
-                raise
-            await record_spend(self.chat.spend, self.biz, generated.usage, setting.timezone)
+            generated = await generate_counted(
+                model,
+                check,
+                store=self.chat.spend,
+                business_id=self.biz,
+                timezone=setting.timezone,
+                ends=ends,
+            )
             asked = _Asked.model_validate_json(generated.text).asked
-        except (ModelUnavailable, SpendLimitReached, TimeoutError, ValidationError) as error:
+        except (ModelUnavailable, SpendLimitReached, ValidationError) as error:
             _log.warning(
                 "request check failed", extra={"business": self.biz, "error": type(error).__name__}
             )
@@ -2441,20 +2443,25 @@ class AssistantService:
         await assert_spend_left(self.chat.spend, self.biz, setting.plan, setting.timezone)
         previous = earlier.get("summary") if earlier else None
         transcript: JsonObject = {"summary_so_far": previous, "turns": [*older]}
+        request = Generation(
+            tier="fast",
+            system=summary_prompt(),
+            turns=(Turn(role="user", parts=(Text(_dumped(transcript)),)),),
+            max_tokens=SUMMARY_TOKENS,
+            deadline=deadline,
+        )
         try:
-            generated = await model.generate(
-                Generation(
-                    tier="fast",
-                    system=summary_prompt(),
-                    turns=(Turn(role="user", parts=(Text(_dumped(transcript)),)),),
-                    max_tokens=SUMMARY_TOKENS,
-                    deadline=deadline,
-                )
+            generated = await generate_counted(
+                model,
+                request,
+                store=self.chat.spend,
+                business_id=self.biz,
+                timezone=setting.timezone,
+                ends=deadline,
             )
         except ModelUnavailable:
             _log.warning("assistant could not summarise a conversation")
             return
-        await record_spend(self.chat.spend, self.biz, generated.usage, setting.timezone)
         kept = earlier.get("records") if earlier else None
         records = {*_RECORD_ID.findall(_dumped(older)), *(_strings(kept))}
         summary: JsonObject = {

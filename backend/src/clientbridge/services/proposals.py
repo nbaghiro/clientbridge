@@ -266,6 +266,12 @@ def _errored(step: ProposalStep) -> bool:
     return step.result is not None and not _succeeded(step) and not _running(step)
 
 
+def _lapsed(proposal: Proposal, steps: Sequence[ProposalStep], now: datetime) -> bool:
+    """A step still marked running after the run's lock ran out, so its process died."""
+    held = timedelta(seconds=_hold_seconds(proposal))
+    return any(_running(step) for step in steps) and proposal.updated_at + held <= now
+
+
 def steps_of(proposal: Proposal) -> list[ProposalStep]:
     return _steps(proposal)
 
@@ -483,7 +489,8 @@ class ProposalService:
             source=source_of(proposal),
             expires_at=expires_at,
             stale=stale or (expires_at is not None and expires_at <= now and not ran),
-            failed=proposal.status == "open" and any(_errored(step) for step in steps),
+            failed=proposal.status == "open"
+            and (any(_errored(step) for step in steps) or _lapsed(proposal, steps, now)),
             snoozed=proposal.snoozed_until is not None and proposal.snoozed_until > now,
         )
 

@@ -1,6 +1,7 @@
 import json
 from collections.abc import Iterator
 from datetime import timedelta
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -591,6 +592,93 @@ async def test_remember_saves_the_business_for_owners_and_the_person_for_staff(
 def test_each_manager_route_is_a_change_the_assistant_offers() -> None:
     changes = {route for route, (label, _) in ROUTE_TOOLS.items() if label in WRITES}
     assert changes >= MANAGER_ROUTES
+
+
+def _sample(schema: Json, defs: JsonObject, values: JsonObject) -> Json:
+    """A value its schema accepts, with each field named in `values` set to its value."""
+    assert isinstance(schema, dict)
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        return _sample(defs[ref.rpartition("/")[2]], defs, values)
+    if "default" in schema:
+        return schema["default"]
+    for key in ("anyOf", "oneOf", "allOf"):
+        options = schema.get(key)
+        if isinstance(options, list):
+            chosen = [o for o in options if not (isinstance(o, dict) and o.get("type") == "null")]
+            return _sample(chosen[0], defs, values)
+    enum = schema.get("enum")
+    if isinstance(enum, list):
+        return enum[0]
+    kind, minimum = schema.get("type"), schema.get("minimum")
+    if kind == "object":
+        properties = schema.get("properties") or {}
+        required = schema.get("required") or []
+        assert isinstance(properties, dict) and isinstance(required, list)
+        named = [*required, *(name for name in values if name in properties)]
+        return {
+            str(name): values.get(str(name), _sample(properties[str(name)], defs, values))
+            for name in named
+        }
+    if kind == "array":
+        count = schema.get("minItems")
+        size = count if isinstance(count, int) else 0
+        return [_sample(schema.get("items"), defs, values) for _ in range(size)]
+    if kind in ("integer", "number"):
+        return minimum if isinstance(minimum, int) and minimum > 0 else 1
+    if kind == "boolean":
+        return False
+    if schema.get("format") == "date-time":
+        return clock.now().isoformat()
+    if schema.get("format") == "date":
+        return clock.now().date().isoformat()
+    return "x_missing"
+
+
+# what a schema can't say: a tag map needs one tag, a program needs an end
+_BODY_EXTRAS: dict[str, JsonObject] = {
+    "tag_clients": {"set": {"vip": True}},
+    "create_program": {"count": 1},
+}
+
+
+async def test_staff_are_refused_exactly_the_changes_listed_as_manager_routes(
+    api: httpx.AsyncClient, db: AsyncSession, identities: FakeIdentityProvider
+) -> None:
+    token = await session_token(identities, db, STAFF_USER)
+    headers = {"X-Session-Token": token, "X-Business-Id": BIZ}
+    # staff may act as themselves, so a staff_id argument is theirs and only the role gate is left
+    own: JsonObject = {"staff_id": (await _principal(db, STAFF_USER)).staff_id}
+
+    async def send(route: str, body: Json) -> httpx.Response:
+        method, _, path = route.partition(" ")
+        key = {"Idempotency-Key": uuid4().hex}
+        return await api.request(method, path, json=body, headers=headers | key)
+
+    checked: set[str] = set()
+    for tool in REGISTRY.tools.values():
+        # remember is POST /v1/notes, whose business scope is gated by its arguments below
+        if tool.label not in WRITES or tool.route is None or tool.name == "remember":
+            continue
+        route = tool.route
+        for param in tool.path_params:
+            route = route.replace(f"{{{param}}}", str(own.get(param, "x_missing")))
+        body: Json = {}
+        if tool.body is not None:
+            schema: JsonObject = tool.body.model_json_schema()
+            defs = schema.get("$defs", {})
+            assert isinstance(defs, dict)
+            sampled = _sample(schema, defs, own)
+            assert isinstance(sampled, dict)
+            body = sampled | _BODY_EXTRAS.get(tool.name, {})
+        res = await send(route, body)
+        assert res.json().get("error") != "invalid_request", (tool.name, res.text)
+        refused = res.status_code == 403
+        assert refused == (tool.route in MANAGER_ROUTES), (tool.name, res.status_code, res.text)
+        checked.add(tool.route)
+    assert checked >= MANAGER_ROUTES
+    business_note: JsonObject = {"parent_type": "business", "parent_id": BIZ, "body": "Hi"}
+    assert (await send("POST /v1/notes", business_note)).status_code == 403
 
 
 async def test_staff_get_no_card_for_a_change_only_an_owner_or_admin_makes(

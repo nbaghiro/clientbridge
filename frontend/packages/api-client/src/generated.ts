@@ -10644,7 +10644,7 @@ export interface components {
         SpendOut: {
             /**
              * Month
-             * @description The UTC month counted, as YYYY-MM
+             * @description The business's month counted, in its time zone, as YYYY-MM
              */
             month: string;
             /**

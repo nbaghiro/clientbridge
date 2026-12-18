@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type ApiLike, type Attempt, attemptKey, failedCode, failureMessage } from "../api";
 import {
     CALENDAR,
+    dateKey,
     formatMonthDay,
     parseTimestamp,
     relativeDayTime,
@@ -405,7 +406,7 @@ export function applyEvent(list: readonly RawEntry[], event: TurnEvent): RawEntr
             return withCard(list, event.proposal);
         case "done": {
             const closed = list.map((e) => (e.kind === "answer" ? { ...e, closed: true } : e));
-            return turnNotice(event.status) === null
+            return !NOTICED.has(event.status)
                 ? closed
                 : [
                       ...closed,
@@ -445,13 +446,24 @@ export function entriesFrom(conversation: ConversationOut): RawEntry[] {
         }
     });
     const status = conversation.status;
-    return status !== null && turnNotice(status) !== null
+    return status !== null && NOTICED.has(status)
         ? [...list, { kind: "notice", key: `n${String(list.length)}`, status }]
         : list;
 }
 
+const NOTICED: ReadonlySet<ConversationStatus> = new Set<ConversationStatus>([
+    "stopped",
+    "round_limit",
+    "spend_limit",
+    "failed",
+]);
+
 /** The line a turn ends with when it didn't simply answer; none for an answer or a card to decide. */
-export function turnNotice(status: ConversationStatus, now: Date = new Date()): string | null {
+export function turnNotice(
+    status: ConversationStatus,
+    zone: string,
+    now: Date = new Date(),
+): string | null {
     const t = strings.assistant.chat;
     switch (status) {
         case "stopped":
@@ -459,8 +471,9 @@ export function turnNotice(status: ConversationStatus, now: Date = new Date()): 
         case "round_limit":
             return t.roundLimit;
         case "spend_limit":
+            // the server counts spend by the business's own month
             return t.spendLimit(
-                formatMonthDay(spendResetsOn(now.toISOString().slice(0, 7)), CALENDAR),
+                formatMonthDay(spendResetsOn(dateKey(now, zone).slice(0, 7)), CALENDAR),
             );
         case "failed":
             return t.failed;
@@ -611,7 +624,7 @@ function viewEntries(
                 return {
                     kind: "notice",
                     key: e.key,
-                    text: turnNotice(e.status) ?? "",
+                    text: turnNotice(e.status, zone) ?? "",
                     intent: e.status === "stopped" ? "neutral" : "warning",
                 };
         }

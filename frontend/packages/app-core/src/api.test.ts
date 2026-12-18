@@ -70,6 +70,8 @@ describe("refused requests", () => {
             ["unsupported_currency", strings.api.unsupportedCurrency],
             ["class_size", strings.api.classSize],
             ["program_size", strings.api.programSize],
+            ["proposal_busy", strings.api.proposalBusy],
+            ["proposal_step_timeout", strings.api.proposalStepTimeout],
         ];
         for (const [code, message] of cases)
             expect(failureMessage(refused(409, code), "fallback")).toBe(message);

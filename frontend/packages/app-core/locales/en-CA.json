@@ -16391,6 +16391,10 @@
     "api.proposalNotFound": {
         "message": "This change is no longer available."
     },
+    "api.proposalStepTimeout": {
+        "message": "This is taking longer than usual. Approve it again to finish it.",
+        "description": "A step of an approved change ran past its time limit; approving again completes it without repeating it."
+    },
     "api.snoozeOutOfRange": {
         "message": "Choose a time within the next 30 days."
     },

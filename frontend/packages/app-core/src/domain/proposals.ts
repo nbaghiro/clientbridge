@@ -166,20 +166,30 @@ export function parseSteps(raw: string | readonly unknown[]): StepData[] {
     }));
 }
 
-const ran = (step: StepData): boolean => step.result !== null;
 const succeeded = (step: StepData): boolean =>
     typeof step.result?.status === "number" && step.result.status < 400;
-// a step cut off by its time limit may still finish, so approving again completes it
-const errored = (step: StepData): boolean =>
-    ran(step) && !succeeded(step) && step.result?.running !== true;
+const running = (step: StepData): boolean => step.result?.running === true;
+// as the server counts it: a step that had an effect, or may have; a refused one didn't
+const ran = (step: StepData): boolean => succeeded(step) || running(step);
+// a running step is in progress until its run's lock lapses, then approving again finishes it
+const errored = (step: StepData, lapsed = false): boolean =>
+    step.result !== null && !succeeded(step) && (lapsed || !running(step));
+const STEP_SECONDS = 60;
+const RECORD_SECONDS = 60;
+
+/** The server's rule: a step still running after its run's lock ran out was left by a run that died. */
+function abandoned(steps: readonly StepData[], updatedAt: Date, now: Date): boolean {
+    const held = (steps.length * STEP_SECONDS + RECORD_SECONDS) * 1000;
+    return steps.some(running) && updatedAt.getTime() + held <= now.getTime();
+}
 const textOf = (step: StepData): string | null =>
     typeof step.body.body === "string" ? step.body.body : null;
 const idIn = (body: Record<string, unknown>, key: string): string | null =>
     typeof body[key] === "string" ? body[key] : null;
 
 /** The catalog's reason a step was refused, from the error code its route returned. */
-function stepError(step: StepData): string | null {
-    if (step.result === null || !errored(step)) return null;
+function stepError(step: StepData, lapsed = false): string | null {
+    if (step.result === null || !errored(step, lapsed)) return null;
     const code = typeof step.result.error === "string" ? step.result.error : null;
     return failureMessage({ code }, strings.proposals.stepFailed);
 }
@@ -229,13 +239,14 @@ export function changeSteps(
     steps: readonly StepData[],
     names: StepNames,
     zone: string,
+    lapsed = false,
 ): ChangeStep[] {
     return steps.map((step, i) => ({
         key: String(i),
         ...stepTitle(step, names, zone),
         text: step.question ?? textOf(step),
-        state: succeeded(step) ? "done" : errored(step) ? "failed" : "pending",
-        error: stepError(step),
+        state: succeeded(step) ? "done" : errored(step, lapsed) ? "failed" : "pending",
+        error: stepError(step, lapsed),
     }));
 }
 
@@ -341,11 +352,12 @@ export function buildProposal(
     const expired = expiresAt !== null && expiresAt.getTime() <= now.getTime();
     const open = row.status === "open";
     const stale = open && !started && (changed || expired);
-    const failed = open && steps.some(errored);
+    const left = abandoned(steps, parseTimestamp(row.updated_at), now);
+    const failed = open && steps.some((step) => errored(step, left));
     const snoozedUntil = row.snoozed_until === null ? null : parseTimestamp(row.snoozed_until);
     const snoozed = snoozedUntil !== null && snoozedUntil.getTime() > now.getTime();
     const draftIndex = steps.findIndex((s) => textOf(s) !== null || s.question !== null);
-    const draftStep = draftIndex < 0 || started ? null : draftIndex;
+    const draftStep = draftIndex < 0 || started || !open ? null : draftIndex;
     const question = steps.find((s) => s.question !== null)?.question ?? null;
     const owed = formatMoney(row.invoice_owed_cents, row.invoice_currency ?? BUSINESS_CURRENCY);
     const disputed = formatMoney(row.payment_cents, row.payment_currency ?? BUSINESS_CURRENCY);
@@ -415,7 +427,7 @@ export function buildProposal(
         bookingId: row.visit_id,
         ...copy[kind],
         icon: KIND_ICON[kind],
-        steps: changeSteps(steps, names, zone),
+        steps: changeSteps(steps, names, zone, left),
         draftStep,
         draft:
             draftStep === null
@@ -528,7 +540,7 @@ export function chatProposal(out: ProposalOut, names: StepNames, zone: string): 
         detail: "",
         reason: null,
         icon: KIND_ICON.chat,
-        steps: changeSteps(steps, names, zone),
+        steps: changeSteps(steps, names, zone, out.failed),
         draftStep,
         draft: draftStep === null ? null : textOf(steps[draftStep] ?? EMPTY_STEP),
         question: null,
@@ -706,8 +718,8 @@ export interface ProposalReview {
 /** Why an approval run left the proposal open: the first refused step's reason. */
 export function runFailure(out: ProposalOut): string | null {
     if (!out.failed) return null;
-    const failed = parseSteps(out.steps).find(errored);
-    return failed === undefined ? null : stepError(failed);
+    const failed = parseSteps(out.steps).find((step) => errored(step, true));
+    return failed === undefined ? null : stepError(failed, true);
 }
 
 /** The review drawer and sheet: edit the draft or answer the question, then approve, dismiss or snooze. */
@@ -822,14 +834,14 @@ export function approvalSummary(results: readonly ApprovalOut[]): string {
         : strings.proposals.approvedSome(sent, failed);
 }
 
-/** Approving several follow-ups at once; a second press while one runs does nothing. */
-/** The follow-ups that can be approved together: open, current and not yet partly run. */
+/** The follow-ups that can be approved together: open, current and not yet run or refused. */
 export function batchable(proposals: readonly Proposal[]): Proposal[] {
     return proposals.filter(
-        (p) => p.kind === "follow_up" && p.status === "open" && !p.stale && !p.started,
+        (p) => p.kind === "follow_up" && p.status === "open" && !p.stale && !p.started && !p.failed,
     );
 }
 
+/** Approving several follow-ups at once; a second press while one runs does nothing. */
 export function useApproveMany(api: ApiLike, proposals: readonly Proposal[]): ApproveMany {
     const offline = !useOnline();
     const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());

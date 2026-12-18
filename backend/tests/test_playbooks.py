@@ -1069,13 +1069,19 @@ async def test_a_model_outage_ends_the_run_for_every_business(
     assert len(model.requests) == 1
 
 
-async def test_a_model_call_that_hangs_is_cut_off(
-    db: AsyncSession, prepare: Prepare, model: Drafting, monkeypatch: pytest.MonkeyPatch
+async def test_a_model_call_that_hangs_is_cut_off_and_counted(
+    db: AsyncSession,
+    prepare: Prepare,
+    model: Drafting,
+    spend: MemorySpendStore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(playbooks, "CALL_SECONDS", 0.05)
     model.hanging = True
     assert await asyncio.wait_for(prepare(), 5) == 1  # the follow-up needs no model
     assert len(model.requests) == 1
+    # a cut-off call reports no usage, though the model read what it was sent
+    assert spend.micros[(BIZ, spend_month(clock.now(), ZONE))] > 0
 
 
 async def test_a_run_stops_at_its_deadline(

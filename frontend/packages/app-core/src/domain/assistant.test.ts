@@ -166,12 +166,28 @@ describe("the conversation shown", () => {
     it("ends with a line when the turn stopped, hit a limit or failed", () => {
         const list = applyEvent([], { type: "done", conversation_id: "c", status: "stopped" });
         expect(list).toEqual([{ kind: "notice", key: "n0", status: "stopped" }]);
-        expect(turnNotice("answered")).toBeNull();
-        expect(turnNotice("awaiting_approval")).toBeNull();
-        expect(turnNotice("failed")).toBe(strings.assistant.chat.failed);
-        expect(turnNotice("spend_limit", new Date("2026-10-13T17:00:00Z"))).toBe(
+        expect(turnNotice("answered", CALENDAR)).toBeNull();
+        expect(turnNotice("awaiting_approval", CALENDAR)).toBeNull();
+        expect(turnNotice("failed", CALENDAR)).toBe(strings.assistant.chat.failed);
+        expect(turnNotice("spend_limit", CALENDAR, new Date("2026-10-13T17:00:00Z"))).toBe(
             strings.assistant.chat.spendLimit(
                 formatMonthDay(new Date("2026-11-01T00:00:00Z"), CALENDAR),
+            ),
+        );
+    });
+
+    it("names the business's own month when the spend limit is reached", () => {
+        const eveningOfOct31 = new Date("2026-11-01T03:00:00Z");
+        expect(turnNotice("spend_limit", "America/Vancouver", eveningOfOct31)).toBe(
+            strings.assistant.chat.spendLimit(
+                formatMonthDay(new Date("2026-11-01T00:00:00Z"), CALENDAR),
+            ),
+        );
+        expect(
+            turnNotice("spend_limit", "America/Vancouver", new Date("2026-11-01T08:00:00Z")),
+        ).toBe(
+            strings.assistant.chat.spendLimit(
+                formatMonthDay(new Date("2026-12-01T00:00:00Z"), CALENDAR),
             ),
         );
     });

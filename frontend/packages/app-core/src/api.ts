@@ -227,6 +227,7 @@ const FAILURES: Record<string, (detail: FailureDetail) => string> = {
     proposal_stale: () => strings.api.proposalStale,
     proposal_busy: () => strings.api.proposalBusy,
     proposal_not_found: () => strings.api.proposalNotFound,
+    proposal_step_timeout: () => strings.api.proposalStepTimeout,
     snooze_out_of_range: () => strings.api.snoozeOutOfRange,
     memory_limit: () => strings.api.memoryLimit,
     memory_too_long: () => strings.api.memoryTooLong,

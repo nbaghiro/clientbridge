@@ -192,6 +192,7 @@ interface Strings {
         readonly proposalStale: string;
         readonly proposalBusy: string;
         readonly proposalNotFound: string;
+        readonly proposalStepTimeout: string;
         readonly snoozeOutOfRange: string;
         readonly memoryLimit: string;
         readonly memoryTooLong: string;

@@ -759,6 +759,16 @@ class SlowCheck(FakeLanguageModel):
         return await super().generate(request)
 
 
+class CutAtDeadline(FakeLanguageModel):
+    """Answers the chat at once; a fast call times out at its deadline, as the provider's does."""
+
+    async def generate(self, request: Generation) -> Generated:
+        if request.tier == "fast" and request.deadline is not None:
+            await asyncio.sleep(max(request.deadline - time.monotonic(), 0) + 0.05)
+            raise ModelUnavailable("the call timed out")
+        return await super().generate(request)
+
+
 @pytest.mark.parametrize("failure", ["unavailable", "unreadable", "timeout", "spend_limit"])
 async def test_a_request_check_that_fails_makes_no_card(
     failure: str,
@@ -1212,6 +1222,31 @@ async def test_long_conversations_shorten_old_results_then_summarise_old_turns(
     turns = await db.scalar(select(Conversation.turns).where(Conversation.id == conversation))
     assert turns is not None
     assert sum(1 for entry in turns if entry.get("kind") == "summary") == 1
+
+
+async def test_a_summary_cut_off_at_the_turns_deadline_counts_toward_spend(
+    as_owner: httpx.AsyncClient,
+    conversation: str,
+    spend: MemorySpendStore,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("clientbridge.services.assistant.SUMMARY_CHARS", 1_000)
+    monkeypatch.setattr("clientbridge.services.assistant.TURN_SECONDS", 0.2)
+    earlier: list[JsonObject] = []
+    for n in range(7):
+        earlier.append({"kind": "question", "text": f"Question {n}", "at": "x"})
+        earlier.append({"kind": "model", "parts": [{"text": "y" * 500}]})
+        earlier.append({"kind": "done", "status": "answered"})
+    await db.execute(
+        update(Conversation).where(Conversation.id == conversation).values(turns=earlier)
+    )
+    await db.flush()
+    cut = CutAtDeadline()
+    app.dependency_overrides[get_language_model] = lambda: cut
+    events = await ask(as_owner, conversation, "Anything else?")
+    assert done(events) == "round_limit"
+    assert spend.micros[(BIZ, spend_month(clock.now(), ZONE))] > 0
 
 
 async def test_another_persons_conversation_is_invisible(
@@ -1792,6 +1827,21 @@ async def test_an_unreadable_or_empty_wrap_up_is_refused(
     spend.micros[(BIZ, spend_month(clock.now(), ZONE))] = 10**12
     refused(await wrap(as_owner, booking_id), 429, "assistant_limit")
     assert len(model.requests) == 3
+
+
+async def test_a_wrap_up_cut_off_at_its_deadline_counts_toward_spend(
+    as_owner: httpx.AsyncClient,
+    chat: None,
+    spend: MemorySpendStore,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    booking_id, _ = await visit(db)
+    cut = CutAtDeadline()
+    app.dependency_overrides[get_language_model] = lambda: cut
+    monkeypatch.setattr("clientbridge.services.assistant.TURN_SECONDS", 0.2)
+    refused(await wrap(as_owner, booking_id), 503, "assistant_unavailable")
+    assert spend.micros[(BIZ, spend_month(clock.now(), ZONE))] > 0
 
 
 async def test_wrap_up_is_refused_when_the_assistant_is_off(

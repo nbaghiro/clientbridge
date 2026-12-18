@@ -1,8 +1,10 @@
 """The provider-neutral language model interface, the provider choice and each business's spend."""
 
+import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -292,3 +294,26 @@ async def record_spend(store: SpendStore, business_id: str, usage: Usage, timezo
         extra={"business": business_id, "model": usage.model, "cost_micros": cost},
     )
     return cost
+
+
+async def generate_counted(
+    model: LanguageModel,
+    request: Generation,
+    *,
+    store: SpendStore,
+    business_id: str,
+    timezone: str,
+    ends: float,
+) -> Generated:
+    """One call cut off at `ends`; a cut-off call reports no usage, though its input is billed."""
+    try:
+        generated = await asyncio.wait_for(model.generate(request), max(ends - time.monotonic(), 0))
+    except TimeoutError as error:
+        await record_spend(store, business_id, estimated_usage(request), timezone)
+        raise ModelUnavailable("the model call ran past its deadline") from error
+    except ModelUnavailable:
+        if time.monotonic() >= ends:
+            await record_spend(store, business_id, estimated_usage(request), timezone)
+        raise
+    await record_spend(store, business_id, generated.usage, timezone)
+    return generated

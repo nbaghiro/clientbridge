@@ -180,9 +180,33 @@ describe("a prepared reply", () => {
         expect(build({}, new Date("2026-10-16T16:00:00Z")).stale).toBe(true);
     });
 
-    it("isn't stale once a step has run, so a failed run can be approved again", () => {
+    it("counts a step as started only once it succeeded or runs, as the server does", () => {
+        const withResult = (result: object) =>
+            build({
+                last_message_at: "2026-10-13T16:30:00Z",
+                steps: JSON.stringify([
+                    {
+                        route: "POST /v1/messages",
+                        body: { client_id: "cl_ann", body: "Hi" },
+                        result,
+                    },
+                ]),
+            });
+        const failed = withResult({ status: 409, error: "dispute_closed" });
+        expect(failed.started).toBe(false);
+        expect(failed.stale).toBe(true);
+        expect(failed.failed).toBe(true);
+        expect(failed.intent).toBe("danger");
+        expect(failed.draftStep).toBe(0);
+        expect(failed.steps[0]?.error).toBe(strings.api.disputeClosed);
+        const sent = withResult({ status: 201 });
+        expect(sent.started).toBe(true);
+        expect(sent.stale).toBe(false);
+        expect(sent.draftStep).toBeNull();
+    });
+
+    it("keeps a failed draft editable while the thread is unchanged", () => {
         const failed = build({
-            last_message_at: "2026-10-13T16:30:00Z",
             steps: JSON.stringify([
                 {
                     route: "POST /v1/messages",
@@ -193,25 +217,36 @@ describe("a prepared reply", () => {
         });
         expect(failed.stale).toBe(false);
         expect(failed.failed).toBe(true);
-        expect(failed.intent).toBe("danger");
-        expect(failed.draftStep).toBeNull();
-        expect(failed.steps[0]?.error).toBe(strings.api.disputeClosed);
+        expect(failed.draftStep).toBe(0);
+        expect(isLive(failed)).toBe(true);
     });
 
-    it("shows a step cut off by its time limit as still to finish, not failed", () => {
-        const running = build({
-            steps: JSON.stringify([
-                {
-                    route: "POST /v1/messages",
-                    body: { client_id: "cl_ann", body: "Hi" },
-                    result: { running: true },
-                },
-            ]),
-        });
-        expect(running.stale).toBe(false);
-        expect(running.failed).toBe(false);
-        expect(running.steps[0]?.state).toBe("pending");
-        expect(running.steps[0]?.error).toBeNull();
+    it("shows a running step as in progress until its run's lock lapses, then as failed", () => {
+        const running = (updated_at: string) =>
+            build({
+                updated_at,
+                last_message_at: "2026-10-13T16:30:00Z",
+                steps: JSON.stringify([
+                    {
+                        route: "POST /v1/messages",
+                        body: { client_id: "cl_ann", body: "Hi" },
+                        result: { running: true },
+                    },
+                ]),
+            });
+        const recent = running("2026-10-13T16:58:01Z");
+        expect(recent.started).toBe(true);
+        expect(recent.stale).toBe(false);
+        expect(recent.failed).toBe(false);
+        expect(recent.draftStep).toBeNull();
+        expect(recent.steps[0]?.state).toBe("pending");
+        expect(recent.steps[0]?.error).toBeNull();
+        const left = running("2026-10-13T16:58:00Z");
+        expect(left.stale).toBe(false);
+        expect(left.failed).toBe(true);
+        expect(isLive(left)).toBe(true);
+        expect(left.steps[0]?.state).toBe("failed");
+        expect(left.steps[0]?.error).toBe(strings.proposals.stepFailed);
     });
 
     it("asks the owner a question when the reply needs a fact, with an empty answer", () => {
@@ -493,6 +528,23 @@ describe("steps", () => {
         expect(isLive(failed)).toBe(true);
         expect(isLive({ ...failed, stale: true })).toBe(false);
         expect(isLive(chatProposal(out({ status: "approved" }), NAMES, ZONE))).toBe(false);
+    });
+
+    it("shows a chat card's running step as failed once the server says the run died", () => {
+        const steps = [
+            {
+                route: "POST /v1/messages",
+                body: { client_id: "cl_ann", body: "Hi" },
+                result: { running: true },
+            },
+        ];
+        const now = chatProposal(out({ steps }), NAMES, ZONE);
+        expect(now.started).toBe(true);
+        expect(now.draftStep).toBeNull();
+        expect(now.steps[0]?.state).toBe("pending");
+        const died = out({ steps, failed: true });
+        expect(chatProposal(died, NAMES, ZONE).steps[0]?.state).toBe("failed");
+        expect(runFailure(died)).toBe(strings.proposals.stepFailed);
     });
 
     it("explains a run that left a step refused", () => {

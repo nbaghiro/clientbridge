@@ -1093,6 +1093,21 @@ async def test_a_step_that_runs_too_long_is_left_running_for_a_retry(
     assert held == [2 * 0.05 + 60, 2 * 60 + 60]
 
 
+async def test_a_step_left_running_reads_as_failed_once_its_runs_lock_has_lapsed(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    client_id = await new_client(db)
+    step: Step = {**note(client_id), "result": {"running": True}}
+    proposal_id = await propose(db, [step])
+    hold = timedelta(seconds=60 + 60)
+    for age, failed in ((hold - timedelta(seconds=1), False), (hold, True)):
+        await db.execute(
+            update(Proposal).where(Proposal.id == proposal_id).values(updated_at=clock.now() - age)
+        )
+        out = (await as_owner.get(f"/v1/proposals/{proposal_id}")).json()
+        assert out["failed"] is failed and out["stale"] is False
+
+
 async def test_a_snooze_cant_outlast_the_proposals_expiry(
     as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
 ) -> None:
