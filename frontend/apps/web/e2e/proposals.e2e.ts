@@ -306,7 +306,7 @@ test("AI-E2E-06 staff never see prepared work and the approve and dismiss routes
     expect(await sentMessages(client.id, draftOf(proposal))).toBe(0);
 });
 
-test("AI-E2E-07 a reply to a client who texted STOP fails with the reason, and START brings a fresh one that sends once", async ({
+test("AI-E2E-07 a reply to a client who texted STOP leaves Today and can't be approved, and START brings a fresh one that sends once", async ({
     page,
     request,
 }) => {
@@ -317,41 +317,28 @@ test("AI-E2E-07 a reply to a client who texted STOP fails with the reason, and S
     const before = await prepared(business.id, thread);
 
     await clientTexts(request, business, client, "STOP");
-    // a client who stopped texts gets no new draft, so the prepared one is all that's open
+    // a client who stopped texts gets no new draft, and the STOP makes the prepared one out of date
     await runPlaybooks(business.id, thread);
     expect(
         (await proposalsAbout(thread)).filter((row) => row.status === "open").map((row) => row.id),
     ).toEqual([before.id]);
-    const drawer = await reviewFromToday(page, p.replyTitle(client.name));
-    const refused = await approveIn(page, drawer, before.id);
-    expect(refused.status(), await refused.text()).toBe(200);
-    await expect(drawer.getByText(strings.api.textsStopped, { exact: true }).first()).toBeVisible();
+    await navigate(page, "/today");
+    await expect(todayRow(page, p.replyTitle(client.name))).toHaveCount(0, { timeout: 60_000 });
+    const refused = await page.request.post(`${apiUrl()}/v1/proposals/${before.id}/approve`, {
+        data: {},
+    });
+    expect(refused.status(), await refused.text()).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toBe("proposal_stale");
     expect(await sentMessages(client.id, draftOf(before))).toBe(0);
-    expect(
-        (await proposalsAbout(thread)).find((row) => row.id === before.id)?.steps[0]?.result,
-    ).toMatchObject({ error: "texts_stopped" });
 
     await clientTexts(request, business, client, "START");
-    await expect
-        .poll(
-            async () => {
-                await runPlaybooks(business.id, thread);
-                return (await proposalsAbout(thread)).find(
-                    (row) => row.status === "open" && row.id !== before.id,
-                )?.id;
-            },
-            { timeout: 90_000, intervals: [2_000, 5_000] },
-        )
-        .toBeDefined();
-    const rows = await proposalsAbout(thread);
-    expect(rows.some((row) => row.id === before.id)).toBe(false);
-    const current = rows.find((row) => row.status === "open");
-    if (current === undefined) throw new Error("no reply was prepared after START");
+    const current = await prepared(business.id, thread);
+    expect(current.id).not.toBe(before.id);
     const draft = draftOf(current);
-    const fresh = await reviewFromToday(page, p.replyTitle(client.name));
-    const sent = await approveIn(page, fresh, current.id);
+    const drawer = await reviewFromToday(page, p.replyTitle(client.name));
+    const sent = await approveIn(page, drawer, current.id);
     expect(sent.status(), await sent.text()).toBe(200);
-    await expect(fresh).toHaveCount(0);
+    await expect(drawer).toHaveCount(0);
     await expect.poll(() => textsSaying(request, client.phone, draft), { timeout: 60_000 }).toBe(1);
     expect(await sentMessages(client.id, draft)).toBe(1);
     expect((await proposalsAbout(thread)).find((row) => row.id === current.id)?.status).toBe(
