@@ -292,6 +292,49 @@ ROUTE_TOOLS: dict[str, tuple[ToolLabel, str]] = {
     "POST /v1/reviews/request": ("outbound", "request_review"),
 }
 
+# changes whose services refuse staff, checked before a card is made
+MANAGER_ROUTES = frozenset(
+    {
+        "POST /v1/bookings/{booking_id}/crew",
+        "DELETE /v1/bookings/{booking_id}/crew/{staff_id}",
+        "POST /v1/clients/{client_id}/archive",
+        "POST /v1/clients/{client_id}/restore",
+        "POST /v1/clients/{client_id}/merge",
+        "POST /v1/clients/archive",
+        "POST /v1/invoices",
+        "POST /v1/invoices/from-booking/{booking_id}",
+        "POST /v1/invoices/{invoice_id}/send",
+        "POST /v1/invoices/{invoice_id}/remind",
+        "POST /v1/invoices/{invoice_id}/payments",
+        "POST /v1/estimates",
+        "POST /v1/estimates/{estimate_id}/send",
+        "POST /v1/estimates/{estimate_id}/convert",
+        "POST /v1/payments/{payment_id}/refund",
+        "POST /v1/payments/{payment_id}/cancel",
+        "POST /v1/payments/{payment_id}/dispute-evidence",
+        "POST /v1/payments/remittances",
+        "POST /v1/gift-cards",
+        "POST /v1/gift-cards/redeem",
+        "POST /v1/packages",
+        "POST /v1/packages/{package_id}/consume",
+        "POST /v1/subscriptions",
+        "POST /v1/subscriptions/{subscription_id}/cancel",
+        "POST /v1/items",
+        "POST /v1/items/{item_id}/restock",
+        "POST /v1/items/tax-class",
+        "POST /v1/resources",
+        "PATCH /v1/resources/{resource_id}",
+        "POST /v1/forms",
+        "POST /v1/forms/send",
+        "POST /v1/contracts",
+        "POST /v1/contracts/{contract_id}/versions",
+        "POST /v1/contracts/send",
+        "POST /v1/signatures/{signature_id}/resend",
+        "POST /v1/broadcasts",
+        "POST /v1/reviews/request",
+    }
+)
+
 # own, account, card-entry, pay and outside-content routes, and changes without an Idempotency-Key
 EXCLUDED_ROUTES = frozenset(
     {
@@ -832,6 +875,10 @@ class AssistantTools:
             raise ToolRefused({"error": "unknown_tool", "message": f"no change named {name}"})
         if name == "remember":
             return self._remember(_validated(Remember, arguments)), None
+        if tool.route in MANAGER_ROUTES:
+            assert_role(
+                self.principal, "owner", "admin", message="only an owner or admin can do this"
+            )
         _known(tool, arguments)
         parts = {param: _path_part(arguments, param) for param in tool.path_params}
         fields = {k: v for k, v in arguments.items() if k not in parts}
@@ -869,8 +916,15 @@ class AssistantTools:
         action = tool.description.split(". ")[0].rstrip(".")
         parts = {param: _path_part(arguments, param) for param in tool.path_params}
         fields = _schema(tool.parameters.get("properties"))
-        # remember's note body is built in code, while its arguments hold what the model chose
-        body = _validated(Remember, arguments).model_dump() if name == "remember" else step.body
+        # remember's note body is built in code, so it's described by the scope it was given
+        body = (
+            {
+                "text": step.body.get("body"),
+                "scope": "business" if step.body.get("parent_type") == "business" else "personal",
+            }
+            if name == "remember"
+            else step.body
+        )
         details = [
             f"{_LABEL_SUFFIX.sub('', key).replace('_', ' ')}: "
             f"{await self._said(key, value, _schema(fields.get(key)))}"
@@ -990,6 +1044,15 @@ class AssistantTools:
 
     def _remember(self, memory: Remember) -> ProposalStep:
         """Staff keep personal memories only, since owners and admins edit the business's."""
+        # a scope the model left out falls to the person's own when they can't share
+        if memory.scope == "business" and "scope" in memory.model_fields_set:
+            assert_role(
+                self.principal,
+                "owner",
+                "admin",
+                message="only an owner or admin can save a memory for the whole business; "
+                "offer to remember it for this person instead",
+            )
         shared = memory.scope == "business" and is_manager(self.principal.role)
         return ProposalStep(
             route="POST /v1/notes",
@@ -1340,7 +1403,8 @@ def _subject(
 
 
 def _quoted(name: object) -> str:
-    return f"'{' '.join(str(name).split())[:NAME_CHARS]}'"
+    """A name as a JSON string, so a quote inside it can't end it and add words of its own."""
+    return json.dumps(" ".join(str(name).split())[:NAME_CHARS], ensure_ascii=False)
 
 
 def _named(record: JsonObject) -> str:

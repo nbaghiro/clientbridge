@@ -554,7 +554,7 @@ async def test_a_change_the_person_never_asked_for_makes_no_card_until_they_say_
     amount = format_money("en_CA", payment.amount_cents, payment.currency)
     offered = (
         "Refunds all or part of a payment. "
-        f"payment: the payment of {amount} for the client '{client.name[:40]}'"
+        f"payment: the payment of {amount} for the client {json.dumps(client.name[:40])}"
     )
     assert check == {"person_said": [question], "changes": [offered], "offered": []}
     told = results(model.requests[3])[-1].content
@@ -656,7 +656,7 @@ async def test_a_free_form_objects_keys_never_reach_the_request_check(
     await ask(as_owner, conversation, f"Update {client.name}'s details")
 
     amount = format_money("en_CA", payment.amount_cents, payment.currency)
-    named = f"'{client.name[:40]}'"
+    named = json.dumps(client.name[:40])
     assert _check(model.requests[1]) == {
         "person_said": [f"Update {client.name}'s details"],
         "changes": [
@@ -699,7 +699,7 @@ async def test_a_change_the_person_asked_for_is_checked_once_for_the_whole_answe
     assert kinds(events) == ["proposal", "done"]
     assert len(model.requests) == 2
     assert _check(model.requests[1])["changes"] == [
-        "Texts a client. client: the client 'Ana Torres, who has a name far longer th'; "
+        'Texts a client. client: the client "Ana Torres, who has a name far longer th"; '
         "body: (text not shown)",
         "Saves a short note the assistant reads in every chat, such as \"we don't book on "
         'Sundays". text: (text not shown); scope: business',
