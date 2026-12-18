@@ -219,6 +219,7 @@ class Cloud:
     billing_account: str
     budget_amount: str
     budget_currency: str
+    assistant_budget_amount: str  # Vertex AI's own share of the month, in the same currency
     # the environments this project runs; production joins with one config change
     environments: tuple[Environment, ...]
     mail_records: dict[str, tuple[Record, ...]]  # by environment name
@@ -255,6 +256,7 @@ def load_cloud() -> Cloud:
         billing_account=config.require("billingAccount"),
         budget_amount=config.require("budgetAmount"),
         budget_currency=config.require("budgetCurrency"),
+        assistant_budget_amount=config.require("assistantBudgetAmount"),
         environments=envs,
         mail_records=mail_records(config.get_object("mailRecords") or {}, every, envs),
         signing_certs=signing_certs(config.get_object("androidSigningCerts") or {}, every, envs),

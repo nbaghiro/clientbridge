@@ -2,3 +2,5 @@
 # During a restore, clientbridge:databaseInstance names the clone this environment's pods reach.
 config:
   clientbridge:stripePublishableKey: ""
+  # the businesses offered the assistant once it's turned on here; it can't turn on while empty
+  clientbridge:assistantPilotBusinesses: []

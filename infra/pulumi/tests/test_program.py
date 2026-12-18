@@ -4,7 +4,7 @@ import asyncio
 import json
 import runpy
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pulumi
@@ -830,6 +830,15 @@ def test_the_budget_is_created_with_a_quota_project() -> None:
     del config["gcp:billingProject"]
     with pytest.raises(Exception, match="gcp:billingProject"):
         run("cloud", config, Fakes())
+
+
+def test_vertex_ai_has_its_own_budget_beside_the_project_one(cloud: Built) -> None:
+    budgets = {each.name: each for each in of_type(cloud, "gcp:billing/budget:Budget")}
+    assert set(budgets) == {"monthly", "assistant"}
+    vertex = budgets["assistant"].inputs
+    assert dig(vertex, "amount", "specifiedAmount") == {"currencyCode": "CAD", "units": "150"}
+    assert dig(vertex, "budgetFilter", "services") == ["services/C7E2-9256-1C43"]
+    assert dig(budgets["monthly"].inputs, "budgetFilter", "services") is None
 
 
 def records(cloud: Built) -> dict[tuple[str, str], list[str]]:
@@ -1730,3 +1739,26 @@ def test_only_staging_turns_the_assistant_on(stacks: dict[str, Built]) -> None:
             assert variables.get("ASSISTANT_PROVIDER") == ("gemini" if env == "staging" else None)
             # the e2e stand-in's base URL is refused outside a test lane, so no stack sets it
             assert "ASSISTANT_API_BASE" not in variables
+            assert variables.get("ASSISTANT_PILOT_BUSINESSES") == ("" if env == "staging" else None)
+
+
+def test_the_stack_offers_the_assistant_to_its_pilot_list(cloud: Built) -> None:
+    pilot = {"clientbridge:assistantPilotBusinesses": json.dumps(["biz_a", "biz_b"])}
+    built = build_environment("staging", cloud, extra=pilot)
+    for name in ("api", "worker"):
+        (container,) = containers(named(built, "kubernetes:apps/v1:Deployment", name))
+        assert env_vars(container)["ASSISTANT_PILOT_BUSINESSES"] == "biz_a,biz_b"
+
+
+def test_production_keeps_an_empty_pilot_list_and_cant_turn_on_with_it() -> None:
+    stack = yaml.safe_load((PROGRAM / "Pulumi.prod.yaml").read_text())["config"]
+    assert stack["clientbridge:assistantPilotBusinesses"] == []
+    prod, _ = environments.build("clientbridge.ca", "staging.clientbridge.ca")
+    pulumi.runtime.set_all_config({"clientbridge:assistantPilotBusinesses": "[]"})
+    with pytest.raises(ValueError, match="assistantPilotBusinesses"):
+        settings.assistant_env(replace(prod, assistant=True))
+    pulumi.runtime.set_all_config({"clientbridge:assistantPilotBusinesses": '["biz_a"]'})
+    assert settings.assistant_env(replace(prod, assistant=True)) == {
+        "ASSISTANT_PROVIDER": "gemini",
+        "ASSISTANT_PILOT_BUSINESSES": "biz_a",
+    }

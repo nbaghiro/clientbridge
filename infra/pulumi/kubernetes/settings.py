@@ -232,9 +232,25 @@ def platform_admins() -> str:
 ASSISTANT_PROVIDER = "gemini"
 
 
+def assistant_pilot() -> str:
+    """The business IDs the stack offers the assistant to, joined as the API reads them."""
+    listed = pulumi.Config().get_object("assistantPilotBusinesses") or []
+    if not isinstance(listed, list) or not all(isinstance(value, str) for value in listed):
+        raise ValueError("clientbridge:assistantPilotBusinesses must list business IDs")
+    return ",".join(str(value) for value in listed)
+
+
 def assistant_env(env: Environment) -> dict[str, str]:
     # without a provider the backend reports the assistant unavailable and calls no model
-    return {"ASSISTANT_PROVIDER": ASSISTANT_PROVIDER} if env.assistant else {}
+    if not env.assistant:
+        return {}
+    pilot = assistant_pilot()
+    # an empty list offers it to every business, which production waits for until the pilot ends
+    if env.name == "prod" and not pilot:
+        raise ValueError(
+            "production offers the assistant only to clientbridge:assistantPilotBusinesses"
+        )
+    return {"ASSISTANT_PROVIDER": ASSISTANT_PROVIDER, "ASSISTANT_PILOT_BUSINESSES": pilot}
 
 
 def backend_env(ctx: "Context") -> list[k8s.core.v1.EnvVarArgs]:

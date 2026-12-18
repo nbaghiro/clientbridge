@@ -91,6 +91,7 @@ def cloud_stack() -> None:
         stack.billing_account,
         stack.budget_amount,
         stack.budget_currency,
+        stack.assistant_budget_amount,
     )
     endpoint = cluster.dns_endpoint(gke)
     provider = namespace.provider("gke", endpoint)
