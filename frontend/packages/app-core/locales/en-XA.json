@@ -15799,5 +15799,8 @@
     },
     "assistant.wrapUp.unavailable": {
         "message": "[Ṽöîçé îšñ'ţ åṽåîļåƀļé öñ ţĥîš þĥöñé ŕîĝĥţ ñöŵ. Ţýþé ŵĥåţ ĥåþþéñéð îñšţéåð. one two three four five]"
+    },
+    "assistant.wrapUp.notOnDevice": {
+        "message": "[Ţĥîš þĥöñé çåñ'ţ ţŕåñšçŕîƀé öñ ţĥé ðéṽîçé, åñð ŕéçöŕðîñĝš ðöñ'ţ ļéåṽé ţĥé þĥöñé. Ţýþé ŵĥåţ ĥåþþéñéð îñšţéåð. one two three four five six seven]"
     }
 }

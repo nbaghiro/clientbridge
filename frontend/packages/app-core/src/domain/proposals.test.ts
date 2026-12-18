@@ -14,6 +14,7 @@ import {
     type ProposalRow,
     PROPOSALS_SQL,
     approvalSummary,
+    batchable,
     buildProposal,
     changeCard,
     changeSteps,
@@ -499,9 +500,16 @@ describe("steps", () => {
 
 describe("snoozing and approving several", () => {
     it("offers tomorrow and next week at 9 a.m. in the business's zone", () => {
-        const [tomorrow, week] = snoozeChoices(NOW, ZONE);
+        const [tomorrow, week] = snoozeChoices(NOW, ZONE, null);
         expect(tomorrow?.until.toISOString()).toBe("2026-10-14T16:00:00.000Z");
         expect(week?.until.toISOString()).toBe("2026-10-20T16:00:00.000Z");
+    });
+
+    it("offers no snooze that would outlast the card", () => {
+        const threeDays = new Date("2026-10-16T17:00:00Z");
+        expect(snoozeChoices(NOW, ZONE, threeDays).map((c) => c.key)).toEqual(["tomorrow"]);
+        const hourLeft = new Date("2026-10-13T18:00:00Z");
+        expect(snoozeChoices(NOW, ZONE, hourLeft)).toEqual([]);
     });
 
     it("counts what a batch approval sent and what it couldn't", () => {
@@ -510,6 +518,21 @@ describe("snoozing and approving several", () => {
         expect(approvalSummary([approved, { id: "b", error: "proposal_stale" }])).toBe(
             strings.proposals.approvedSome(1, 1),
         );
+    });
+
+    it("leaves out of a batch a follow-up whose step already ran", () => {
+        const failed = build({
+            ...followUp,
+            id: "prp_failed",
+            steps: JSON.stringify([
+                {
+                    route: "POST /v1/invoices/inv_1003/remind",
+                    body: {},
+                    result: { status: 409, error: "invoice_paid" },
+                },
+            ]),
+        });
+        expect(batchable([failed, build(followUp), build()]).map((p) => p.id)).toEqual(["prp_inv"]);
     });
 
     it("approves the selected follow-ups once, even when pressed twice", async () => {
@@ -667,6 +690,35 @@ describe("reviewing a proposal", () => {
         expect(result.current.outcome).toBe("snoozed");
     });
 
+    it("marks the client's texts read once their reply is approved", async () => {
+        const post = vi.fn().mockResolvedValue(out({ status: "approved" }));
+        const { result } = renderHook(() =>
+            useProposalReview({ post } as unknown as ApiLike, build()),
+        );
+        await act(async () => {
+            result.current.approve();
+            await Promise.resolve();
+        });
+        expect(post).toHaveBeenLastCalledWith("/v1/threads/th_1/read", {});
+    });
+
+    it("starts each new proposal from its own draft, not the last one's edit", () => {
+        const post = vi.fn().mockResolvedValue(out());
+        const api = { post } as unknown as ApiLike;
+        const { result, rerender } = renderHook(({ p }) => useProposalReview(api, p), {
+            initialProps: { p: build({ id: "prp_A" }) },
+        });
+        act(() => {
+            result.current.setText("my edit of A");
+        });
+        rerender({ p: build({ id: "prp_B" }) });
+        expect(result.current.edited).toBe(false);
+        act(() => {
+            result.current.approve();
+        });
+        expect(post).toHaveBeenCalledWith("/v1/proposals/prp_B/approve", { edits: [] });
+    });
+
     it("disables approving offline, with the reason", () => {
         connected = false;
         const post = vi.fn();
@@ -674,12 +726,24 @@ describe("reviewing a proposal", () => {
             useProposalReview({ post } as unknown as ApiLike, build()),
         );
         expect(result.current.canApprove).toBe(false);
+        expect(result.current.canDismiss).toBe(false);
+        expect(result.current.canSnooze).toBe(false);
         expect(result.current.note).toBe(strings.proposals.offline);
         act(() => {
             result.current.approve();
+            result.current.dismiss();
         });
         expect(post).not.toHaveBeenCalled();
         connected = true;
+    });
+
+    it("offers only the snoozes that end before the card expires", () => {
+        const { result } = renderHook(() =>
+            useProposalReview({ post: vi.fn() } as unknown as ApiLike, build()),
+        );
+        expect(result.current.canDismiss).toBe(true);
+        expect(result.current.canSnooze).toBe(true);
+        expect(result.current.snoozeChoices.map((c) => c.key)).toEqual(["tomorrow"]);
     });
 
     it("can't approve a stale proposal", () => {

@@ -17028,5 +17028,9 @@
     },
     "assistant.wrapUp.unavailable": {
         "message": "Voice isn't available on this phone right now. Type what happened instead."
+    },
+    "assistant.wrapUp.notOnDevice": {
+        "message": "This phone can't transcribe on the device, and recordings don't leave the phone. Type what happened instead.",
+        "description": "Shown instead of recording when the phone would have to send the audio to Apple or Google to transcribe it."
     }
 }

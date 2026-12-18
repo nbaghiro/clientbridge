@@ -47,6 +47,8 @@ const MEMORY_LIMITS = { business: 50, personal: 20 } as const;
 // a dropped stream is read back from the conversation, checking this often while the turn runs
 const RECOVER_MS = 2000;
 const RECOVER_TRIES = 30;
+const ME_RETRY_MS = 2000;
+const ME_RETRY_MAX_MS = 60_000;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
     v !== null && typeof v === "object" && !Array.isArray(v);
@@ -72,6 +74,23 @@ export function useAssistant(api: ApiLike): AssistantAvailability {
         () => api.get<{ assistant_businesses: string[] }>("/v1/me"),
         businessId ?? "",
     );
+    const online = useOnline();
+    const failures = useRef(0);
+    const { reload, error: meError } = me;
+    useEffect(() => {
+        if (meError === null || !online) {
+            failures.current = 0;
+            return;
+        }
+        const wait = Math.min(ME_RETRY_MAX_MS, ME_RETRY_MS * 2 ** failures.current);
+        const timer = setTimeout(() => {
+            failures.current += 1;
+            reload().catch(() => undefined);
+        }, wait);
+        return () => {
+            clearTimeout(timer);
+        };
+    }, [meError, online, reload]);
     const offered =
         businessId !== null && (me.data?.assistant_businesses ?? []).includes(businessId);
     const enabled = row?.assistant_enabled === 1;
@@ -86,7 +105,7 @@ interface SpendMeter {
     intent: Intent;
 }
 
-/** The first day of the next UTC month, when the spend count starts again. */
+/** The first day of the next month, when the business's spend count starts again. */
 function spendResetsOn(month: string): Date {
     const [year = 1970, m = 1] = month.split("-").map(Number);
     return new Date(Date.UTC(year, m, 1));
@@ -483,16 +502,48 @@ export function toolLabel(name: string, state: "running" | "done" | "refused"): 
     return state === "refused" ? t.readRefused(subject) : t.read(subject);
 }
 
-const RECORD_TARGET: Record<RecordLink["type"], ShellTarget> = {
-    client: "client",
-    booking: "booking",
-    invoice: "invoice",
-    payment: "payments",
-    thread: "inbox",
-};
+export const RECORD_PLACES_SQL = `
+SELECT id, client_id, NULL AS invoice_id, NULL AS dispute_status FROM threads
+WHERE id IN (SELECT value FROM json_each(?1))
+UNION ALL
+SELECT id, client_id, invoice_id, dispute_status FROM payments
+WHERE id IN (SELECT value FROM json_each(?1))`;
 
-/** A record an answer links to, named from the replica where it can be. */
-export function recordLink(record: RecordLink, names: StepNames): ProposalLink {
+interface RecordPlace {
+    id: string;
+    client_id: string | null;
+    invoice_id: string | null;
+    dispute_status: string | null;
+}
+
+type RecordPlaces = ReadonlyMap<string, RecordPlace>;
+
+const NO_PLACES: RecordPlaces = new Map();
+
+/** Where a linked record opens: a thread through its client, a payment through its dispute, invoice or client. */
+function recordPlace(record: RecordLink, place: RecordPlace | undefined): [ShellTarget, string] {
+    const client = place?.client_id ?? null;
+    const invoice = place?.invoice_id ?? null;
+    switch (record.type) {
+        case "client":
+        case "booking":
+        case "invoice":
+            return [record.type, record.id];
+        case "thread":
+            return client === null ? ["inbox", record.id] : ["message", client];
+        case "payment":
+            if ((place?.dispute_status ?? null) !== null) return ["disputes", record.id];
+            if (invoice !== null) return ["invoice", invoice];
+            return client === null ? ["payments", record.id] : ["client", client];
+    }
+}
+
+/** A record an answer links to, named and placed from the replica where it can be. */
+export function recordLink(
+    record: RecordLink,
+    names: StepNames,
+    places: RecordPlaces = NO_PLACES,
+): ProposalLink {
     const l = strings.assistant.links;
     const label = {
         client: names.clients.get(record.id) ?? l.client,
@@ -501,15 +552,29 @@ export function recordLink(record: RecordLink, names: StepNames): ProposalLink {
         payment: l.payment,
         thread: l.thread,
     }[record.type];
-    return {
-        key: `${record.type}-${record.id}`,
-        label,
-        target: RECORD_TARGET[record.type],
-        refId: record.id,
-    };
+    const [target, refId] = recordPlace(record, places.get(record.id));
+    return { key: `${record.type}-${record.id}`, label, target, refId };
 }
 
-function viewEntries(list: readonly RawEntry[], names: StepNames, zone: string): ChatEntry[] {
+/** The threads and payments a chat links to, read from the replica so their links open the right page. */
+function useRecordPlaces(raw: readonly RawEntry[]): RecordPlaces {
+    const ids = raw.flatMap((e) =>
+        e.kind === "tool" &&
+        e.record !== null &&
+        (e.record.type === "thread" || e.record.type === "payment")
+            ? [e.record.id]
+            : [],
+    );
+    const rows = useQuery<RecordPlace>(RECORD_PLACES_SQL, [JSON.stringify(ids)]).data;
+    return useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+}
+
+function viewEntries(
+    list: readonly RawEntry[],
+    names: StepNames,
+    places: RecordPlaces,
+    zone: string,
+): ChatEntry[] {
     const t = strings.assistant;
     return list.map((e): ChatEntry => {
         switch (e.kind) {
@@ -534,7 +599,7 @@ function viewEntries(list: readonly RawEntry[], names: StepNames, zone: string):
                             : e.error === "forbidden"
                               ? t.tools.notAllowed
                               : failureMessage({ code: e.error }, t.tools.failed),
-                    link: e.record === null ? null : recordLink(e.record, names),
+                    link: e.record === null ? null : recordLink(e.record, names, places),
                 };
             case "card":
                 return {
@@ -761,7 +826,11 @@ export function useChat(api: ApiLike, stream: AuthFetch, options: ChatOptions = 
             });
     };
 
-    const entries = useMemo(() => viewEntries(raw, names, zone), [raw, names, zone]);
+    const places = useRecordPlaces(raw);
+    const entries = useMemo(
+        () => viewEntries(raw, names, places, zone),
+        [raw, names, places, zone],
+    );
     const draftOf = (proposalId: string): string | null => {
         const card = entries.find((e) => e.kind === "card" && e.proposal.id === proposalId);
         return card?.kind === "card" ? card.proposal.draft : null;
@@ -869,8 +938,11 @@ interface Conversations {
     busy: boolean;
 }
 
-/** Past conversations, newest first; each can be deleted before its 30 days are up. */
-export function useConversations(api: ApiLike): Conversations {
+/** Past conversations, newest first; each can be deleted before its 30 days are up, the open one too. */
+export function useConversations(
+    api: ApiLike,
+    chat: Pick<Chat, "conversationId" | "restart">,
+): Conversations {
     const zone = useBusinessZone();
     const t = strings.assistant.history;
     const remote = useRemote(() => api.get<ConversationSummary[]>("/v1/assistant/conversations"));
@@ -890,6 +962,7 @@ export function useConversations(api: ApiLike): Conversations {
         remove: (id) => {
             run(() => api.delete(`/v1/assistant/conversations/${id}`), {
                 onSuccess: () => {
+                    if (chat.conversationId === id) chat.restart();
                     remote.reload().catch(() => undefined);
                 },
                 errorMessage: t.deleteError,

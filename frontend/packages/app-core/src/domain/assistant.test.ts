@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { ApiLike } from "../api";
 import { CALENDAR, formatMonthDay } from "../datetime";
@@ -8,6 +8,7 @@ import { strings } from "../strings";
 import {
     ASSISTANT_SQL,
     MEMORIES_SQL,
+    type RecordLink,
     type TurnEvent,
     WRAP_UP_VISIT_SQL,
     applyEvent,
@@ -222,6 +223,34 @@ describe("the conversation shown", () => {
         });
         expect(recordLink({ type: "thread", id: "th_1" }, names).target).toBe("inbox");
     });
+
+    it("opens a thread through its client and a payment where the app shows it", () => {
+        const names = { clients: new Map(), items: new Map() };
+        const place = (id: string, over: Record<string, string | null>) => ({
+            id,
+            client_id: "cl_ann",
+            invoice_id: null,
+            dispute_status: null,
+            ...over,
+        });
+        const places = new Map([
+            ["th_1", place("th_1", {})],
+            ["pay_inv", place("pay_inv", { invoice_id: "inv_1" })],
+            [
+                "pay_dsp",
+                place("pay_dsp", { invoice_id: "inv_1", dispute_status: "needs_response" }),
+            ],
+            ["pay_sale", place("pay_sale", {})],
+        ]);
+        const open = (type: RecordLink["type"], id: string) => {
+            const link = recordLink({ type, id }, names, places);
+            return [link.target, link.refId];
+        };
+        expect(open("thread", "th_1")).toEqual(["message", "cl_ann"]);
+        expect(open("payment", "pay_inv")).toEqual(["invoice", "inv_1"]);
+        expect(open("payment", "pay_dsp")).toEqual(["disputes", "pay_dsp"]);
+        expect(open("payment", "pay_sale")).toEqual(["client", "cl_ann"]);
+    });
 });
 
 describe("asking from search", () => {
@@ -287,6 +316,34 @@ describe("settings, spend and memories", () => {
         });
         expect(off.result.current.available).toBe(false);
         rows = {};
+    });
+
+    it("asks the server again once back online when the first check failed", async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => {
+            vi.useRealTimers();
+            connected = true;
+            rows = {};
+        });
+        connected = false;
+        rows = { [ASSISTANT_SQL]: [{ id: "bz_1", assistant_enabled: 1 }] };
+        const get = vi
+            .fn()
+            .mockRejectedValueOnce(new TypeError("Network request failed"))
+            .mockResolvedValue({ assistant_businesses: ["bz_1"] });
+        const { result, rerender } = renderHook(() => useAssistant({ get } as unknown as ApiLike));
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(10_000);
+        });
+        expect(result.current.available).toBe(false);
+        expect(get).toHaveBeenCalledTimes(1);
+        connected = true;
+        rerender();
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(2000);
+        });
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(result.current.available).toBe(true);
     });
 
     it("lets only the owner turn it on, and shows spend to owners and admins", async () => {
@@ -730,7 +787,8 @@ describe("the chat", () => {
         ]);
         const del = vi.fn().mockResolvedValue(undefined);
         const api = { get, delete: del } as unknown as ApiLike;
-        const { result } = renderHook(() => useConversations(api));
+        const chat = { conversationId: "cnv_2", restart: vi.fn() };
+        const { result } = renderHook(() => useConversations(api, chat));
         await waitFor(() => {
             expect(result.current.items).toHaveLength(1);
         });
@@ -740,6 +798,20 @@ describe("the chat", () => {
             await Promise.resolve();
         });
         expect(del).toHaveBeenCalledWith("/v1/assistant/conversations/cnv_1");
+        expect(chat.restart).not.toHaveBeenCalled();
+    });
+
+    it("starts a new chat when the open conversation is deleted", async () => {
+        const get = vi.fn().mockResolvedValue([]);
+        const del = vi.fn().mockResolvedValue(undefined);
+        const api = { get, delete: del } as unknown as ApiLike;
+        const chat = { conversationId: "cnv_1", restart: vi.fn() };
+        const { result } = renderHook(() => useConversations(api, chat));
+        await act(async () => {
+            result.current.remove("cnv_1");
+            await Promise.resolve();
+        });
+        expect(chat.restart).toHaveBeenCalledTimes(1);
     });
 });
 

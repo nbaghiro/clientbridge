@@ -5656,6 +5656,7 @@ interface Strings {
             readonly startOver: string;
             readonly micDenied: string;
             readonly unavailable: string;
+            readonly notOnDevice: string;
         } & Labels;
     };
 }

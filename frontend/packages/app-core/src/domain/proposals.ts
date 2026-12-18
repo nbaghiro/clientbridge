@@ -19,6 +19,7 @@ import type { IconName } from "../icons";
 import { strings } from "../strings";
 import type { ChangeCardProps, ChangeStep, Intent } from "../ui";
 import { subjectNetSql } from "./ledger";
+import { markThreadRead } from "./messaging";
 import type { ShellTarget } from "./navigation";
 import { useOnline } from "./sync";
 
@@ -663,14 +664,15 @@ interface SnoozeChoice {
     until: Date;
 }
 
-/** Tomorrow morning or a week out, at 9 a.m. in the business's time zone. */
-export function snoozeChoices(now: Date, zone: string): SnoozeChoice[] {
+/** Tomorrow morning or a week out, at 9 a.m. in the business's time zone, while the card still lives. */
+export function snoozeChoices(now: Date, zone: string, expiresAt: Date | null): SnoozeChoice[] {
     const s = strings.proposals;
     const at = (days: number): Date => combineDayAndTime(addDays(now, days, zone), "09:00", zone);
-    return [
+    const choices: SnoozeChoice[] = [
         { key: "tomorrow", label: s.snoozeTomorrow(formatWeekdayTime(at(1), zone)), until: at(1) },
         { key: "nextWeek", label: s.snoozeNextWeek(formatWeekdayTime(at(7), zone)), until: at(7) },
     ];
+    return choices.filter((c) => expiresAt === null || c.until.getTime() < expiresAt.getTime());
 }
 
 export interface ProposalReview {
@@ -687,7 +689,9 @@ export interface ProposalReview {
     approveLabel: string;
     canApprove: boolean;
     approve: () => void;
+    canDismiss: boolean;
     dismiss: () => void;
+    canSnooze: boolean;
     snooze: (until: Date) => void;
     snoozeChoices: SnoozeChoice[];
     // set once the proposal is decided here, so the drawer or sheet can close
@@ -711,6 +715,14 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
     const [outcome, setOutcome] = useState<ProposalReview["outcome"]>(null);
     const [result, setResult] = useState<ProposalOut | null>(null);
     const { busy, error, setError, run } = useAsyncAction();
+    const [reviewing, setReviewing] = useState(proposal?.id ?? null);
+    if (reviewing !== (proposal?.id ?? null)) {
+        setReviewing(proposal?.id ?? null);
+        setText(null);
+        setOutcome(null);
+        setResult(null);
+        setError(null);
+    }
     const s = strings.proposals;
     const original = proposal?.draft ?? "";
     const current = text ?? original;
@@ -719,11 +731,16 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
     const live = proposal !== null && isLive(proposal);
     const note = offline ? s.offline : proposal?.stale === true ? s.statusStale : null;
     const id = proposal?.id ?? "";
+    const choices = snoozeChoices(new Date(), zone, proposal?.expiresAt ?? null);
     const send = (call: () => Promise<ProposalOut>, next: ProposalReview["outcome"]): void => {
         if (proposal === null || offline) return;
         run(async () => {
             const out = await call();
             setResult(out);
+            // the reply answers the client's texts, so they stop showing as unread on Today
+            const thread = proposal.subjectType === "thread" ? proposal.subjectId : null;
+            if (out.status === "approved" && thread !== null)
+                markThreadRead(api, thread).catch(() => undefined);
             const failure = runFailure(out);
             if (failure !== null) setError(failure);
             else if (out.status !== "open" || next === "snoozed") setOutcome(next);
@@ -755,9 +772,11 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
             const edits = step !== null && edited ? [{ step, text: current.trim() }] : [];
             send(() => api.post<ProposalOut>(`/v1/proposals/${id}/approve`, { edits }), "approved");
         },
+        canDismiss: proposal !== null && !offline && !busy,
         dismiss: () => {
             send(() => api.post<ProposalOut>(`/v1/proposals/${id}/dismiss`, {}), "dismissed");
         },
+        canSnooze: live && !offline && !busy && !proposal.stale && choices.length > 0,
         snooze: (until) => {
             send(
                 () =>
@@ -767,7 +786,7 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
                 "snoozed",
             );
         },
-        snoozeChoices: snoozeChoices(new Date(), zone),
+        snoozeChoices: choices,
         outcome,
         result,
     };
@@ -801,18 +820,19 @@ export function approvalSummary(results: readonly ApprovalOut[]): string {
 }
 
 /** Approving several follow-ups at once; a second press while one runs does nothing. */
+/** The follow-ups that can be approved together: open, current and not yet partly run. */
+export function batchable(proposals: readonly Proposal[]): Proposal[] {
+    return proposals.filter(
+        (p) => p.kind === "follow_up" && p.status === "open" && !p.stale && !p.started,
+    );
+}
+
 export function useApproveMany(api: ApiLike, proposals: readonly Proposal[]): ApproveMany {
     const offline = !useOnline();
     const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
     const [summary, setSummary] = useState<string | null>(null);
     const { busy, error, run } = useAsyncAction();
-    const candidates = useMemo(
-        () =>
-            proposals.filter(
-                (p) => p.kind === "follow_up" && p.status === "open" && !p.stale && !p.started,
-            ),
-        [proposals],
-    );
+    const candidates = useMemo(() => batchable(proposals), [proposals]);
     const chosen = candidates.filter((p) => selected.has(p.id)).map((p) => p.id);
     return {
         candidates,

@@ -501,7 +501,7 @@ export function consentLabel(c: MarketingConsent): { label: string; intent: Inte
     }
 }
 
-function markThreadRead(api: ApiLike, threadId: string): Promise<unknown> {
+export function markThreadRead(api: ApiLike, threadId: string): Promise<unknown> {
     return api.post(`/v1/threads/${threadId}/read`, {});
 }
 

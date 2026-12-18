@@ -33,19 +33,21 @@ import {
 } from "@clientbridge/ui";
 import { type RouteProp, useNavigation, useRoute } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { api } from "../lib/api";
 import { useUserId, useViewer } from "../lib/auth";
+import { useDictation } from "../lib/dictation";
 import { useOpenLink } from "../lib/links";
 import type { RootStackParamList } from "../navigation";
 import { KeyboardRoom } from "./KeyboardRoom";
 
 const c = theme.colors;
 const a = strings.assistant;
+
+type Chat = ReturnType<typeof useChat>;
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -364,6 +366,7 @@ export function AssistantScreen() {
             </KeyboardRoom>
             {sheet === "history" ? (
                 <History
+                    chat={chat}
                     onOpen={(id) => {
                         setSheet(null);
                         chat.open(id);
@@ -395,8 +398,16 @@ export function AssistantScreen() {
     );
 }
 
-function History({ onOpen, onClose }: { onOpen: (id: string) => void; onClose: () => void }) {
-    const history = useConversations(api);
+function History({
+    chat,
+    onOpen,
+    onClose,
+}: {
+    chat: Chat;
+    onOpen: (id: string) => void;
+    onClose: () => void;
+}) {
+    const history = useConversations(api, chat);
     return (
         <Modal open size="xl" onClose={onClose}>
             <SheetHeader
@@ -682,72 +693,6 @@ export function AssistantSettings() {
             {settings.enabled ? <Memories /> : null}
         </View>
     );
-}
-
-const join = (...parts: string[]): string =>
-    parts
-        .map((part) => part.trim())
-        .filter((part) => part !== "")
-        .join(" ");
-
-/** Dictation into the transcript: what the phone hears is added after what's already there. */
-function useDictation(transcript: string, setTranscript: (text: string) => void) {
-    const [listening, setListening] = useState(false);
-    const [problem, setProblem] = useState<string | null>(null);
-    const before = useRef("");
-    const heard = useRef("");
-    useSpeechRecognitionEvent("start", () => {
-        setListening(true);
-    });
-    useSpeechRecognitionEvent("end", () => {
-        setListening(false);
-    });
-    useSpeechRecognitionEvent("result", (event) => {
-        const said = event.results[0]?.transcript ?? "";
-        if (event.isFinal) {
-            heard.current = join(heard.current, said);
-            setTranscript(join(before.current, heard.current));
-        } else {
-            setTranscript(join(before.current, heard.current, said));
-        }
-    });
-    useSpeechRecognitionEvent("error", (event) => {
-        setListening(false);
-        if (event.error === "not-allowed") setProblem(a.wrapUp.micDenied);
-        else if (event.error !== "no-speech" && event.error !== "aborted")
-            setProblem(a.wrapUp.unavailable);
-    });
-    return {
-        listening,
-        problem,
-        start: () => {
-            setProblem(null);
-            if (!ExpoSpeechRecognitionModule.isRecognitionAvailable()) {
-                setProblem(a.wrapUp.unavailable);
-                return;
-            }
-            ExpoSpeechRecognitionModule.requestPermissionsAsync()
-                .then((permission) => {
-                    if (!permission.granted) {
-                        setProblem(a.wrapUp.micDenied);
-                        return;
-                    }
-                    before.current = transcript;
-                    heard.current = "";
-                    ExpoSpeechRecognitionModule.start({
-                        interimResults: true,
-                        continuous: true,
-                        addsPunctuation: true,
-                    });
-                })
-                .catch(() => {
-                    setProblem(a.wrapUp.unavailable);
-                });
-        },
-        stop: () => {
-            ExpoSpeechRecognitionModule.stop();
-        },
-    };
 }
 
 /** "Wrap up by voice" on a checked-in visit, for its member and managers. */

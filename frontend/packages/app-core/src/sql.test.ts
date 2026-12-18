@@ -4054,6 +4054,14 @@ describe("assistant queries", () => {
         expect(names).toContainEqual({ kind: "item", id: "it_cut", name: "Cut" });
     });
 
+    it("places the threads and payments a chat links to", () => {
+        const places = run("RECORD_PLACES_SQL", [JSON.stringify(["th_1", "pay_1", "th_gone"])]);
+        expect(places).toEqual([
+            { id: "th_1", client_id: "cl_ann", invoice_id: null, dispute_status: null },
+            { id: "pay_1", client_id: "cl_ann", invoice_id: "inv_1", dispute_status: null },
+        ]);
+    });
+
     it("reads whether the owner turned the assistant on", () => {
         expect(run("ASSISTANT_SQL")).toEqual([{ id: BIZ, assistant_enabled: null }]);
         db.run("UPDATE businesses SET assistant_enabled = 1");

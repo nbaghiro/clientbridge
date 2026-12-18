@@ -1,4 +1,5 @@
 import {
+    batchable,
     type Proposal,
     changeCard,
     strings,
@@ -130,13 +131,17 @@ export function ProposalDrawer({
                 }
                 actions={
                     <>
-                        <Button variant="quiet" disabled={review.busy} onPress={review.dismiss}>
+                        <Button
+                            variant="quiet"
+                            disabled={!review.canDismiss}
+                            onPress={review.dismiss}
+                        >
                             {s.dismiss}
                         </Button>
                         <SnoozeButton
                             choices={review.snoozeChoices}
                             onSnooze={review.snooze}
-                            disabled={review.busy || review.offline || proposal.stale}
+                            disabled={!review.canSnooze}
                         />
                         {review.canEdit && !question && !editing ? (
                             <Button
@@ -260,7 +265,7 @@ export function PreparedExtras() {
     const list = useProposals(TODAY);
     const [batch, setBatch] = useState(false);
     const [showSnoozed, setShowSnoozed] = useState(false);
-    const followUps = list.open.filter((p) => p.kind === "follow_up" && !p.started);
+    const followUps = batchable(list.open);
     // the batch sits beside the extras, so it stays mounted to say how the approval went
     const dialog = batch ? (
         <ApproveFollowUps

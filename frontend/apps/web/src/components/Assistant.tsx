@@ -276,8 +276,8 @@ function Conversation({
     );
 }
 
-function History({ onOpen }: { onOpen: (id: string) => void }) {
-    const history = useConversations(api);
+function History({ chat, onOpen }: { chat: Chat; onOpen: (id: string) => void }) {
+    const history = useConversations(api, chat);
     if (history.isLoading) return <Loading inline label={strings.common.loading} />;
     return (
         <div className="space-y-3">
@@ -631,6 +631,7 @@ function ChatDrawer({ opening, onClose }: { opening: ChatOpening; onClose: () =>
                     <Conversation chat={chat} onOpen={go} />
                 ) : pane === "history" ? (
                     <History
+                        chat={chat}
                         onOpen={(id) => {
                             chat.open(id);
                             setPane("chat");

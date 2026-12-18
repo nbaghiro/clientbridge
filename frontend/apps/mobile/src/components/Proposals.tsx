@@ -1,4 +1,5 @@
 import {
+    batchable,
     type Proposal,
     changeCard,
     strings,
@@ -104,7 +105,7 @@ function ProposalSheet({ proposal, onClose }: { proposal: Proposal; onClose: () 
                             </Button>
                             <Button
                                 variant="outline"
-                                disabled={review.busy || review.offline}
+                                disabled={!review.canDismiss}
                                 onPress={review.dismiss}
                             >
                                 {p.dismiss}
@@ -113,7 +114,7 @@ function ProposalSheet({ proposal, onClose }: { proposal: Proposal; onClose: () 
                                 <Button
                                     variant="quiet"
                                     icon="clock"
-                                    disabled={review.busy || review.offline}
+                                    disabled={!review.canSnooze}
                                     onPress={() => {
                                         setSnoozing((now) => !now);
                                     }}
@@ -206,7 +207,7 @@ export function PreparedHeader() {
             }}
         />
     ) : null;
-    const followUps = list.open.filter((x) => x.kind === "follow_up");
+    const followUps = batchable(list.open);
     const head =
         list.open.length === 0 ? null : (
             <View style={[styles.preparedHead, styles.prepared]}>

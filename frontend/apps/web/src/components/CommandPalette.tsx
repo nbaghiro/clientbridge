@@ -7,7 +7,6 @@ import {
     type SearchKind,
     type Viewer,
     highlight,
-    looksLikeAsk,
     strings,
     useGlobalSearch,
     formatList,
@@ -123,7 +122,8 @@ export function CommandPalette({
     viewer: Viewer | null;
     onClose: () => void;
 }) {
-    const search = useGlobalSearch(viewer);
+    const assistant = useAssistantShell();
+    const search = useGlobalSearch(viewer, assistant.available);
     const openLink = useOpenLink();
     const open = (hit: SearchHit | undefined): void => {
         if (hit === undefined) return;
@@ -138,8 +138,7 @@ export function CommandPalette({
         disabled: k.count === 0,
     }));
     const q = search.q.trim();
-    const assistant = useAssistantShell();
-    const asking = assistant.available && looksLikeAsk(q);
+    const asking = search.offersAsk;
     const ask = (question: string): void => {
         search.remember(search.q);
         onClose();
@@ -161,7 +160,7 @@ export function CommandPalette({
                         if (k === "up") search.move(-1);
                         if (k === "escape") onClose();
                         if (k === "enter") {
-                            if (asking) ask(q);
+                            if (search.askActive) ask(q);
                             else open(search.flat[search.active]);
                         }
                     }}
@@ -265,14 +264,16 @@ export function CommandPalette({
                         </>
                     ) : search.total === 0 ? (
                         <>
-                            {asking ? <AskRows query={q} active onAsk={ask} /> : null}
+                            {asking ? (
+                                <AskRows query={q} active={search.askActive} onAsk={ask} />
+                            ) : null}
                             <Empty icon="search" message={s.noResults(q)} body={s.noResultsHint} />
                             {search.flat.map((hit) => (
                                 <HitRow
                                     key={hit.id}
                                     hit={hit}
                                     q={search.q}
-                                    active={!asking}
+                                    active={search.flat[search.active]?.id === hit.id}
                                     onPress={() => {
                                         open(hit);
                                     }}
@@ -282,7 +283,9 @@ export function CommandPalette({
                         </>
                     ) : (
                         <>
-                            {asking ? <AskRows query={q} active onAsk={ask} /> : null}
+                            {asking ? (
+                                <AskRows query={q} active={search.askActive} onAsk={ask} />
+                            ) : null}
                             {search.groups.map((g) => (
                                 <section key={g.kind}>
                                     <div className="flex items-center justify-between pr-3">
@@ -304,9 +307,7 @@ export function CommandPalette({
                                             key={hit.id}
                                             hit={hit}
                                             q={search.q}
-                                            active={
-                                                !asking && search.flat[search.active]?.id === hit.id
-                                            }
+                                            active={search.flat[search.active]?.id === hit.id}
                                             onPress={() => {
                                                 open(hit);
                                             }}

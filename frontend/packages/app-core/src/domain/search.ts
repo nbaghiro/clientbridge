@@ -8,6 +8,7 @@ import type { Load } from "../hooks";
 import type { IconName } from "../icons";
 import { strings } from "../strings";
 import type { Intent } from "../ui";
+import { looksLikeAsk } from "./assistant";
 import type { Viewer } from "./auth";
 import { clientMatches, fold, parseTags } from "./clients";
 import { invoiceStatusSql } from "./ledger";
@@ -272,6 +273,32 @@ export function highlight(text: string, q: string): { text: string; match: boole
     ].filter((p) => p.text.length > 0);
 }
 
+interface SearchCursor {
+    // the Ask row is offered above the hits
+    offersAsk: boolean;
+    // Enter asks rather than opening a hit
+    askActive: boolean;
+    // the highlighted hit in `flat`, or -1 on the Ask row
+    hit: number;
+    slots: number;
+    at: number;
+}
+
+/** ⌘K's cursor: Ask leads a question only on a "?" or with no hits, so a typed name still opens its record. */
+export function searchCursor(
+    query: string,
+    hits: number,
+    askable: boolean,
+    picked: number | null,
+): SearchCursor {
+    const q = query.trim();
+    const offersAsk = askable && looksLikeAsk(q);
+    const slots = hits + (offersAsk ? 1 : 0);
+    const start = offersAsk && hits > 0 && !q.endsWith("?") ? 1 : 0;
+    const at = slots === 0 ? 0 : Math.min(picked ?? start, slots - 1);
+    return { offersAsk, askActive: offersAsk && at === 0, hit: offersAsk ? at - 1 : at, slots, at };
+}
+
 interface GlobalSearch {
     load: Load;
     q: string;
@@ -285,9 +312,11 @@ interface GlobalSearch {
     recent: string[];
     remember: (q: string) => void;
     clearRecent: () => void;
+    // the highlighted hit in `flat`, or -1 when the Ask row is
     active: number;
+    offersAsk: boolean;
+    askActive: boolean;
     move: (delta: number) => void;
-    setActive: (i: number) => void;
     actions: CreateAction[];
 }
 
@@ -310,12 +339,16 @@ const KIND_LABEL: Record<SearchKind, string> = {
 };
 
 /** One search box over this device's replica, so it works offline. Invoices are managers only. */
-export function useGlobalSearch(viewer: Viewer | null, perGroup = 4): GlobalSearch {
+export function useGlobalSearch(
+    viewer: Viewer | null,
+    askable = false,
+    perGroup = 4,
+): GlobalSearch {
     const [now] = useState(() => new Date());
     const zone = useBusinessZone();
     const [q, setQRaw] = useState("");
     const [scope, setScopeRaw] = useState<SearchKind | "all">("all");
-    const [active, setActive] = useState(0);
+    const [picked, setPicked] = useState<number | null>(null);
     const [recent, setRecent] = useDeviceList("search.recent", 6);
     const manager = canManagePayments(viewer?.role ?? null);
     const clients = useQuery<ClientHitRow>(SEARCH_CLIENTS_SQL);
@@ -356,17 +389,18 @@ export function useGlobalSearch(viewer: Viewer | null, perGroup = 4): GlobalSear
     const empty =
         clients.data.length === 0 && bookings.data.length === 0 && items.data.length === 0;
     const load = useReplicaLoad([clients, bookings, invoices, items], empty);
+    const cursor = searchCursor(q, flat.length, askable, picked);
     return {
         load,
         q,
         setQ: (v) => {
             setQRaw(v);
-            setActive(0);
+            setPicked(null);
         },
         scope,
         setScope: (k) => {
             setScopeRaw(k);
-            setActive(0);
+            setPicked(null);
         },
         scopes: [
             { key: "all" as const, label: strings.search.all, count: null },
@@ -387,11 +421,12 @@ export function useGlobalSearch(viewer: Viewer | null, perGroup = 4): GlobalSear
         clearRecent: () => {
             setRecent([]);
         },
-        active: Math.min(active, Math.max(0, flat.length - 1)),
+        active: cursor.hit,
+        offersAsk: cursor.offersAsk,
+        askActive: cursor.askActive,
         move: (d) => {
-            setActive((i) => (flat.length ? (i + d + flat.length) % flat.length : 0));
+            setPicked(cursor.slots === 0 ? null : (cursor.at + d + cursor.slots) % cursor.slots);
         },
-        setActive,
         actions,
     };
 }
