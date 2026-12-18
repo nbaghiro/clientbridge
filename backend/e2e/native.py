@@ -27,6 +27,7 @@ import httpx
 from clientbridge.core import clock
 from e2e import tier
 from e2e.carrier import fail_next
+from e2e.model import taken
 from e2e.recordings import keep_recordings, recorded_flows, recording
 from e2e.results import (
     REQUIRED_CASES,
@@ -559,6 +560,9 @@ def run_native(
                 "/spend": lambda body: e2e_action("spend", body.decode().split()),
                 "/check-in": lambda body: e2e_action("check-in", [body.decode()]),
                 "/model-fault": lambda body: e2e_action("model-fault", shlex.split(body.decode())),
+                "/faults-taken": lambda body: json.dumps(
+                    {"taken": taken(Path(stack.env["E2E_MODEL_FAULTS"]), body.decode())}
+                ).encode(),
                 "/playbooks": lambda body: e2e_action("playbooks", shlex.split(body.decode())),
                 "/invoice-overdue": lambda body: e2e_action(
                     "invoice-overdue", body.decode().split()

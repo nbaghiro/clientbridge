@@ -1167,6 +1167,57 @@ async def test_turned_off_or_lapsed_the_routes_refuse(
     assert BIZ not in me["assistant_businesses"]
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/v1/assistant/conversations", None),
+        ("GET", "/v1/assistant/conversations", None),
+        ("GET", "/v1/assistant/conversations/cnv_x", None),
+        ("DELETE", "/v1/assistant/conversations/cnv_x", None),
+        ("POST", "/v1/assistant/conversations/cnv_x/turns", {"text": "Hi"}),
+        ("POST", "/v1/assistant/conversations/cnv_x/stop", None),
+        ("POST", "/v1/assistant/wrap-up", {"booking_id": "bk_x", "transcript": "Trimmed."}),
+        ("GET", "/v1/assistant/spend", None),
+    ],
+)
+async def test_every_assistant_route_needs_a_session(
+    unauth: httpx.AsyncClient,
+    chat: None,
+    method: str,
+    path: str,
+    body: dict[str, object] | None,
+) -> None:
+    headers = {"X-Business-Id": BIZ, "Idempotency-Key": uuid4().hex}
+    res = await unauth.request(method, path, json=body, headers=headers)
+    assert res.status_code == 401, res.text
+
+
+async def test_another_business_conversation_is_not_found(
+    as_owner: httpx.AsyncClient, chat: None, turns: FakeTurnState, db: AsyncSession
+) -> None:
+    other = Business(id=new_id("business"), name="Other", slug=f"other-{uuid4().hex[:8]}")
+    other.province, other.timezone, other.plan_status = "BC", "America/Vancouver", "active"
+    other.assistant_enabled = True
+    db.add(other)
+    await db.flush()
+    elsewhere = Conversation(
+        id=new_id("conversation"), business_id=other.id, user_id=OWNER_USER, turns=[]
+    )
+    db.add(elsewhere)
+    await db.flush()
+    path = f"/v1/assistant/conversations/{elsewhere.id}"
+
+    refused(await as_owner.get(path), 404, "conversation_not_found")
+    refused(await as_owner.delete(path), 404, "conversation_not_found")
+    refused(await as_owner.post(f"{path}/stop"), 404, "conversation_not_found")
+    turn = await as_owner.post(f"{path}/turns", json={"text": "Hi"})
+    refused(turn, 404, "conversation_not_found")
+    listed = (await as_owner.get("/v1/assistant/conversations")).json()
+    assert elsewhere.id not in [row["id"] for row in listed]
+    assert await db.get(Conversation, elsewhere.id) is not None
+    assert turns.stops == set() and turns.held == {}
+
+
 async def test_turn_bodies_are_validated(as_owner: httpx.AsyncClient, conversation: str) -> None:
     path = f"/v1/assistant/conversations/{conversation}/turns"
     for body in (

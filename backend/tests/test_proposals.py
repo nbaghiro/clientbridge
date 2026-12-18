@@ -295,11 +295,34 @@ async def test_another_business_proposal_is_not_found(
     db.add(other)
     await db.flush()
     elsewhere = await propose(db, [{"route": "POST /v1/notes", "body": {}}], business_id=other.id)
-    for action in ("approve", "dismiss", "answer"):
-        body = {"text": "Yes"} if action == "answer" else {}
+    until = (clock.now() + timedelta(days=1)).isoformat()
+    bodies = {"approve": {}, "dismiss": {}, "answer": {"text": "Yes"}, "snooze": {"until": until}}
+    for action, body in bodies.items():
         res = await as_owner.post(f"/v1/proposals/{elsewhere}/{action}", json=body)
         refused(res, 404, "proposal_stale")
     refused(await as_owner.get(f"/v1/proposals/{elsewhere}"), 404, "proposal_stale")
+    many = await as_owner.post("/v1/proposals/approve", json={"ids": [elsewhere]})
+    assert many.json() == [{"id": elsewhere, "proposal": None, "error": "proposal_stale"}]
+    assert await stored(db, elsewhere) is not None
+    assert caller.calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/v1/proposals/approve", {"ids": ["prp_x"]}),
+        ("GET", "/v1/proposals/prp_x", None),
+        ("POST", "/v1/proposals/prp_x/approve", {}),
+        ("POST", "/v1/proposals/prp_x/answer", {"text": "Yes"}),
+        ("POST", "/v1/proposals/prp_x/dismiss", None),
+        ("POST", "/v1/proposals/prp_x/snooze", {"until": "2026-10-14T17:00:00Z"}),
+    ],
+)
+async def test_every_proposals_route_needs_a_session(
+    unauth: httpx.AsyncClient, method: str, path: str, body: dict[str, object] | None
+) -> None:
+    res = await unauth.request(method, path, json=body, headers={"X-Business-Id": BIZ})
+    assert res.status_code == 401, res.text
 
 
 async def test_the_routes_refuse_while_the_assistant_is_off(

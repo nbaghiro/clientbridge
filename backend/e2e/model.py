@@ -99,6 +99,13 @@ def fail_next(
     pending.replace(faults / token)
 
 
+def taken(faults: Path, token: str) -> bool:
+    """Whether the stand-in has taken every call queued for token, even one still sleeping."""
+    if not _TOKEN.fullmatch(token):
+        raise ValueError("a fault token is 8 to 64 letters, digits, '_' or '-'")
+    return not (faults / token).exists()
+
+
 def _fault(name: str) -> Fault:
     for fault in FAULTS:
         if fault == name:

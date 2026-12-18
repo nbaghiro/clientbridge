@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import secrets
@@ -19,6 +20,7 @@ from e2e.model import (
     load_scenarios,
     model_stand_in,
     signature,
+    taken,
 )
 from google.oauth2.credentials import Credentials
 from pydantic import BaseModel, Field, ValidationError
@@ -884,6 +886,24 @@ async def test_a_queued_call_and_a_slow_answer_reach_only_their_case(
     assert time.monotonic() - started >= 0.3
     assert slow.stop == "stop"
     assert not [path for path in stand_in.faults.iterdir()]
+
+
+async def test_a_slow_fault_reads_as_taken_while_its_call_is_still_held(
+    stand_in: ModelStandIn,
+) -> None:
+    fail_next(stand_in.faults, TOKEN, "slow", seconds=2)
+    assert not taken(stand_in.faults, TOKEN)
+
+    held = asyncio.create_task(_stand_in_model(stand_in).generate(_chat(_user(TOKEN))))
+    deadline = time.monotonic() + 2
+    while not taken(stand_in.faults, TOKEN) and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+
+    assert taken(stand_in.faults, TOKEN)
+    assert not held.done()
+    assert (await held).stop == "stop"
+    with pytest.raises(ValueError, match="token"):
+        taken(stand_in.faults, "../faults")
 
 
 def test_a_fault_needs_a_known_kind_a_token_and_its_details(tmp_path: Path) -> None:

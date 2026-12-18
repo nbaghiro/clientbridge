@@ -136,13 +136,22 @@ if (ACTION === "create") {
     var nowWall = Date.now() + offsetAt(Date.now());
     var today = Math.floor(nowWall / DAY_MS) * DAY_MS;
     var day = WHEN === "tomorrow" ? today + DAY_MS : today;
-    // today's visit starts a little before now, so it is under way; tomorrow's at noon
+    var last = day + 1405 * MINUTE;
+    // today's visit starts just before now, or late at night the last that fits; tomorrow's at noon
     var first =
         WHEN === "tomorrow"
             ? day + 12 * 60 * MINUTE
-            : Math.max(day, Math.floor(nowWall / (5 * MINUTE)) * 5 * MINUTE - 10 * MINUTE);
+            : Math.min(
+                  last,
+                  Math.max(day, Math.floor(nowWall / (5 * MINUTE)) * 5 * MINUTE - 10 * MINUTE),
+              );
+    var starts = [];
+    for (var later = first; later <= last; later += 35 * MINUTE) starts.push(later);
+    for (var earlier = first - 35 * MINUTE; earlier >= day; earlier -= 35 * MINUTE)
+        starts.push(earlier);
     var booked = null;
-    for (var wall = first; booked === null && wall < day + 1410 * MINUTE; wall += 35 * MINUTE) {
+    for (var i = 0; booked === null && i < starts.length; i++) {
+        var wall = starts[i];
         var sent = send(
             output.ai.owner.token,
             "POST",
