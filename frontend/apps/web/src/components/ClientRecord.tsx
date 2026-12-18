@@ -56,6 +56,8 @@ import { SubjectDialog } from "./ClientSubjects";
 import { api } from "../lib/api";
 import { ClientFormsSection } from "./VisitRecords";
 import { useRole, useViewer } from "../lib/auth";
+import { AskAboutThis } from "./Assistant";
+import { RecordProposals } from "./Proposals";
 import { useOpenLink } from "../lib/links";
 
 const r = strings.clients.record;
@@ -191,6 +193,7 @@ function RecordActions({
             <Button size="sm" variant="quiet" icon="edit" onPress={onEdit}>
                 {r.editShort}
             </Button>
+            <AskAboutThis record={{ type: "client", id: record.client.id }} />
         </div>
     );
 }
@@ -424,6 +427,7 @@ export function ClientRecordView({
             <div className="rounded-md border border-line bg-bg px-4 py-3">
                 <RecordFacts record={record} manager={manager} />
             </div>
+            <RecordProposals scope={{ kind: "client", id: c.id }} />
             {kind !== null ? (
                 <DetailSection
                     title={strings.subjects.many(kind)}

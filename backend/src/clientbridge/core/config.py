@@ -1,5 +1,6 @@
 import base64
 import re
+from decimal import Decimal
 from email.utils import parseaddr
 from functools import lru_cache
 from typing import Literal
@@ -7,7 +8,7 @@ from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from clientbridge.core.deployment import SESSION_COOKIE, public_urls
@@ -44,6 +45,25 @@ _DEPLOYED = (
 )
 
 Environment = Literal["dev", "staging", "prod"]
+AssistantProvider = Literal["", "gemini"]
+AssistantTier = Literal["fast", "chat"]
+
+
+class ModelPrice(BaseModel):
+    """US dollars per million tokens, so a token count times a price is micro-dollars."""
+
+    input: Decimal = Field(ge=0)
+    cached: Decimal = Field(ge=0)
+    output: Decimal = Field(ge=0)
+
+
+def _assistant_models() -> dict[AssistantTier, str]:
+    return {"fast": "gemini-3.8-flash", "chat": "gemini-3.8-flash"}
+
+
+def _assistant_prices() -> dict[str, dict[str, str]]:
+    # Vertex list prices from 2027-01-01, plus 10% for a regional endpoint
+    return {"gemini-3.8-flash": {"input": "1.65", "cached": "0.165", "output": "8.25"}}
 
 
 class Settings(BaseSettings):
@@ -86,6 +106,22 @@ class Settings(BaseSettings):
     google_business_kms_key: str = ""
 
     redis_url: str = "redis://localhost:8703/0"
+
+    # empty turns the assistant off and hides it in the apps
+    assistant_provider: AssistantProvider = ""
+    assistant_project: str = ""
+    assistant_location: str = "northamerica-northeast1"  # Montréal, so processing stays in Canada
+    assistant_models: dict[AssistantTier, str] = Field(default_factory=_assistant_models)
+    # the default stays plain JSON, as an environment variable would give it
+    assistant_prices: dict[str, ModelPrice] = Field(
+        default_factory=_assistant_prices, validate_default=True
+    )
+    # each business's monthly model spend, in US cents, shared by the chat and the playbooks
+    assistant_premium_cents: int = Field(default=2000, ge=0)
+    assistant_team_cents: int = Field(default=4000, ge=0)
+    assistant_api_base: str = ""  # the e2e model stand-in; dev only, Vertex AI when empty
+    # comma-separated business ids for the pilot; empty offers it to every business
+    assistant_pilot_businesses: str = ""
 
     # Object storage: RustFS in dev, S3 in prod; clients upload and download via presigned URLs.
     s3_endpoint: str = "http://localhost:8705"
@@ -222,6 +258,10 @@ class Settings(BaseSettings):
             raise ValueError("STRIPE_SECRET_KEY must not be a live key when ENV is not 'prod'")
         if self.stripe_api_base and self.env != "dev":
             raise ValueError("STRIPE_API_BASE is only for a dev test lane; unset it")
+        if self.assistant_api_base and self.env != "dev":
+            raise ValueError("ASSISTANT_API_BASE is only for a dev test lane; unset it")
+        if self.assistant_provider:
+            self._check_assistant()
         if self.powersync_private_key_pem:
             key = serialization.load_pem_private_key(
                 self.powersync_private_key_pem.encode(), password=None
@@ -246,6 +286,21 @@ class Settings(BaseSettings):
                     "RESEND_WEBHOOK_SECRET must be whsec_ followed by base64"
                 ) from error
         return self
+
+    def _check_assistant(self) -> None:
+        if not self.assistant_project:
+            raise ValueError("ASSISTANT_PROJECT must be set when ASSISTANT_PROVIDER is")
+        tiers = [tier for tier in ("fast", "chat") if tier not in self.assistant_models]
+        if tiers:
+            raise ValueError(f"ASSISTANT_MODELS needs a model for {', '.join(tiers)}")
+        unpriced = sorted(set(self.assistant_models.values()) - set(self.assistant_prices))
+        if unpriced:
+            raise ValueError(f"ASSISTANT_PRICES needs a price for {', '.join(unpriced)}")
+
+    def assistant_pilot(self) -> frozenset[str]:
+        return frozenset(
+            entry.strip() for entry in self.assistant_pilot_businesses.split(",") if entry.strip()
+        )
 
     def allowed_origins(self) -> list[str]:
         return [o.strip() for o in self.cors_allow_origins.split(",") if o.strip()]

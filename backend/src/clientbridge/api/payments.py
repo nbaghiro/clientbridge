@@ -17,6 +17,8 @@ from clientbridge.schemas.payments import (
     ConnectSessionOut,
     ConnectStatus,
     DetachResult,
+    DisputeEvidenceIn,
+    DisputeEvidenceOut,
     PaymentCancelOut,
     PaymentMethodOut,
     PaymentSetupLinkIn,
@@ -181,6 +183,20 @@ async def cancel_payment(
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8)],
 ) -> PaymentCancelOut:
     return await PaymentService(db, principal, gateway).cancel_purchase(payment_id, idempotency_key)
+
+
+@payments_router.post("/{payment_id}/dispute-evidence", response_model=DisputeEvidenceOut)
+async def submit_dispute_evidence(
+    payment_id: str,
+    body: DisputeEvidenceIn,
+    principal: CurrentPrincipal,
+    db: DbSession,
+    gateway: GatewayDep,
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8)],
+) -> DisputeEvidenceOut:
+    return await PaymentService(db, principal, gateway).submit_dispute_evidence(
+        payment_id, body.body, idempotency_key
+    )
 
 
 @payments_router.get("/{payment_id}/refund-preview", response_model=RefundPreview)

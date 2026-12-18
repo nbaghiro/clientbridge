@@ -24,7 +24,7 @@ def create(ctx: settings.Context) -> k8s.batch.v1.Job:
         name=NAME,
         image=ctx.backend_image,
         command=settings.with_secrets(settings.MIGRATE_COMMAND, settings.MIGRATE_SECRETS),
-        env=[*settings.backend_env(ctx.env, ctx.bucket), *allow_ahead(ctx)],
+        env=[*settings.backend_env(ctx), *allow_ahead(ctx)],
         volume_mounts=[settings.SECRETS_MOUNT],
         resources=settings.resources(workload.size),
         security_context=settings.security("backend"),

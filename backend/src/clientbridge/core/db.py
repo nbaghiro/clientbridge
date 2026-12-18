@@ -1,5 +1,5 @@
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import TypedDict
 
 from sqlalchemy.exc import IntegrityError
@@ -31,9 +31,17 @@ engine = create_async_engine(get_settings().database_url, **engine_options(get_s
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 
+type Sessions = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     async with SessionLocal() as session:
         yield session
+
+
+def get_sessions() -> Sessions:
+    """Opens a short session per use, for work that mustn't hold one while it waits."""
+    return SessionLocal
 
 
 @asynccontextmanager

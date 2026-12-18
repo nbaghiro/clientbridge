@@ -957,6 +957,9 @@
     "pages.privacyPage.sections.1.items.6": {
         "message": "Waitlist information: the email address you give us when you join the waitlist."
     },
+    "pages.privacyPage.sections.1.items.7": {
+        "message": "Assistant information: when a business turns on the Clientbridge assistant, the questions its team asks, the assistant's answers and drafts, a record of what it read and suggested, and the notes the team asks it to remember."
+    },
     "pages.privacyPage.sections.2.title": {
         "message": "How we use information"
     },
@@ -984,6 +987,9 @@
     "pages.privacyPage.sections.2.items.6": {
         "message": "To meet our legal, tax and accounting obligations."
     },
+    "pages.privacyPage.sections.2.items.7": {
+        "message": "To run the assistant for a business that turns it on: to prepare replies to client texts, invoice reminders and responses to card disputes, and to answer its team's questions about the business. A person at the business reviews each draft, and nothing is sent or changed until they approve it."
+    },
     "pages.privacyPage.sections.3.title": {
         "message": "Consent"
     },
@@ -995,6 +1001,9 @@
     },
     "pages.privacyPage.sections.3.body.2": {
         "message": "We do not sell personal information, and we do not use a business's client information for our own marketing."
+    },
+    "pages.privacyPage.sections.3.body.3": {
+        "message": "The assistant is off until the business owner turns it on, after a summary of what it sends to Google and what it keeps. The owner can turn it off at any time. Drafts and answers in the app are labelled as written by the assistant."
     },
     "pages.privacyPage.sections.4.title": {
         "message": "Who we share information with"
@@ -1023,6 +1032,9 @@
     "pages.privacyPage.sections.4.items.6": {
         "message": "Render, for hosting our website and waitlist."
     },
+    "pages.privacyPage.sections.4.items.7": {
+        "message": "Google, through its Vertex AI service, to run the assistant for businesses that turn it on. Google receives the names, dates, amounts, services and message text each task needs. The assistant leaves phone numbers, email addresses, home addresses and staff pay out of the records it reads, but message text and what the team types into the assistant are sent as written. Google does not use this information to train its models."
+    },
     "pages.privacyPage.sections.5.title": {
         "message": "Other disclosures"
     },
@@ -1035,6 +1047,9 @@
     "pages.privacyPage.sections.6.body.0": {
         "message": "Clientbridge stores its data with Google Cloud in the United States, and some of our service providers process information in the United States and other countries. Information held outside Canada is subject to the laws of the country where it is held, and may be accessible to that country's courts, law enforcement and national security authorities. We choose providers that protect personal information to a standard comparable to the one required in Canada."
     },
+    "pages.privacyPage.sections.6.body.1": {
+        "message": "Assistant requests are processed in Canada, at Google's Montréal location, and the conversations and drafts they produce are stored with the rest of Clientbridge's data. Google's terms allow it to keep a request that its abuse monitoring flags, so that it can be reviewed."
+    },
     "pages.privacyPage.sections.7.title": {
         "message": "How long we keep information"
     },
@@ -1046,6 +1061,9 @@
     },
     "pages.privacyPage.sections.7.body.2": {
         "message": "We keep a waitlist email address until Clientbridge opens and we have told you, or until you unsubscribe or ask us to delete it."
+    },
+    "pages.privacyPage.sections.7.body.3": {
+        "message": "When the assistant is on, conversations are deleted 30 days after their last message, and drafts 30 days after they are approved or dismissed, or once they are out of date. A person can delete their own conversations sooner. Notes saved for the assistant stay until someone at the business deletes them. Vertex AI is set to keep its cache of requests in memory only, and its request logging is off."
     },
     "pages.privacyPage.sections.8.title": {
         "message": "How we protect information"
@@ -1116,6 +1134,9 @@
     },
     "pages.termsPage.sections.1.body.1": {
         "message": "Clientbridge helps you keep records and work out amounts such as sales tax and staff pay, but it does not give legal, tax or accounting advice. You are responsible for checking the figures you file or rely on."
+    },
+    "pages.termsPage.sections.1.body.2": {
+        "message": "Where we offer it, the business owner can turn on the Clientbridge assistant. It prepares replies to client texts, invoice reminders and responses to card disputes, and answers questions about the business. The assistant uses an AI model, and its drafts and answers can be wrong or incomplete. Nothing it prepares is sent or changed until a person at your business approves it, and you are responsible for what you approve. Its use each month is limited, and once the limit is reached it stops preparing work and answering until the next month."
     },
     "pages.termsPage.sections.2.title": {
         "message": "Your account"
@@ -1194,6 +1215,9 @@
     },
     "pages.termsPage.sections.8.body.1": {
         "message": "You can ask us for a copy of your data at any time while your account is open, and for 90 days after it closes."
+    },
+    "pages.termsPage.sections.8.body.2": {
+        "message": "If you turn on the assistant, you also permit us to send the parts of your data that each task needs to Google, which processes it for us through Vertex AI, as our privacy policy describes."
     },
     "pages.termsPage.sections.9.title": {
         "message": "Our service and intellectual property"

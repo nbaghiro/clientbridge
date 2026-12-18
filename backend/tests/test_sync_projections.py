@@ -43,9 +43,14 @@ def test_sensitive_server_fields_are_not_projected() -> None:
     }
     for table, columns in denied.items():
         assert columns.isdisjoint(projections[table]), table
-    assert {"sessions", "tokens", "sync_receipts", "commands", "visit_records"}.isdisjoint(
-        projections
-    )
+    assert {
+        "sessions",
+        "tokens",
+        "sync_receipts",
+        "commands",
+        "visit_records",
+        "conversations",
+    }.isdisjoint(projections)
     assert sorted(projections["users"]) == ["id", "name"]
 
 
@@ -106,6 +111,7 @@ LIMITED_STREAMS = (
     "business_shared",
     "staff_limited",
     "staff_self",
+    "user_self",
     "history_shared",
     "history_self",
 )
@@ -248,3 +254,27 @@ def test_a_removed_subject_reaches_devices_without_its_details() -> None:
     assert removed, "no stream sends removed subjects"
     for sql in removed:
         assert "deleted_at IS NOT NULL" in sql and "attributes" not in sql, sql
+
+
+def _filters_of(table: str) -> dict[str, list[str]]:
+    return {
+        name: filters["where"][table]
+        for name, filters in stream_filters().items()
+        if table in filters["where"]
+    }
+
+
+def test_a_personal_memory_reaches_only_its_person() -> None:
+    assert _filters_of("notes") == {
+        "business_shared": ["business_id IN member AND parent_type != 'user'"],
+        "user_self": [
+            "business_id IN member AND parent_type = 'user' AND parent_id = auth.user_id()"
+        ],
+    }
+
+
+def test_only_playbook_proposals_sync_and_only_to_owners_and_admins() -> None:
+    found = _filters_of("proposals")
+    assert sorted(found) == ["business_full", "history_full"]
+    for clauses in found.values():
+        assert all("business_id IN managed AND conversation_id IS NULL" in c for c in clauses)

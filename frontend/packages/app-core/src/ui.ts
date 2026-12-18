@@ -1259,3 +1259,31 @@ export interface SlotChipsProps {
     columns?: 2 | 3 | 4 | undefined;
     size?: "md" | "lg" | undefined;
 }
+
+// One step of a change the assistant prepared: a text to send, a visit to move, a note to save.
+export interface ChangeStep {
+    key: string;
+    icon: IconName;
+    title: string;
+    // The words the step sends or saves, shown as written.
+    text: string | null;
+    state: "pending" | "done" | "failed";
+    // Why a step that ran was refused, from the catalog.
+    error: string | null;
+}
+
+// A prepared change waiting for a person: its steps, why it was suggested and its actions.
+export interface ChangeCardProps {
+    title: string;
+    // Marks the card as written by the assistant.
+    label: string;
+    detail?: string | undefined;
+    // Shown above the steps when the change can no longer run as prepared, or failed.
+    status?: string | undefined;
+    intent: Intent;
+    steps: readonly ChangeStep[];
+    // The draft's editor, in place of the editable step's text.
+    children?: ReactNode | undefined;
+    actions?: ReactNode | undefined;
+    footer?: ReactNode | undefined;
+}

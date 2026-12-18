@@ -4,7 +4,7 @@ The root holds the main, maintained documentation. Reviews, explorations, execut
 
 | Main document                           | Purpose                                                                                        |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [Architecture](architecture.md)         | System, data model, synchronization, authorization and client architecture.                    |
+| [Architecture](architecture.md)         | System, data model, synchronization, authorization, the assistant and client architecture.     |
 | [Engineering](engineering.md)           | Development conventions, testing, local setup and shipping workflow.                           |
 | [Demo](demo.md)                         | Demo businesses, logins and what each shows.                                                   |
 | [Launch readiness](launch-readiness.md) | The launch QA tickets (mirrored in Linear) and the after-launch list.                          |

@@ -35,7 +35,9 @@ import {
 import { cssVar } from "@clientbridge/tokens";
 import { useState } from "react";
 
+import { AskAboutThis } from "./Assistant";
 import { DocumentPane, DocumentPreview } from "./DocumentPreview";
+import { RecordProposals } from "./Proposals";
 import { RecordPayment } from "./RecordPayment";
 import { config } from "../config";
 import { api, apiBaseUrl } from "../lib/api";
@@ -188,6 +190,8 @@ export function InvoicePanel({ id, onClose }: { id: string; onClose: () => void 
                                 </Notice>
                             ) : null}
                             <KeyValueList layout="stack" columns={2} rows={rec.facts} />
+                            <RecordProposals scope={{ kind: "invoice", id: rec.row.id }} />
+                            <AskAboutThis record={{ type: "invoice", id: rec.row.id }} />
                             <div className="@4xl:hidden">
                                 <DetailSection title={s.lines}>
                                     <div className="divide-y divide-line-soft rounded-lg border border-line">

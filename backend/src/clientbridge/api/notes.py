@@ -1,4 +1,6 @@
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Header
 
 from clientbridge.core.deps import CurrentPrincipal, DbSession
 from clientbridge.schemas.notes import NoteCreate, NoteOut, NoteUpdate
@@ -8,8 +10,13 @@ router = APIRouter(prefix="/notes", tags=["notes"])
 
 
 @router.post("", response_model=NoteOut, status_code=201)
-async def create_note(body: NoteCreate, principal: CurrentPrincipal, db: DbSession) -> NoteOut:
-    return NoteOut.model_validate(await NoteService(db, principal).create(body))
+async def create_note(
+    body: NoteCreate,
+    principal: CurrentPrincipal,
+    db: DbSession,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> NoteOut:
+    return await NoteService(db, principal).create(body, idempotency_key)
 
 
 @router.patch("/{note_id}", response_model=NoteOut)

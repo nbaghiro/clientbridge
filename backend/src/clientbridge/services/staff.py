@@ -32,6 +32,7 @@ from clientbridge.integrations.resend import EmailSender
 from clientbridge.integrations.stripe import PaymentGateway
 from clientbridge.models.business import Business, Staff, User
 from clientbridge.models.catalog import Item
+from clientbridge.models.clients import Note
 from clientbridge.models.platform import Audit
 from clientbridge.models.scheduling import Addon, Booking, Hours, Recurrence, Slot
 from clientbridge.schemas.bookings import BookingCheck
@@ -617,6 +618,13 @@ class StaffService:
                 )
             )
             member.status = "removed"
+            if member.user_id is not None:
+                # only their author can see a personal memory, so nobody could delete it after this
+                await self.db.execute(
+                    scoped_delete(Note, biz).where(
+                        Note.parent_type == "user", Note.parent_id == member.user_id
+                    )
+                )
             await self.db.flush()
             cmd.record(
                 "staff.remove",

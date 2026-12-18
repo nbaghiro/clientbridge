@@ -172,7 +172,7 @@ Every external dependency is an **adapter interface (`typing.Protocol`) + a prod
 dependency** that tests override with a recording fake — so the boundary is covered without the network.
 The adapters live in `integrations/`, one file per provider so they read apart from our own services:
 `stripe.py` (Stripe Connect + Terminal), `resend.py` (email, the SMTP transport for Mailpit in dev, and the Svix check on the delivery webhook), `twilio.py` (SMS, and the dev transport that mails texts to Mailpit), `expo.py` (push), `identity.py`
-(the auth service's interface: `Identity`, `Credential`, `IdentityProvider`) with `kratos.py` (its Ory Kratos implementation and `get_identity_provider`), `s3.py` (S3; RustFS locally), `google_business.py` (the Google Business Profile API, the KMS secret store and the Redis OAuth handoff store) and `jobs.py` (`get_jobs`, which hands the worker a job to start now instead of at the next cron tick). `http.py` holds the one shared `httpx` client per event loop that Resend, Twilio, Expo and Google use.
+(the auth service's interface: `Identity`, `Credential`, `IdentityProvider`) with `kratos.py` (its Ory Kratos implementation and `get_identity_provider`), `s3.py` (S3; RustFS locally), `google_business.py` (the Google Business Profile API, the KMS secret store and the Redis OAuth handoff store), `llm.py` (the language model interface and each business's spend) with `gemini.py` (Vertex AI), `locks.py` and `turns.py` (the Redis locks for approvals, playbook claims and chat turns) and `jobs.py` (`get_jobs`, which hands the worker a job to start now instead of at the next cron tick). `http.py` holds the one shared `httpx` client per event loop that Resend, Twilio, Expo and Google use.
 
 ### Email design
 
@@ -238,7 +238,7 @@ when the database doesn't answer `SELECT 1`; Redis is left out of readiness. The
 
 ## The data model
 
-**47 tables** across the 12 domains (each has a policy in `core/policies.py` `TABLE_POLICIES`); credentials and sessions live in the auth service's own database. Stripe Connect custodies funds and pays out; a double-entry ledger (`accounts` + `entries`)
+**49 tables** across the 13 domains (each has a policy in `core/policies.py` `TABLE_POLICIES`); credentials and sessions live in the auth service's own database. Stripe Connect custodies funds and pays out; a double-entry ledger (`accounts` + `entries`)
 records every money movement and is the only place money balances are stored. The SQLAlchemy models in
 `backend/src/clientbridge/models/` are the exact-DDL source of truth; the migrations in
 `migrations/versions/` start from one baseline (squashed before launch) with increments after it.
@@ -285,7 +285,7 @@ shown after it.
 `sch_`recurrences `rs_`resources · `inv_`invoices `est_`estimates `ord_`orders `ln_`lines · `pay_`payments
 `pm_`payment_methods `psl_`payment_setup_links `acc_`accounts `ent_`entries `jrn_`journal `prun_`pay runs (an id in the pay journals' `meta`, not a table) · `th_`threads `msg_`messages `dlv_`deliveries `bro_`broadcasts
 · `frm_`forms `ff_`fields `fr_`responses `vr_`visit_records (rows moved from responses keep `fr_`) `con_`contracts `sig_`signatures · `rrq_`review requests (preserved historical invitation IDs remain unchanged) `gbc_`google_business_connections `gbo_`google_business_operations
-· `fl_`files `aud_`audits `wh_`webhooks `dvt_`devices `nrd_`notification_reads `idk_`commands `sur_`sync_receipts · `rtc_`returning_challenges
+· `prp_`proposals `cnv_`conversations · `fl_`files `aud_`audits `wh_`webhooks `dvt_`devices `nrd_`notification_reads `idk_`commands `sur_`sync_receipts · `rtc_`returning_challenges
 
 ### Tables by domain
 
@@ -300,7 +300,8 @@ owner/admin/staff/contractor, payout config `payee`/`rate_type` with the rate in
 `attributes` JSONB holds that kind's details, validated per kind in `schemas/subjects.py` with unknown keys kept;
 after the business changes kind, clients read a subject as the kind its details belong to, so a pet keeps showing as a
 pet), `notes` (polymorphic
-`parent_type`/`parent_id` over client/subject/booking, `created_by`), `consents` (one row per change to a
+`parent_type`/`parent_id` over client/subject/booking, plus business and user for the assistant's
+memories, `created_by`), `consents` (one row per change to a
 client's marketing consent, with its `source` and the `phone` it was recorded for; the newest row holds,
 and the newest STOP or START reply from a phone decides whether that number gets texts. A START only lifts the
 STOP: it doesn't count as a yes to offers, so the STOP stays the client's newest answer until they agree again. A reply from a
@@ -408,6 +409,10 @@ processed and kept on a failed row; server-only), `devices` (Expo push tokens, e
 (unique per business+scope+key — backs `run_command` replay; server-only), `sync_receipts` (one per
 user+device+operation for the hours outbox: payload hash and result, so a replayed upload returns the
 original answer; server-only).
+
+**assistant (2)**: `proposals` (a change waiting for a person: subject, steps with each one's route, body
+and result, status, `snoozed_until`, `decided_by`; open playbook proposals sync to owners and admins) and
+server-only `conversations` (a person's chat, its turns appended as JSON). See [The assistant](#the-assistant).
 
 **returning (1)**: `returning_challenges` (a returning client's texted code on the public pages: hashed
 destination, code and session, attempts and expiry; server-only).
@@ -593,7 +598,7 @@ currently same perms as staff).
 
 ### Enforcement — the sync streams (`infra/powersync/sync-rules.yaml`)
 
-Four auto-subscribed streams and three history streams implement the read model (owner-sees-workers'-activity is carried by
+Five auto-subscribed streams and three history streams implement the read model (owner-sees-workers'-activity is carried by
 `bookings.staff_id` and the ledger's `owner_type`/`owner_id`; the `audits` trail is server-only):
 
 - **`business_shared`** (every active member): the catalog, rooms and equipment, packages and subscriptions, the client book, forms,
@@ -612,11 +617,14 @@ Four auto-subscribed streams and three history streams implement the read model 
   (`notification_reads`). The bell keeps marks on the device first and sends them with
   `POST /v1/notifications/read`, again when the connection returns; the server only adds to them, so a
   repeat or a device that was offline takes nothing back.
+- **`user_self`** (every active member): their own personal assistant memories (`notes` with
+  `parent_type` `user` and their user ID), which leave `business_shared`.
 - **`business_full`** (owner/admin only) — **all** members' addons, hours and recurrences, all financials
-  (including the whole ledger), review requests, broadcasts, form responses and signatures. Visit
-  records stay on the server.
+  (including the whole ledger), review requests, broadcasts, form responses and signatures, and open
+  playbook proposals. Visit records stay on the server.
 - **`history_shared`**, **`history_self`**, **`history_full`**: messages for every member, a member's own
-  slots and bookings, and every member's slots and bookings for owner/admin, each limited to the months
+  slots and bookings, and every member's slots and bookings and decided playbook proposals for
+  owner/admin, each limited to the months
   the device subscribes (see the history window above).
 
 `business_shared` also carries `subjects` (pets, students, properties, sites or vehicles, as the business's `subject` says,
@@ -625,9 +633,9 @@ removed ones included so past and booked visits still name them; lists of a clie
 the day the business is shut;
 `recurrences` follow their member like slots do.
 
-Device read scope: staff = `business_shared` + `staff_limited` + `staff_self` + `history_shared` +
-`history_self` · owner/admin = `business_shared` + `staff_self` + `business_full` + all three history
-streams. `tests/fixtures/sync_projections.json` is the reviewed column list per stream with each stream's
+Device read scope: staff = `business_shared` + `staff_limited` + `staff_self` + `user_self` +
+`history_shared` + `history_self` · owner/admin = `business_shared` + `staff_self` + `user_self` +
+`business_full` + all three history streams. `tests/fixtures/sync_projections.json` is the reviewed column list per stream with each stream's
 CTEs and `WHERE` clauses, and `test_sync_projections` fails when a stream adds a column, changes a filter
 or a CTE, or sends pay, tax or billing columns to staff. Role checks in the CTEs name the roles they admit
 (`role = 'owner' OR role = 'admin'`), so a role added later reaches no stream until it is added there.
@@ -1078,6 +1086,247 @@ refused until the business has a legal address, a public contact method and a te
 Broadcasts are sent by the job one recipient at a time, claimed with `SKIP LOCKED` and saved before and after
 each send, so delivery is at most once, and they wait during quiet hours (21:00 to 09:00 local). An inbound
 text or Connect message pushes to the business's active staff devices.
+
+---
+
+## The assistant
+
+The assistant helps owners and staff in two ways. Playbooks run in the worker and prepare work (replies to
+client texts, follow-ups on overdue invoices and dispute evidence), which shows on Today, in Inbox and on
+records. The chat answers questions about the business and asks for changes, using the same capabilities as
+the app's screens. Neither changes anything by itself: every change is a proposal that a person approves, and
+an approved proposal runs through the same `/v1` route, role gate and audit as the same change made from a
+screen. The assistant has no identity or permission of its own.
+
+It runs for a business only when all of these hold:
+
+- `ASSISTANT_PROVIDER` is set. Staging sets it and production doesn't yet ([operations](operations.md#assistant-vertex-ai)).
+- The business is on `ASSISTANT_PILOT_BUSINESSES`, when that list names any business.
+- The plan isn't lapsed (`serving` in `services/plans.py`).
+- The owner has turned it on. `businesses.assistant_enabled` is false for every business until then, and
+  only the owner changes it, through `PATCH /v1/business`, after a summary of what is sent to Google and
+  what is kept.
+
+`/v1/me` lists the person's businesses where it's offered in `assistant_businesses`, and the apps hide
+every assistant surface everywhere else. `assert_assistant_on` (`services/proposals.py`) is the matching
+gate on the server: the proposal and assistant routes answer 403 `assistant_off` when any condition fails.
+Turning the assistant off stops new work and the chat; proposals already open stay until they expire.
+
+### Proposals (`services/proposals.py`)
+
+A `proposals` row is one change, or a few related ones, waiting for a person. It holds its subject (a
+thread, invoice, payment, booking or client), its steps (each a route, its request body and, once run, its
+result) and its status (`open`, `approved` or `dismissed`), with `decided_by` and `snoozed_until`. The rest
+is worked out when it's read, in app-core `domain/proposals.ts` for the apps and in the service for the
+server:
+
+- **Source:** a proposal with a `conversation_id` came from the chat or a wrap-up. Otherwise the subject
+  names the playbook: a thread is a reply, an invoice a follow-up and a payment dispute evidence.
+- **Expiry:** replies after 3 days, follow-ups after 7 and dispute evidence at the dispute's due date.
+- **Stale:** for a playbook proposal, the subject changed after it was made (a newer message in the
+  thread, or a newer `updated_at` on the invoice or payment), or the subject is gone. A chat or wrap-up
+  card is never stale: its steps check their records through their own routes when they run, so a visit
+  completed before its wrap-up is approved still takes the wrap-up.
+- **Failed:** an open proposal with a step whose result is an error.
+- **Snoozed:** `snoozed_until` is in the future, up to 30 days ahead.
+
+A person can edit a step's text before approving (an edit replaces the step body's `body` field). Anything
+else means dismissing the proposal and making the change by hand or in the chat. A question proposal, made
+when a reply needs a fact the business hasn't given, is answered with `POST /v1/proposals/{id}/answer`: the
+answer becomes the text of its memory step, which is then approved.
+
+Approving (`POST /v1/proposals/{id}/approve`, or `POST /v1/proposals/approve` for up to 50 at once) has
+three parts, so no database transaction or lock is held while a route runs:
+
+1. **Claim.** A Redis lock on the proposal for 120 seconds, longer than the gateway's 90-second timeout so
+   a run the gateway cut off has ended, then one short transaction that checks the proposal is still open
+   and current. A changed subject answers 409 `proposal_stale`, and a lock held by another approval 409
+   `proposal_busy`.
+2. **Run.** Each unfinished step calls its route inside the API process through a `RouteCaller`
+   (`AppRouteCaller`, built from `request.app`). It forwards the person's session cookie or token,
+   `Origin`, `X-Business-Id` and `X-Expected-User` as received, with an `Idempotency-Key` of
+   `{proposal_id}:{step}`, so the step gets the route's validation, plan check, role gate, `run_command`
+   audit and post-commit sends. Steps that contact a client run last: a route labelled `outbound` in
+   `ROUTE_TOOLS`, or one of `NOTIFYING_ROUTES` (a booking, move, roster, enrolment or refund) unless the
+   step sets `notify` to false.
+3. **Record.** Each step's result is saved in its own transaction. When every step has succeeded, the
+   proposal becomes `approved` with `decided_by`. A failed step leaves it open with each step's result, and
+   approving again skips the finished steps. Once a step has run, the draft can't be edited.
+
+Only routes that accept `Idempotency-Key` can be steps. If a process dies during a run, its lock expires
+and the proposal can be approved again.
+
+Sending a message in a thread, recording a payment on an invoice, closing a dispute and sending its
+evidence each delete that subject's open playbook proposal in the same transaction (`expire_for`), so
+Today never offers a reply someone already sent. Other changes, such as a booking moved by hand, are caught
+by the stale check when someone approves, by the apps as soon as the replica shows them, and by the next
+playbook run. A playbook never rewrites an open proposal, so a draft someone edited is kept, and a
+dismissed proposal stops the playbook from proposing the same subject until the subject changes. The
+daily `prune_proposals` job deletes expired playbook proposals, decided ones 30 days after they were
+decided and conversations 30 days after their last turn, with their proposals.
+
+Open playbook proposals sync to owners and admins in `business_full`, and decided ones in `history_full`
+by the month they were made, which records use for "Approved by". Proposals made in the chat or by a
+wrap-up don't sync: they belong to their conversation and reach only the person who made them.
+
+### Playbooks (`services/playbooks.py`)
+
+A playbook is a job that finds one kind of work. Code finds the candidates with `scoped()` queries and
+decides who the proposal is for and which route it calls. The model writes text and answers narrow
+questions, such as whether a message needs a reply; it never chooses a recipient, an amount or an action.
+
+| Playbook | Finds | Model | Step |
+| --- | --- | --- | --- |
+| Reply | A client's text in the last 3 days with no later message from the business | Decides `reply`, `ask` or `skip` (`prompts/reply_decision.md`), then writes the reply (`prompts/reply.md`) | `POST /v1/messages` |
+| Overdue follow-up | An unpaid overdue invoice whose automatic notice (`overdue_notified_at`) and last reminder (`invoice.remind` audits) are both 7 or more days old | None | `POST /v1/invoices/{id}/remind`, with its catalog text and payment link |
+| Dispute evidence | An open dispute with evidence due | Writes the summary from the payment, its invoice lines and the visit with its check-in and completion (`prompts/dispute_evidence.md`) | `POST /v1/payments/{id}/dispute-evidence` ([payments](payments.md)) |
+
+`run_playbooks` runs every 15 minutes. A run for one subject is also enqueued after an inbound text and a
+`charge.dispute.*` webhook, and a run for the business when the owner turns the assistant on, so the work
+doesn't wait for the next tick. A run processes only businesses that are serving, have the assistant on and have
+spend left, and makes model calls for at most 10 subjects per business, so one busy inbox can't hold up
+the rest. A claim per subject keeps two runs from calling the model for the same one.
+
+The model gets amounts and dates already formatted by `format_money` and `format_day_and_time`, as `- `
+lines under a `Facts:` heading. Every draft is checked before it becomes a proposal (`unsupported`): each
+amount, date, time and count in it must match one of those facts. A draft that fails is generated once
+more, then dropped and logged. When the decision is `ask`, the playbook doesn't guess: it makes a question
+proposal whose one step saves a business memory through `POST /v1/notes`, and the owner's answer becomes
+that memory, which later drafts read. Model errors are caught and logged, so an outage never fails the
+worker's job.
+
+Playbook proposals are for owners and admins only: threads are shared by the whole team, and follow-ups
+and disputes concern money. Staff see the proposals they make in the chat and the wrap-ups of their own
+visits.
+
+### Chat (`services/assistant.py`, `api/assistant.py`)
+
+| Route | Does |
+| --- | --- |
+| `POST /v1/assistant/conversations`, `GET` the list and one, `DELETE` one | A person's own conversations; another person's answer 404 |
+| `POST /v1/assistant/conversations/{id}/turns` | A turn, streamed as server-sent events: `text`, `tool_started`, `tool_finished`, `proposal` and `done` |
+| `POST /v1/assistant/conversations/{id}/stop` | Asks the running turn to stop |
+| `POST /v1/assistant/wrap-up` | A visit's wrap-up (below) |
+| `GET /v1/assistant/spend` | The month's spend and limit, for owners and admins |
+
+A turn carries the question and, when the chat was opened from a record, that record's type and ID. The
+server builds the context in a fixed order (the system text in `prompts/chat.md`, the tools, the business
+and the person with their role and today's date in the business zone, their memories, the conversation's
+summary and its recent turns), so the parts that don't change between turns come first and Vertex can
+cache them. Then it calls the model:
+
+- Read calls from one response run side by side, each on a database session of its own, and their results
+  go back together.
+- A write call becomes a proposal, shown as a card, and the turn ends as `awaiting_approval`. When the
+  person approves or dismisses the card, the app sends a resume turn and the model continues with the
+  outcome. A failed card stays open; if a later approval succeeds the app resumes once more, and the server
+  refuses a second resume for an outcome it already has (409 `proposal_resumed`).
+- The loop repeats until the model answers, or until 10 rounds, 400,000 tokens or 45 seconds. The deadline
+  goes to the adapter, so no model call or retry outlives the turn.
+
+A turn ends as `answered`, `awaiting_approval`, `stopped`, `round_limit`, `spend_limit` or `failed`. After
+each round the turn is saved through a fresh short session, and no session is held while the model is
+called. A stream cut by a deploy or the load balancer is read back with a `GET` on the conversation. One
+turn runs at a time per conversation, under a Redis lock that expires after 60 seconds and is renewed while
+the turn runs (`integrations/turns.py`); a turn left by a dead process reads back as `failed`. Stop sets a
+Redis flag that the loop checks between rounds and between reads, so a write is never interrupted; if the
+model has already asked for a change, it still becomes a card. Each person can start 60 turns an hour
+(`assistant_turn_limiter` through `allow_action`).
+
+Each tool result is capped at 8,000 characters (about 2,000 tokens), with paging and a hint to narrow the
+query. Past about 40,000 tokens of context, older tool results are shortened to one line; past about
+80,000, turns before the last six questions are summarised (`prompts/summary.md`) into a summary turn that
+keeps record IDs.
+
+`conversations` is server-only. A conversation's turns are appended (`turns || $1`), never rewritten, and
+hold every tool call with its arguments, which is the record of what the assistant read and proposed. Its
+title is its first question, and its summary is a turn. Conversations are kept 30 days after their last
+turn, and the list shows the latest 50.
+
+### Tools
+
+`tool_registry(app.router)` builds the registry from the app's own routes. Every mutating `/v1` route is
+labelled in `ROUTE_TOOLS` as `write`, `outbound` (contacts a client) or `money`, or listed in
+`EXCLUDED_ROUTES`, and each tool's one-line description lives in `prompts/tools.md`. `test_assistant_tools`
+fails when a mutating route has no label or a labelled one doesn't accept `Idempotency-Key`. Excluded are
+the assistant's own routes and the proposal routes (so nothing approves itself), the offline hours command,
+routes that need a fresh sign-in, card entry, staff pay, invites and member removal, Google review replies
+and card-reader checkout.
+
+- **Reads** are either a concept's own role-checked, `scoped()` service query (clients, bookings and open
+  times, invoices, catalog, staff schedules, visit history, threads and messages) or a `GET` route such as
+  a report, called through the app as the person. Results leave out phone numbers, email addresses, home
+  addresses, pay, tokens and custom fields, and mark client-written text as the client's own words.
+- **Writes** only create a proposal. A person sees the exact recipient and text before anything runs.
+- **Loading:** eight core tools are always loaded (`read_clients`, `read_bookings`, `read_invoices`,
+  `find_tools`, `open_record`, `send_message`, `move_booking` and `remember`), and `find_tools(query)` adds
+  up to eight matching ones for the next round.
+
+Schemas use only the JSON Schema both Gemini and Claude accept (`type`, `description`, `properties`,
+`required`, `items` and `enum`), so limits such as a maximum length go in the description and are checked
+by the route, whose error goes back to the model. Names fit Vertex's rule of 64 characters of
+`[A-Za-z_][A-Za-z0-9_.-]`.
+
+### Memory
+
+A memory is a note the assistant reads at the start of every turn and cites when it uses one. A business
+memory is a `notes` row with `parent_type` `business`, synced to the whole team in `business_shared` and
+edited by owners and admins. A personal one has `parent_type` `user` and the person's ID, and syncs only
+to that person in the `user_self` stream. Both go through the notes routes (`services/notes.py`). A
+business holds at most 50 business memories and each person 20, of up to 300 characters; past a limit the
+route answers `memory_limit`, and a longer one `memory_too_long`. The model can't save a memory itself:
+`remember` makes a proposal, and a staff member's `remember` makes a personal memory. A deleted memory is
+deleted from the database, and removing a member deletes their personal memories in that business.
+
+### Wrap-up
+
+`POST /v1/assistant/wrap-up` takes a checked-in visit and the transcript of what the member said about it,
+dictated on the phone with `expo-speech-recognition`. Recognition is required to run on the device
+(`requiresOnDeviceRecognition`), so no audio goes to Apple or Google and only text reaches the server; a
+phone that can't transcribe on the device offers typing instead. Owners, admins and
+the visit's own staff can call it. The model reads the transcript into a note, the products used, when the
+next visit should be and whether to tell the client (`prompts/wrap_up.md`). Code matches each product to
+a catalog item and the next visit to an open time up to 14 days after the day asked for. The result is
+one proposal in a new conversation for that member, with a step per change: the note on the booking, an
+add-on per product, the next booking and a text to the client (`prompts/wrap_up_message.md`). It answers
+`visit_not_checked_in` before check-in, `forbidden` for another member's visit, `wrap_up_unknown_item`
+for a product it can't match to one catalog item, `wrap_up_no_open_time` and `wrap_up_empty`.
+
+### The model interface
+
+`integrations/llm.py` holds the provider-neutral interface and `integrations/gemini.py` implements it on
+Vertex AI with `google-genai`, the same split as `EmailSender` and `SmsSender`.
+
+```python
+class LanguageModel(Protocol):
+    def stream(self, request: Generation) -> AsyncIterator[Chunk]: ...
+    async def generate(self, request: Generation) -> Generated: ...
+```
+
+- A `Generation` names the tier (`fast` for playbooks, `chat`), the system text, the turns, the tools, an
+  optional output schema, a token limit, a thinking level and a deadline.
+- A turn's parts are text, tool calls and tool results, each with an opaque `provider` field. Gemini 3 and
+  later need their thought signatures sent back with the history, and the field keeps them without the
+  rest of the code knowing.
+- `Generated` and the final `Chunk` carry the stop reason and the usage: input, cached, thinking and output
+  tokens.
+- `get_language_model()` reads `ASSISTANT_PROVIDER` and the model for each tier, and returns `None` when no
+  provider is set.
+
+The adapter cleans schemas to the subset Vertex takes, retries 429 and 5xx answers twice with backoff
+within the deadline, and logs one usage line per call. Each call's cost, from `ASSISTANT_PRICES`, is added
+to the business's month in Redis (`RedisSpendStore`), and a call is refused with `assistant_limit` once the
+month's spend reaches the plan's limit. The chat and the playbooks share that limit. A call cut off by stop,
+the deadline or an error partway through returns no usage, so its cost is estimated from its length and
+counted. Switching providers is described in
+[operations](operations.md#switching-providers).
+
+The apps share everything else through app-core: `domain/proposals.ts` (the replica queries,
+`useProposals` and the review actions, each disabled offline) and `domain/assistant.ts` (`useChat`, which
+reads the event stream through the session's `authFetchFor` on both platforms, `useMemories`, `useWrapUp`
+and whether the assistant is available). Today's `attention` list merges playbook proposals in place of
+its own item for the same overdue invoice, dispute or unread thread. A change card in the chat is the
+shared `ChangeCard` component.
 
 ---
 

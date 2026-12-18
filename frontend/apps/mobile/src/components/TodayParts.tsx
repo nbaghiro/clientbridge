@@ -18,6 +18,7 @@ import {
     formatMoney,
     useBusinessZone,
     BUSINESS_CURRENCY,
+    useProposals,
 } from "@clientbridge/app-core";
 import { theme } from "@clientbridge/tokens/native";
 import {
@@ -47,9 +48,11 @@ import { apiBaseUrl } from "../lib/api";
 import { useViewer } from "../lib/auth";
 import { useOpenLink } from "../lib/links";
 import type { RootStackParamList } from "../navigation";
+import { PreparedHeader, SnoozedProposals, openProposal } from "./Proposals";
 
 const c = theme.colors;
 const t = strings.today;
+const TODAY_PROPOSALS = { kind: "today" } as const;
 
 export function TodayHeader({
     dateLabel,
@@ -466,39 +469,51 @@ export function AttentionList({
     empty: string;
 }) {
     const openLink = useOpenLink();
+    const prepared = useProposals(TODAY_PROPOSALS).open;
     return (
-        <Panel flush>
-            {items.length === 0 ? <Text style={styles.empty}>{empty}</Text> : null}
-            {items.map((a, i) => {
-                const sent = actions.sent.has(a.key);
-                return (
-                    <View key={a.key} style={i > 0 ? styles.divider : undefined}>
-                        <ListRow
-                            leading={<IconBadge icon={a.icon} intent={a.intent} size="sm" />}
-                            title={a.title}
-                            detail={a.detail}
-                            onPress={() => {
-                                if (a.act === "open") openLink(a.target, a.refId);
-                                else actions.send(a);
-                            }}
-                            meta={
-                                a.act === "open" ? (
-                                    <Icon name="chevron" size={16} color={c.muted} />
-                                ) : (
-                                    <Text style={[styles.metaAction, sent && { color: c.success }]}>
-                                        {sent
-                                            ? t.sent
-                                            : actions.busyKey === a.key
-                                              ? strings.common.busyEllipsis
-                                              : a.action}
-                                    </Text>
-                                )
-                            }
-                        />
-                    </View>
-                );
-            })}
-        </Panel>
+        <>
+            <PreparedHeader />
+            <Panel flush>
+                {items.length === 0 ? <Text style={styles.empty}>{empty}</Text> : null}
+                {items.map((a, i) => {
+                    const sent = actions.sent.has(a.key);
+                    const proposal = prepared.find((x) => x.id === a.proposalId);
+                    return (
+                        <View key={a.key} style={i > 0 ? styles.divider : undefined}>
+                            <ListRow
+                                leading={<IconBadge icon={a.icon} intent={a.intent} size="sm" />}
+                                title={a.title}
+                                detail={a.detail}
+                                onPress={() => {
+                                    if (proposal !== undefined) openProposal(proposal);
+                                    else if (a.act === "open") openLink(a.target, a.refId);
+                                    else actions.send(a);
+                                }}
+                                meta={
+                                    a.act === "open" ? (
+                                        <Icon name="chevron" size={16} color={c.muted} />
+                                    ) : (
+                                        <Text
+                                            style={[
+                                                styles.metaAction,
+                                                sent && { color: c.success },
+                                            ]}
+                                        >
+                                            {sent
+                                                ? t.sent
+                                                : actions.busyKey === a.key
+                                                  ? strings.common.busyEllipsis
+                                                  : a.action}
+                                        </Text>
+                                    )
+                                }
+                            />
+                        </View>
+                    );
+                })}
+            </Panel>
+            <SnoozedProposals />
+        </>
     );
 }
 

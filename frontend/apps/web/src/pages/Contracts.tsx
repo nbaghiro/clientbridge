@@ -3,6 +3,7 @@ import {
     type SignatureRequest,
     contractClauses,
     formatDate,
+    linkedSignature,
     parseTimestamp,
     signatureActivity,
     signatureBlock,
@@ -44,6 +45,7 @@ import { Loaded } from "../components/Loaded";
 import { SendToClientDialog } from "../components/SendToClient";
 import { config } from "../config";
 import { api } from "../lib/api";
+import { useLinkIntent } from "../lib/links";
 
 const s = strings.contracts;
 
@@ -61,12 +63,25 @@ export function Contracts() {
     const [sending, setSending] = useState(false);
     const active = library.contracts.find((x) => x.contract.id === picked) ?? null;
     const none = library.load.hasData && library.contracts.length === 0;
+    const [linked, setLinked] = useState<string | null>(null);
+    useLinkIntent({ onOpen: setLinked });
+    const signedCopy = linkedSignature(library.contracts, linked);
     const add = (): void => {
         setAdding(true);
     };
 
     return (
         <div>
+            {signedCopy !== null ? (
+                <SignedCopyDialog
+                    request={signedCopy.request}
+                    currentBody={signedCopy.body}
+                    issuer={library.issuer}
+                    onClose={() => {
+                        setLinked(null);
+                    }}
+                />
+            ) : null}
             {active !== null ? (
                 <Modal
                     variant="drawer"

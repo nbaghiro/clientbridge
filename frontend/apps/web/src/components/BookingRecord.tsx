@@ -3,8 +3,10 @@ import { DetailView, Empty, IconButton, Modal, Skeleton } from "@clientbridge/ui
 import { useState } from "react";
 
 import { api } from "../lib/api";
+import { AskAboutThis } from "./Assistant";
 import { RescheduleDialog } from "./BookingComposer";
 import { BookingActionBar, BookingBody, BookingHeading } from "./BookingPanel";
+import { RecordProposals } from "./Proposals";
 
 const s = strings.bookings;
 
@@ -56,7 +58,15 @@ export function BookingRecord({
                     <IconButton size="sm" icon="x" label={s.close} onPress={onClose} />
                 </div>
                 <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-4">
-                    {detail !== null ? <BookingBody detail={detail} narrow /> : pending}
+                    {detail !== null ? (
+                        <>
+                            <BookingBody detail={detail} narrow />
+                            <RecordProposals scope={{ kind: "booking", id }} />
+                            <AskAboutThis record={{ type: "booking", id }} />
+                        </>
+                    ) : (
+                        pending
+                    )}
                 </div>
                 {actions !== undefined ? (
                     <div className="border-t border-line px-5 py-3">{actions}</div>
@@ -91,7 +101,15 @@ export function BookingRecord({
                 onClose={onClose}
                 actions={actions}
             >
-                {detail !== null ? <BookingBody detail={detail} withStatus /> : pending}
+                {detail !== null ? (
+                    <>
+                        <BookingBody detail={detail} withStatus />
+                        <RecordProposals scope={{ kind: "booking", id }} />
+                        <AskAboutThis record={{ type: "booking", id }} />
+                    </>
+                ) : (
+                    pending
+                )}
             </DetailView>
             {reschedule}
         </Modal>

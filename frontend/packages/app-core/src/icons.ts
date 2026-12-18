@@ -89,7 +89,9 @@ export type IconName =
     | "pushpin"
     | "minus"
     | "car"
-    | "door";
+    | "door"
+    | "sparkle"
+    | "mic";
 
 export const SUBJECT_ICON: Record<SubjectKind, IconName> = {
     pet: "paw",
@@ -255,6 +257,11 @@ export const ICON_SPECS: Record<IconName, IconPrimitive[]> = {
     moon: [p("M20 13.5A8 8 0 1 1 10.5 4a6.5 6.5 0 0 0 9.5 9.5z")],
     pin: [p("M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"), o(12, 10, 2.5)],
     message: chat,
+    sparkle: [
+        p("M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"),
+        p("M19 15v4M17 17h4"),
+    ],
+    mic: [r(9, 2, 6, 12, 3), p("M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8")],
     card: [r(3, 5, 18, 14), p("M3 10h18M7 15h3")],
     chevronRight: [p("m9 18 6-6-6-6")],
     chevronUp: [p("m6 15 6-6 6 6")],

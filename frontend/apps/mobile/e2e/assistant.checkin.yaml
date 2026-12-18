@@ -1,0 +1,110 @@
+appId: ${APP_ID}
+name: NATIVE-AI-04 A staff member's visit offers no wrap-up until it is checked in, and another member's checked-in visit offers none on their phone while the route refuses them
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: member
+          ROLE: staff
+          NAME: "Pia Sorensen"
+          KEY: staff
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Quentin Abara"
+          KEY: ownClient
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Rosalind Teague"
+          KEY: otherClient
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: book
+          CLIENT: ${output.ownClient.id}
+          STAFF: ${output.staff.id}
+          WHEN: today
+          KEY: own
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: book
+          CLIENT: ${output.otherClient.id}
+          WHEN: today
+          KEY: other
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: check-in
+          PAYLOAD: ${output.other.id}
+
+# the route refuses the staff member a visit not yet checked in, and another member's visit
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: call
+          AS: staff
+          METHOD: POST
+          PATH: /v1/assistant/wrap-up
+          BODY: "${JSON.stringify({ booking_id: output.own.id, transcript: 'Trimmed the coat.' })}"
+- assertTrue: ${output.call.status === 409 && output.call.body.error === "visit_not_checked_in"}
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: call
+          AS: staff
+          METHOD: POST
+          PATH: /v1/assistant/wrap-up
+          BODY: "${JSON.stringify({ booking_id: output.other.id, transcript: 'Trimmed the coat.' })}"
+- assertTrue: ${output.call.status === 403 && output.call.body.error === "forbidden"}
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.staff.email}
+          PASSWORD: ${output.staff.password}
+          NAME: "Pia"
+- runFlow:
+      file: helpers/open-visit.yaml
+      env:
+          NAME: "Quentin Abara"
+          DAY: ${output.own.dayLabel}
+# the assistant is on for this phone, so only the missing check-in keeps wrap-up away
+- extendedWaitUntil:
+      visible: "Ask about this"
+      timeout: 60000
+- assertNotVisible: "Wrap up by voice"
+- takeScreenshot: checkin-before
+- runFlow: helpers/close-sheet.yaml
+# the owner's checked-in visit never reaches a staff member's phone
+- assertNotVisible: ".*Rosalind Teague.*"
+- takeScreenshot: checkin-schedule
+
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: check-in
+          PAYLOAD: ${output.own.id}
+- runFlow:
+      file: helpers/open-visit.yaml
+      env:
+          NAME: "Quentin Abara"
+          DAY: ${output.own.dayLabel}
+- extendedWaitUntil:
+      visible: "Wrap up by voice"
+      timeout: 60000
+- takeScreenshot: checkin-after
+- runFlow: helpers/close-sheet.yaml
+- runScript: helpers/assistant-state.js
+- assertTrue: ${output.state.conversations.length === 0 && output.state.proposals.length === 0}

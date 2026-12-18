@@ -18,6 +18,8 @@ from clientbridge.integrations.google_business import (
     get_google_secret_store,
 )
 from clientbridge.integrations.http import close_http_client, start_http_client
+from clientbridge.integrations.llm import get_language_model, get_spend_store
+from clientbridge.integrations.locks import get_locks
 from clientbridge.integrations.resend import get_email_sender
 from clientbridge.integrations.s3 import get_file_storage
 from clientbridge.integrations.stripe import close_stripe_client, get_payment_gateway
@@ -42,6 +44,8 @@ from clientbridge.services.payments import (
     run_retry_deferred_payments,
 )
 from clientbridge.services.plans import run_sync_plans, run_trial_reminders
+from clientbridge.services.playbooks import PLAYBOOKS_JOB, run_playbooks
+from clientbridge.services.proposals import run_prune_proposals
 from clientbridge.services.receipts import run_prune_receipts
 from clientbridge.services.reviews import run_google_operations, run_review_requests
 
@@ -151,6 +155,33 @@ async def prune_pending_files(ctx: Context) -> int:
         return await run_prune_pending_files(db, get_file_storage(), clock.now())
 
 
+async def prune_proposals(ctx: Context) -> int:
+    async with SessionLocal() as db:
+        return await run_prune_proposals(db, clock.now())
+
+
+async def prepare_playbooks(ctx: Context) -> int:
+    async with SessionLocal() as db:
+        return await run_playbooks(
+            db, get_language_model(), get_spend_store(), get_locks(), clock.now()
+        )
+
+
+async def prepare_playbooks_now(
+    ctx: Context, business_id: str | None, subject_id: str | None = None
+) -> int:
+    async with SessionLocal() as db:
+        return await run_playbooks(
+            db,
+            get_language_model(),
+            get_spend_store(),
+            get_locks(),
+            clock.now(),
+            business_id=business_id,
+            subject_id=subject_id,
+        )
+
+
 async def sync_plans(ctx: Context) -> int:
     async with SessionLocal() as db:
         return await run_sync_plans(db, get_payment_gateway(), clock.now())
@@ -172,6 +203,8 @@ async def startup(ctx: Context) -> None:
         confine_to_namespace(settings.run_namespace)
     start_http_client()
     configure_logging(settings.env)
+    # google-genai's first import blocks the loop, so it happens here rather than inside a job
+    get_language_model()
 
 
 async def shutdown(ctx: Context) -> None:
@@ -181,14 +214,19 @@ async def shutdown(ctx: Context) -> None:
 
 class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
+    # arq's one-second connect timeout stops the whole worker when a busy loop is a moment late
+    redis_settings.conn_timeout = 5
     timezone = UTC  # cron times are UTC whatever the host's zone
     on_startup = startup
     on_shutdown = shutdown
     job_timeout = 900
     # the liveness probe runs `arq --check`, which fails once this heartbeat is a minute late
     health_check_interval = 60
-    # a request enqueues send_deliveries for the notices it leaves; no result is kept
-    functions: ClassVar[list[object]] = [func(send_deliveries, name=DELIVERIES_JOB, keep_result=0)]
+    # requests enqueue these to start now rather than at the next tick; no result is kept
+    functions: ClassVar[list[object]] = [
+        func(send_deliveries, name=DELIVERIES_JOB, keep_result=0),
+        func(prepare_playbooks_now, name=PLAYBOOKS_JOB, keep_result=0),
+    ]
     cron_jobs: ClassVar[list[object]] = [
         cron(send_deliveries, second=15),
         cron(process_google_operations, second={5, 20, 35, 50}),
@@ -202,6 +240,8 @@ class WorkerSettings:
         cron(prune_devices, hour=3, minute=30),
         cron(prune_receipts, minute={10, 40}),
         cron(prune_pending_files, minute=20),
+        cron(prepare_playbooks, minute={3, 18, 33, 48}),
+        cron(prune_proposals, hour=4, minute=10),
         cron(reconcile_ledger, minute=45),
         cron(replay_missed_events, minute=27),
         cron(retry_deferred_payments, second=40),

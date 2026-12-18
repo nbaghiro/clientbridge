@@ -58,6 +58,8 @@ class Environment:
     migrate_retries: int
     # the nightly demo seed's size where the environment seeds the demo businesses
     demo: Workload | None
+    # whether the API and worker call Vertex AI for the assistant; production waits for the pilot
+    assistant: bool
     mobile: Mobile
 
     def host(self, host: Host) -> str:
@@ -107,6 +109,7 @@ def build(prod_domain: str, staging_domain: str) -> tuple[Environment, Environme
         redis=Workload(Size("50m", "128Mi"), spot=False),
         migrate_retries=0,
         demo=None,
+        assistant=False,
         mobile=Mobile(
             bundle_id="ca.clientbridge.app",
             name="Clientbridge",
@@ -133,6 +136,7 @@ def build(prod_domain: str, staging_domain: str) -> tuple[Environment, Environme
         migrate_retries=2,
         # the seed holds every business's graph (about 300 MB) and two writers of one each (200 MB)
         demo=Workload(Size("1", "2Gi"), spot=True),
+        assistant=True,
         # a separate app, so testers keep it beside the store one
         mobile=Mobile(
             bundle_id="ca.clientbridge.app.staging",
@@ -215,6 +219,7 @@ class Cloud:
     billing_account: str
     budget_amount: str
     budget_currency: str
+    assistant_budget_amount: str  # Vertex AI's own share of the month, in the same currency
     # the environments this project runs; production joins with one config change
     environments: tuple[Environment, ...]
     mail_records: dict[str, tuple[Record, ...]]  # by environment name
@@ -251,6 +256,7 @@ def load_cloud() -> Cloud:
         billing_account=config.require("billingAccount"),
         budget_amount=config.require("budgetAmount"),
         budget_currency=config.require("budgetCurrency"),
+        assistant_budget_amount=config.require("assistantBudgetAmount"),
         environments=envs,
         mail_records=mail_records(config.get_object("mailRecords") or {}, every, envs),
         signing_certs=signing_certs(config.get_object("androidSigningCerts") or {}, every, envs),

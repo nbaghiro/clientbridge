@@ -89,6 +89,12 @@ onFlowComplete:
       direction: DOWN
       timeout: 20000
 - takeScreenshot: addon-added
+# that scroll can carry the add-on's row, above the field, off the top of the sheet
+- scrollUntilVisible:
+      element: "Remove"
+      direction: UP
+      timeout: 20000
+      centerElement: true
 - tapOn: "Remove"
 - extendedWaitUntil:
       notVisible: ${"1 × " + output.addon}

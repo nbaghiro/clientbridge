@@ -376,17 +376,13 @@ class KmsGoogleSecretStore:
 
 class RedisGoogleFlowStore:
     async def _command(self, *args: str | int) -> str | None:
-        from redis.asyncio import Redis
         from redis.exceptions import RedisError
 
-        from clientbridge.core.config import get_settings
+        from clientbridge.core.shared_redis import shared_redis
 
         try:
-            async with Redis.from_url(
-                get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2
-            ) as redis:
-                result = await redis.execute_command(*args)
-                return result.decode() if isinstance(result, bytes) else None
+            result = await shared_redis().execute_command(*args)
+            return result.decode() if isinstance(result, bytes) else None
         except RedisError:
             raise GoogleBusinessError("Google authorization storage unavailable") from None
 

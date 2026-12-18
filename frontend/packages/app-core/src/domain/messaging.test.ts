@@ -593,7 +593,7 @@ it("marks a thread read again once the connection is back, but not after a refus
         .mockRejectedValueOnce(new TypeError("offline"))
         .mockRejectedValueOnce(Object.assign(new Error("gone"), { status: 404 }))
         .mockResolvedValue({});
-    const unread = { id: "th_1", unread_count: 1 };
+    const unread = { id: "th_1", unread_count: 1, last_message_at: "2026-10-13T16:00:00Z" };
     const { unmount } = renderHook(() => {
         useMarkThreadRead(apiWith(post), unread);
     });
@@ -605,6 +605,18 @@ it("marks a thread read again once the connection is back, but not after a refus
     ]);
     unmount();
     vi.useRealTimers();
+});
+
+it("marks a new text read when it syncs with an older one's read, leaving the count unchanged", () => {
+    const post = vi.fn().mockResolvedValue({});
+    const { rerender } = renderHook(
+        (thread: { id: string; unread_count: number; last_message_at: string }) => {
+            useMarkThreadRead(apiWith(post), thread);
+        },
+        { initialProps: { id: "th_1", unread_count: 1, last_message_at: "2026-10-13T16:00:00Z" } },
+    );
+    rerender({ id: "th_1", unread_count: 1, last_message_at: "2026-10-13T16:01:00Z" });
+    expect(post).toHaveBeenCalledTimes(2);
 });
 
 it("tells a stopped number and a missing one from texts that can go out", () => {

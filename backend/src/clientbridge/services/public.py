@@ -16,6 +16,7 @@ from clientbridge.core.ids import new_id
 from clientbridge.core.locale import currency_for
 from clientbridge.core.scoping import scoped
 from clientbridge.core.zones import zone
+from clientbridge.integrations.jobs import Jobs
 from clientbridge.integrations.s3 import FileStorage
 from clientbridge.integrations.stripe import PaymentGateway
 from clientbridge.models.billing import Estimate, Invoice, Line, Order
@@ -167,6 +168,7 @@ from clientbridge.services.payments import (
     resolve_tip,
 )
 from clientbridge.services.plans import assert_serving
+from clientbridge.services.playbooks import start_playbooks
 from clientbridge.services.programs import enrol, sessions_of, withdraw
 from clientbridge.services.resources import keep_resource, lost_race
 from clientbridge.services.returning import ReturningService
@@ -1179,7 +1181,9 @@ class PublicManageService:
             update={"deposit_paying": paying, "deposit_due": _deposit_due(booking) and not paying}
         )
 
-    async def message(self, token: str, data: ManageMessage, key: str) -> ManageMessageResult:
+    async def message(
+        self, token: str, data: ManageMessage, key: str, jobs: Jobs
+    ) -> ManageMessageResult:
         """Record the client's message in their thread and queue staff's alert, once per key."""
         booking, _, business = await self._resolve(token)
         client = (
@@ -1209,7 +1213,7 @@ class PublicManageService:
             ).on_inbound_message(self.db, message.id)
             return ManageMessageResult(id=message.id)
 
-        return await run_command(
+        result = await run_command(
             self.db,
             PublicPrincipal(business.id),
             action=f"booking.message.{booking.id}",
@@ -1218,6 +1222,14 @@ class PublicManageService:
             idempotency_key=key,
             request=data,
         )
+        thread_id = await self.db.scalar(
+            scoped(Message, business.id)
+            .with_only_columns(Message.thread_id)
+            .where(Message.id == result.id)
+        )
+        if thread_id is not None:
+            await start_playbooks(self.db, jobs, business.id, thread_id)
+        return result
 
     async def cancel(self, token: str, idempotency_key: str | None) -> ManageCancelResult:
         """Cancel the visit, or every day of a program enrolment, and queue the client's notice."""

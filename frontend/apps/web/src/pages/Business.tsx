@@ -32,6 +32,7 @@ import {
 } from "@clientbridge/ui";
 import { type CSSProperties, type ChangeEvent, useRef, useState } from "react";
 
+import { AssistantSettingsPanel } from "../components/Assistant";
 import { config } from "../config";
 import { api, apiBaseUrl } from "../lib/api";
 import { useLeaveGuard } from "../lib/links";
@@ -52,6 +53,9 @@ export function Business() {
             />
             <ProfilePanel form={form} />
             <BrandPanel brand={brand} />
+            <div id="assistant" className="scroll-mt-6">
+                <AssistantSettingsPanel />
+            </div>
         </div>
     );
 }

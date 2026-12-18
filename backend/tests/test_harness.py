@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import IO, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -43,6 +44,7 @@ from e2e import runner as functional
 from e2e import shards as sharding
 from e2e import stack as run_stack
 from e2e import stripe as stripe_lane
+from e2e.model import PROJECT as MODEL_PROJECT
 from e2e.namespace import Renamer
 from e2e.results import (
     BROWSER_CASES,
@@ -86,6 +88,8 @@ from clientbridge.core.cors import SplitCors
 from clientbridge.core.deployment import SESSION_COOKIE, public_urls
 from clientbridge.core.ids import new_id
 from clientbridge.core.logs import JsonFormatter, configure_logging
+from clientbridge.integrations.gemini import GeminiModel
+from clientbridge.integrations.llm import Generation, Text, Turn
 from clientbridge.integrations.resend import Email
 from clientbridge.integrations.stripe import get_payment_gateway
 from clientbridge.main import app
@@ -329,6 +333,18 @@ def test_only_dev_points_stripe_elsewhere(
         EnvSettings()
     dev = EnvSettings(env="dev", stripe_secret_key="sk_test_x", stripe_api_base="http://lane")
     assert dev.stripe_api_base == "http://lane"
+
+
+@pytest.mark.parametrize("env", ["staging", "prod"])
+def test_only_dev_points_the_assistant_elsewhere(
+    monkeypatch: pytest.MonkeyPatch, env: Environment
+) -> None:
+    _deploy(monkeypatch, env, "clientbridge.ca" if env == "prod" else "staging.clientbridge.ca")
+    monkeypatch.setenv("ASSISTANT_API_BASE", "http://127.0.0.1:9999")
+    with pytest.raises(ValidationError, match="ASSISTANT_API_BASE"):
+        EnvSettings()
+    monkeypatch.delenv("ASSISTANT_API_BASE")
+    assert EnvSettings().assistant_api_base == ""
 
 
 def test_an_explicit_url_must_agree_with_the_base_domain(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -575,6 +591,38 @@ def test_functional_stack_signs_callbacks_with_its_own_secrets_and_sends_to_no_p
     assert first.env["RESEND_API_KEY"] == ""
 
 
+async def test_functional_stack_points_the_assistant_only_at_its_own_stand_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv(
+        "ASSISTANT_API_BASE", "https://northamerica-northeast1-aiplatform.googleapis.com"
+    )
+    monkeypatch.setenv("ASSISTANT_PROJECT", "must-not-reach-the-child")
+    stack = run_stack.Stack(tmp_path / "a", tier.Lease(0, "0001"))
+    assert stack.env["ASSISTANT_PROVIDER"] == ""
+    assert stack.env["ASSISTANT_API_BASE"] == ""
+    with ExitStack() as processes:
+        stack.use_model(processes)
+        assert stack.env["ASSISTANT_PROVIDER"] == "gemini"
+        assert stack.env["ASSISTANT_PROJECT"] == MODEL_PROJECT
+        assert stack.env["E2E_MODEL_FAULTS"] == str(tmp_path / "a" / "model" / "faults")
+        for name, value in stack.env.items():
+            monkeypatch.setenv(name, value)
+        settings = EnvSettings()
+        assert urlsplit(settings.assistant_api_base).hostname == "127.0.0.1"
+        model = GeminiModel(
+            project=settings.assistant_project,
+            location=settings.assistant_location,
+            models=settings.assistant_models,
+            api_base=settings.assistant_api_base,
+        )
+        turn = Turn(role="user", parts=(Text("Hello"),))
+        answered = await model.generate(Generation(tier="fast", system="", turns=(turn,)))
+        assert answered.text == "Here is my answer to: Hello"
+        logged = (tmp_path / "a" / "model" / "requests.log").read_text().splitlines()
+        assert [json.loads(line)["status"] for line in logged] == [200]
+
+
 @pytest.mark.parametrize(
     "failure", ["missing", "empty", "skipped", "retry", "expected_failure", "global_error"]
 )
@@ -812,10 +860,11 @@ def test_every_case_in_a_lanes_files_is_registered_for_that_lane() -> None:
 
 
 def test_every_mobile_flow_name_is_a_valid_artifact_path() -> None:
-    # Maestro names a debug folder after each flow, and upload-artifact refuses these characters
+    # each flow names a debug folder, so it fits a file name and upload-artifact's characters
     flows = (functional.ROOT / "frontend" / "apps" / "mobile" / "e2e").rglob("*.yaml")
     names = [re.findall(r"^name: (.*)$", path.read_text(), re.MULTILINE) for path in flows]
     assert not [name for found in names for name in found if set(name) & set('":<>|*?')]
+    assert not [name for found in names for name in found if len(name.encode()) > 255]
 
 
 def test_every_sync_case_is_written_once_and_each_project_is_configured() -> None:
@@ -2630,6 +2679,11 @@ def test_a_run_leases_a_distinct_pair_for_each_real_stripe_job() -> None:
         ("backend/src/clientbridge/services/ledger.py", True),
         ("backend/src/clientbridge/services/plans.py", True),
         ("backend/e2e/merchant.py", True),
+        ("backend/src/clientbridge/services/playbooks.py", True),
+        ("backend/src/clientbridge/services/proposals.py", True),
+        ("backend/src/clientbridge/services/assistant.py", True),
+        ("backend/e2e/model.py", True),
+        ("backend/e2e/model_scenarios.json", True),
         (".github/workflows/e2e-stripe.yml", True),
         ("frontend/apps/mobile/src/screens/Today.tsx", False),
         ("backend/src/clientbridge/services/messaging.py", False),

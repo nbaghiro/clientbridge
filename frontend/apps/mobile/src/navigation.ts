@@ -1,6 +1,7 @@
 import type {
     InboxSegmentKey,
     PaymentsTabKey,
+    RecordLink,
     SalesView,
     SubjectKind,
 } from "@clientbridge/app-core";
@@ -31,6 +32,7 @@ export type RootStackParamList = {
           }
         | undefined;
     Search: undefined;
+    Assistant: { question?: string; record?: RecordLink } | undefined;
     Notifications: undefined;
     Setup: undefined;
     Business: undefined;

@@ -19,6 +19,9 @@ class MeOut(BaseModel):
     name: str | None
     email_verified: bool
     second_factor: bool
+    assistant_businesses: list[str] = Field(
+        description="the person's businesses where the assistant is offered"
+    )
 
 
 class DevVerificationIn(BaseModel):

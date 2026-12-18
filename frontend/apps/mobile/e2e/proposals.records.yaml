@@ -1,0 +1,79 @@
+appId: ${APP_ID}
+name: NATIVE-AI-07 A client's record lists the reply prepared for them and opens its review; once approved there, the record says who approved it and when
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: texting-number
+          PAYLOAD: ${output.ai.business}
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Jonah Abernathy"
+          KEY: client
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${"--to " + output.ai.business + " " + output.client.phone + " Could you fit us in next week?"}
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          PREPARE: "1"
+          UNTIL: "output.state.proposals.filter(p => p.status === 'open' && p.client_id === output.client.id).length === 1"
+- evalScript: ${output.reply = output.state.proposals.filter(p => p.client_id === output.client.id)[0]}
+- evalScript: ${output.text = output.draft(output.reply)}
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- tapOn: "Clients"
+- extendedWaitUntil:
+      visible: ".*Jonah Abernathy.*"
+      timeout: 60000
+- tapOn: ".*Jonah Abernathy.*"
+- extendedWaitUntil:
+      visible: "1 change prepared"
+      timeout: 60000
+- assertVisible: ".*Reply prepared for Jonah Abernathy.*"
+- takeScreenshot: record-prepared
+- tapOn: ".*Reply prepared for Jonah Abernathy.*"
+- extendedWaitUntil:
+      visible: "Prepared by the assistant"
+      timeout: 30000
+- assertVisible: ${output.pattern(output.text)}
+- tapOn: "Approve"
+- extendedWaitUntil:
+      notVisible: "Prepared by the assistant"
+      timeout: 60000
+# the sheet closes over the record, which now names who approved the reply
+- extendedWaitUntil:
+      visible: "Reply prepared for Jonah Abernathy: Approved by Quill Harlow on .+"
+      timeout: 60000
+- assertNotVisible: "1 change prepared"
+- takeScreenshot: record-approved
+
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => p.id === output.reply.id && p.status === 'approved').length === 1"
+- assertTrue: ${output.state.proposals.filter(p => p.id === output.reply.id)[0].decided_by === output.ai.owner.userId}
+- assertTrue: ${output.state.messages.filter(m => m.client_id === output.client.id && m.direction === "out" && m.body === output.text).length === 1}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.client.phone}
+          WORDS: ${output.words(output.text)}
+- assertTrue: ${output.texts === 1}

@@ -46,6 +46,7 @@ from clientbridge.integrations.stripe import (
     STRIPE_API_VERSION,
     ChargeFees,
     ConnectComponent,
+    DisputeEvidence,
     GatewayEvent,
     MissedEvent,
     PaymentGateway,
@@ -81,6 +82,7 @@ from clientbridge.schemas.payments import (
     ConnectSessionOut,
     ConnectStatus,
     DetachResult,
+    DisputeEvidenceOut,
     InvoicePaymentIn,
     InvoicePaymentOut,
     PaymentCancelOut,
@@ -124,6 +126,7 @@ from clientbridge.services.inventory import assert_parent_stock, sync_parent_sto
 from clientbridge.services.ledger import BUSINESS_CURRENCY
 from clientbridge.services.lines import allocate, apply_totals, worker_shares
 from clientbridge.services.notifications import Notifier, Outcome, queued_notifier
+from clientbridge.services.proposals import approving, expire_for
 from clientbridge.services.tax import tax_for_amount, tax_within
 
 _log = logging.getLogger(__name__)
@@ -418,6 +421,7 @@ class PaymentService:
             await self.db.flush()
             await ledger.post_payment(self.db, payment)
             await _sync_parent(self.db, payment, self.gateway)
+            await expire_for(self.db, self.biz, "invoice", invoice.id)
             cmd.record("payment.record", entity_type="payment", entity_id=payment.id)
             if data.send_receipt:
                 await queued_notifier(
@@ -470,6 +474,7 @@ class PaymentService:
                 payment_method=pm_ref,
                 idempotency_key=idempotency_key,
             )
+            await expire_for(self.db, self.biz, "invoice", invoice.id)
             cmd.record("payment.intent", entity_type="payment", entity_id=payment.id)
             if data.send_receipt and payment.status == "succeeded":
                 await queued_notifier(
@@ -850,6 +855,65 @@ class PaymentService:
             response_model=PaymentCancelOut,
             idempotency_key=idempotency_key,
             request={"payment_id": payment_id},
+        )
+
+    async def submit_dispute_evidence(
+        self, payment_id: str, body: str, idempotency_key: str
+    ) -> DisputeEvidenceOut:
+        """Send the business's account of a disputed payment to the bank, once, before it's due."""
+        self._assert_admin()
+        business = await self._business()
+        payment = await self._payment(payment_id)
+        account_id = business.stripe_account_id
+
+        async def run(cmd: Command) -> DisputeEvidenceOut:
+            await self.db.execute(
+                scoped(Payment, self.biz)
+                .where(Payment.id == payment.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if not _awaits_evidence(payment) or account_id is None or payment.provider_ref is None:
+                raise Conflict(
+                    "this payment has no dispute waiting on evidence", code="dispute_closed"
+                )
+            if payment.dispute_respond_by is None or payment.dispute_respond_by <= clock.now():
+                raise Conflict("the dispute's evidence was due already", code="dispute_past_due")
+            name = await self.db.scalar(
+                scoped(Client, self.biz)
+                .with_only_columns(Client.name)
+                .where(Client.id == payment.client_id)
+            )
+            await self.gateway.submit_dispute_evidence(
+                account_id,
+                payment_intent_id=payment.provider_ref,
+                evidence=DisputeEvidence(body, name),
+                idempotency_key=f"dispute_evidence_{payment.id}_{hash_token(idempotency_key)}",
+            )
+            # the dispute's webhook confirms this; until then the case no longer asks for a reply
+            if payment.dispute_status is None:
+                payment.dispute_respond_by = None
+            else:
+                payment.dispute_status = "under_review"
+            await expire_for(
+                self.db, self.biz, "payment", payment.id, keep=approving(idempotency_key)
+            )
+            await self.db.flush()
+            cmd.record("payment.dispute_evidence", entity_type="payment", entity_id=payment.id)
+            return DisputeEvidenceOut(
+                id=payment.id,
+                dispute_status=payment.dispute_status,
+                dispute_respond_by=payment.dispute_respond_by,
+            )
+
+        return await run_command(
+            self.db,
+            self.principal,
+            action="payment.dispute_evidence",
+            run=run,
+            response_model=DisputeEvidenceOut,
+            idempotency_key=idempotency_key,
+            request={"payment_id": payment_id, "body": body},
         )
 
     async def refund_preview(self, payment_id: str, amount_cents: int | None) -> RefundPreview:
@@ -2106,9 +2170,11 @@ async def process_stripe_event(
     gateway: PaymentGateway,
     payload: bytes,
     signature: str,
-) -> None:
+) -> GatewayEvent:
     """Verify, dedupe and apply a Stripe webhook, queueing its client notice in the same commit."""
-    await apply_stripe_event(db, gateway, gateway.verify_webhook(payload, signature))
+    event = gateway.verify_webhook(payload, signature)
+    await apply_stripe_event(db, gateway, event)
+    return event
 
 
 async def apply_stripe_event(
@@ -2632,6 +2698,13 @@ async def purchase_disputed(db: AsyncSession, business_id: str, payment_id: str 
     return status in ("needs_response", "under_review")
 
 
+def _awaits_evidence(payment: Payment) -> bool:
+    """An open dispute, or an inquiry the bank asked about, that the business hasn't answered."""
+    if payment.dispute_status is None:
+        return payment.dispute_respond_by is not None
+    return payment.dispute_status == "needs_response"
+
+
 def _dispute_block(payment: Payment) -> RefundBlock | None:
     if payment.dispute_status == "lost":
         return "dispute_lost"
@@ -2649,6 +2722,7 @@ async def _close_dispute(
     payment = await _disputed_payment(db, data, account)
     if payment is None:
         return
+    await expire_for(db, payment.business_id, "payment", payment.id)
     if _inquiry(data):
         if payment.dispute_status is None:  # a closed inquiry no longer waits on the business
             payment.dispute_respond_by = None
@@ -2739,8 +2813,13 @@ async def _refresh_account(
     await db.flush()
 
 
+async def disputed_payment(db: AsyncSession, event: GatewayEvent) -> Payment | None:
+    """The payment a dispute event is about, read without a lock once the event is applied."""
+    return await _disputed_payment(db, event.data, event.account, lock=False)
+
+
 async def _disputed_payment(
-    db: AsyncSession, data: dict[str, object], account: str | None = None
+    db: AsyncSession, data: dict[str, object], account: str | None = None, *, lock: bool = True
 ) -> Payment | None:
     intent = data.get("payment_intent")
     if not isinstance(intent, str):
@@ -2748,14 +2827,10 @@ async def _disputed_payment(
     owner = await _business_for_account(db, account)
     if account is not None and owner is None:
         return None
-    return (
-        await db.execute(
-            _stripe_payments(owner)
-            .where(Payment.provider_ref == intent, Payment.kind != "refund")
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    stmt = _stripe_payments(owner).where(Payment.provider_ref == intent, Payment.kind != "refund")
+    if lock:
+        stmt = stmt.with_for_update()
+    return (await db.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
 
 
 async def _dispatch(
@@ -2920,8 +2995,10 @@ async def _settle_payment(
         return None
 
     await _sync_parent(db, payment, gateway)
+    if payment.invoice_id is not None:
+        await expire_for(db, payment.business_id, "invoice", payment.invoice_id)
     if payment.booking_id is not None and payment.kind == "deposit":
-        await _settle_booking_deposit(db, gateway, payment.booking_id)
+        await _settle_booking_deposit(db, gateway, payment.business_id, payment.booking_id)
     gift_card_id = await _settle_entitlement(db, payment)
     return _Settled(payment.id, gift_card_id)
 
@@ -3073,13 +3150,14 @@ async def _settle_entitlement(db: AsyncSession, payment: Payment) -> str | None:
 
 
 async def _settle_booking_deposit(
-    db: AsyncSession, gateway: PaymentGateway, booking_id: str
+    db: AsyncSession, gateway: PaymentGateway, business_id: str, booking_id: str
 ) -> None:
     from clientbridge.services import bookings  # deferred: booking imports this module
 
     invoice_id = await bookings.settle_deposit(db, gateway, booking_id)
     if invoice_id is not None:
         await sync_invoice(db, invoice_id, gateway)
+        await expire_for(db, business_id, "invoice", invoice_id)
 
 
 async def _reverse_booking_deposit(db: AsyncSession, booking_id: str, key: str) -> list[str]:

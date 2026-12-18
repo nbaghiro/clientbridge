@@ -39,6 +39,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { SuggestedReply } from "../components/Proposals";
 import { ContextPanel, ThreadDetails } from "../components/ThreadDetails";
 import { Loaded } from "../components/Loaded";
 import { useWide } from "../components/ScheduleGrid";
@@ -54,7 +55,8 @@ import { FILL } from "../lib/layout";
 const s = strings.messaging;
 
 export function Inbox() {
-    const segments = visibleInboxSegments(useRole());
+    const role = useRole();
+    const segments = visibleInboxSegments(role);
     const [params, setParams] = useSearchParams();
     const segment: InboxSegmentKey =
         segments.find((x) => x.key === params.get("segment"))?.key ?? "messages";
@@ -78,7 +80,8 @@ export function Inbox() {
                 ) : null}
             </PageHeader>
             <div className="mt-6">
-                {segment === "messages" || area === undefined ? (
+                {/* until the role loads, a managers' segment looks hidden and Messages would take its link */}
+                {role === null ? null : segment === "messages" || area === undefined ? (
                     <Messages inbox={inbox} picked={open} onPick={setPicked} wide={wide} />
                 ) : segment === "reviews" ? (
                     <Reviews />
@@ -306,6 +309,9 @@ function Conversation({
                 <NewThread clientId={clientId} sent={sent} blocked={composer.smsBlocked} />
             ) : (
                 <Thread thread={thread} details={details} onDetails={onDetails} wide={wide} />
+            )}
+            {thread === null || composer.smsBlocked ? null : (
+                <SuggestedReply threadId={thread.id} onUse={composer.setBody} />
             )}
             <Composer composer={composer} />
         </section>

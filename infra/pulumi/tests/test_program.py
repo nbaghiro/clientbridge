@@ -4,7 +4,7 @@ import asyncio
 import json
 import runpy
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pulumi
@@ -832,6 +832,15 @@ def test_the_budget_is_created_with_a_quota_project() -> None:
         run("cloud", config, Fakes())
 
 
+def test_vertex_ai_has_its_own_budget_beside_the_project_one(cloud: Built) -> None:
+    budgets = {each.name: each for each in of_type(cloud, "gcp:billing/budget:Budget")}
+    assert set(budgets) == {"monthly", "assistant"}
+    vertex = budgets["assistant"].inputs
+    assert dig(vertex, "amount", "specifiedAmount") == {"currencyCode": "CAD", "units": "150"}
+    assert dig(vertex, "budgetFilter", "services") == ["services/C7E2-9256-1C43"]
+    assert dig(budgets["monthly"].inputs, "budgetFilter", "services") is None
+
+
 def records(cloud: Built) -> dict[tuple[str, str], list[str]]:
     return {
         (str(dig(each.inputs, "name")), str(dig(each.inputs, "type"))): [
@@ -960,6 +969,25 @@ def test_a_rejected_webhook_raises_an_alert(cloud: Built) -> None:
     assert f'jsonPayload.logger="{logged_from("webhook rejected")}"' in query
     assert 'jsonPayload.message=~"^webhook rejected"' in query
     assert "severity>=ERROR" in query
+
+
+def test_a_failed_assistant_model_call_or_error_raises_an_alert(cloud: Built) -> None:
+    source = PROGRAM.parents[1] / "backend" / "src" / "clientbridge"
+    models = log_alert(cloud, "assistant-model-failures")
+    errors = log_alert(cloud, "assistant-errors")
+    for container in ("api", "worker"):
+        assert f'resource.labels.container_name="{container}"' in models
+        assert f'resource.labels.container_name="{container}"' in errors
+    for message, path in (
+        ("assistant model call failed", "integrations/gemini.py"),
+        ("playbook model call failed", "services/playbooks.py"),
+    ):
+        assert f'"{message}"' in (source / path).read_text()
+        assert f'jsonPayload.message="{message}"' in models
+    for name in ("assistant", "playbooks", "proposals"):
+        assert (source / "services" / f"{name}.py").exists()
+        assert f'jsonPayload.logger="clientbridge.services.{name}"' in errors
+    assert "severity>=ERROR" in errors
 
 
 def test_the_registry_never_deletes_a_deployed_image(cloud: Built) -> None:
@@ -1683,3 +1711,73 @@ def test_the_stripe_sandbox_keys_are_only_ever_committed_encrypted() -> None:
     for name in environments.STRIPE_SANDBOX_SECRETS:
         value = stack.get(f"clientbridge:{name}")
         assert value is None or set(value) == {"secure"}, name
+
+
+def test_vertex_is_enabled_and_keeps_its_prompt_cache_in_memory_only(cloud: Built) -> None:
+    (api,) = [
+        each
+        for each in of_type(cloud, "gcp:projects/service:Service")
+        if dig(each.inputs, "service") == "aiplatform.googleapis.com"
+    ]
+    (cache,) = of_type(cloud, "command:local:Command")
+    assert api.urn in cache.dependencies
+    script = str(dig(cache.inputs, "create"))
+    assert dig(cache.inputs, "update") == script
+    assert dig(cache.inputs, "environment") == {"PROJECT": "clientbridge-platform"}
+    assert '"retentionType": "EPHEMERAL"' in script
+    assert "northamerica-northeast1-aiplatform.googleapis.com" in script
+
+
+def test_only_the_api_and_worker_may_call_vertex(cloud: Built) -> None:
+    members = {
+        str(dig(each.inputs, "member"))
+        for each in of_type(cloud, "gcp:projects/iAMMember:IAMMember")
+        if dig(each.inputs, "role") == "roles/aiplatform.user"
+    }
+    assert members == {
+        f"serviceAccount:cb-{env}-{workload}@project.iam.gserviceaccount.com"
+        for env in DOMAINS
+        for workload in ("api", "worker")
+    }
+
+
+def test_the_api_answers_for_as_long_as_a_chat_turn_streams(stacks: dict[str, Built]) -> None:
+    for built in stacks.values():
+        policy = named(built, "kubernetes:networking.gke.io/v1:GCPBackendPolicy", "api")
+        assert dig(policy.inputs, "spec", "default", "timeoutSec") == 90
+        assert dig(policy.inputs, "spec", "targetRef", "name") == "api"
+
+
+def test_only_staging_turns_the_assistant_on(stacks: dict[str, Built]) -> None:
+    for env, built in stacks.items():
+        for name in ("api", "worker"):
+            (container,) = containers(named(built, "kubernetes:apps/v1:Deployment", name))
+            variables = env_vars(container)
+            assert variables["ASSISTANT_LOCATION"] == "northamerica-northeast1"
+            assert variables["ASSISTANT_PROJECT"] == "project"
+            assert variables.get("ASSISTANT_PROVIDER") == ("gemini" if env == "staging" else None)
+            # the e2e stand-in's base URL is refused outside a test lane, so no stack sets it
+            assert "ASSISTANT_API_BASE" not in variables
+            assert variables.get("ASSISTANT_PILOT_BUSINESSES") == ("" if env == "staging" else None)
+
+
+def test_the_stack_offers_the_assistant_to_its_pilot_list(cloud: Built) -> None:
+    pilot = {"clientbridge:assistantPilotBusinesses": json.dumps(["biz_a", "biz_b"])}
+    built = build_environment("staging", cloud, extra=pilot)
+    for name in ("api", "worker"):
+        (container,) = containers(named(built, "kubernetes:apps/v1:Deployment", name))
+        assert env_vars(container)["ASSISTANT_PILOT_BUSINESSES"] == "biz_a,biz_b"
+
+
+def test_production_keeps_an_empty_pilot_list_and_cant_turn_on_with_it() -> None:
+    stack = yaml.safe_load((PROGRAM / "Pulumi.prod.yaml").read_text())["config"]
+    assert stack["clientbridge:assistantPilotBusinesses"] == []
+    prod, _ = environments.build("clientbridge.ca", "staging.clientbridge.ca")
+    pulumi.runtime.set_all_config({"clientbridge:assistantPilotBusinesses": "[]"})
+    with pytest.raises(ValueError, match="assistantPilotBusinesses"):
+        settings.assistant_env(replace(prod, assistant=True))
+    pulumi.runtime.set_all_config({"clientbridge:assistantPilotBusinesses": '["biz_a"]'})
+    assert settings.assistant_env(replace(prod, assistant=True)) == {
+        "ASSISTANT_PROVIDER": "gemini",
+        "ASSISTANT_PILOT_BUSINESSES": "biz_a",
+    }

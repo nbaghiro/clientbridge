@@ -72,6 +72,7 @@ class BusinessOut(Mirror):
     filing_frequency: FilingFrequency
     setup_dismissed_at: datetime | None
     review_requests_enabled: bool
+    assistant_enabled: bool
     unit: str | None
     street_number: str | None
     street_name: str | None
@@ -178,6 +179,10 @@ class BusinessSettingsUpdate(Mirror):
     )
     review_requests_enabled: bool | None = Field(
         default=None, description="Ask clients for a review the morning after a completed visit"
+    )
+    assistant_enabled: bool | None = Field(
+        default=None,
+        description="Let the assistant read the business's records to prepare work; owners only",
     )
     province: ProvinceCode | None = Field(
         default=None,

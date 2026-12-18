@@ -4,13 +4,21 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core.ids import new_id
 from clientbridge.models.catalog import Item
+from clientbridge.models.clients import Note
 from clientbridge.models.scheduling import Booking, Slot
-from tests.conftest import STAFF_USER, Factory, FakeIdentityProvider, session_token
+from tests.conftest import (
+    BIZ,
+    OWNER_USER,
+    STAFF_USER,
+    Factory,
+    FakeIdentityProvider,
+    session_token,
+)
 
 
 async def _note(api: httpx.AsyncClient, body: str = "x") -> str:
@@ -215,3 +223,90 @@ async def test_requires_auth_401(unauth: httpx.AsyncClient, method: str, path: s
     body = {"parent_type": "client", "parent_id": "cl_grace", "body": "x"}
     res = await unauth.request(method, path, json=None if method == "DELETE" else body)
     assert res.status_code == 401
+
+
+async def _memory(
+    api: httpx.AsyncClient,
+    parent_type: str,
+    parent_id: str,
+    body: str = "We don't book on Sundays",
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
+    return await api.post(
+        "/v1/notes",
+        json={"parent_type": parent_type, "parent_id": parent_id, "body": body},
+        headers=headers,
+    )
+
+
+async def _staff(db: AsyncSession, identities: FakeIdentityProvider) -> dict[str, str]:
+    return {"X-Session-Token": await session_token(identities, db, STAFF_USER)}
+
+
+async def test_owners_keep_business_memories_and_staff_only_read_them(
+    as_owner: httpx.AsyncClient, db: AsyncSession, identities: FakeIdentityProvider
+) -> None:
+    staff = await _staff(db, identities)
+    res = await _memory(as_owner, "business", BIZ)
+    assert res.status_code == 201, res.text
+    memory = res.json()
+    assert (memory["parent_type"], memory["parent_id"]) == ("business", BIZ)
+
+    refused = await _memory(as_owner, "business", BIZ, headers=staff)
+    assert refused.status_code == 403
+    edit = await as_owner.patch(f"/v1/notes/{memory['id']}", json={"body": "x"}, headers=staff)
+    assert edit.status_code == 403
+    assert (await as_owner.delete(f"/v1/notes/{memory['id']}", headers=staff)).status_code == 403
+    assert (await _memory(as_owner, "business", "bz_other")).status_code == 404
+
+
+async def test_a_personal_memory_is_only_its_persons(
+    as_owner: httpx.AsyncClient, db: AsyncSession, identities: FakeIdentityProvider
+) -> None:
+    staff = await _staff(db, identities)
+    res = await _memory(as_owner, "user", STAFF_USER, "Keep my replies short", headers=staff)
+    assert res.status_code == 201, res.text
+    mine = res.json()["id"]
+
+    assert (await _memory(as_owner, "user", STAFF_USER)).status_code == 404
+    assert (await _memory(as_owner, "user", OWNER_USER, headers=staff)).status_code == 404
+    # not even an owner edits or deletes someone else's personal memory
+    assert (await as_owner.patch(f"/v1/notes/{mine}", json={"body": "x"})).status_code == 404
+    assert (await as_owner.delete(f"/v1/notes/{mine}")).status_code == 404
+    edited = await as_owner.patch(f"/v1/notes/{mine}", json={"body": "Short"}, headers=staff)
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["body"] == "Short"
+
+
+async def test_memories_have_a_length_and_a_count_limit(
+    as_owner: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    long = await _memory(as_owner, "business", BIZ, "x" * 301)
+    assert long.status_code == 422
+    assert long.json()["error"] == "memory_too_long"
+    assert (await _memory(as_owner, "business", BIZ, "x" * 300)).status_code == 201
+
+    for n in range(49):
+        assert (await _memory(as_owner, "business", BIZ, f"memory {n}")).status_code == 201
+    over = await _memory(as_owner, "business", BIZ, "one too many")
+    assert over.status_code == 409
+    assert over.json()["error"] == "memory_limit"
+
+    for n in range(20):
+        assert (await _memory(as_owner, "user", OWNER_USER, f"mine {n}")).status_code == 201
+    over = await _memory(as_owner, "user", OWNER_USER, "one too many")
+    assert over.json()["error"] == "memory_limit"
+
+    first = await db.scalar(
+        select(Note.id).where(Note.parent_type == "user").order_by(Note.created_at, Note.id)
+    )
+    stretched = await as_owner.patch(f"/v1/notes/{first}", json={"body": "y" * 301})
+    assert stretched.json()["error"] == "memory_too_long"
+
+
+async def test_a_deleted_memory_is_gone_from_the_database(
+    as_owner: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    memory = (await _memory(as_owner, "business", BIZ)).json()["id"]
+    assert (await as_owner.delete(f"/v1/notes/{memory}")).status_code == 204
+    assert await db.scalar(select(Note).where(Note.id == memory)) is None

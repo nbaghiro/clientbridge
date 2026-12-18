@@ -61,3 +61,5 @@ export * from "./domain/publicLanding";
 export * from "./domain/publicReturning";
 export { activeLocale, setPseudoLocale } from "./locale";
 export * from "./domain/previews";
+export * from "./domain/proposals";
+export * from "./domain/assistant";

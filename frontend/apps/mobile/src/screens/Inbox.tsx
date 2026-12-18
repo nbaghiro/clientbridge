@@ -44,6 +44,7 @@ import { FlatList, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { KeyboardRoom } from "../components/KeyboardRoom";
 import { Loaded } from "../components/Loaded";
+import { SuggestedReply, useSuggestedReply } from "../components/Proposals";
 import { SplitView } from "../components/SplitView";
 import { api } from "../lib/api";
 import { useRole } from "../lib/auth";
@@ -84,7 +85,15 @@ export function InboxScreen() {
             ) : current === "forms" ? (
                 <Forms />
             ) : current === "contracts" ? (
-                <Contracts />
+                <Contracts
+                    linked={
+                        params?.segment === "contracts" &&
+                        params.open !== undefined &&
+                        params.request !== undefined
+                            ? { id: params.open, request: params.request }
+                            : undefined
+                    }
+                />
             ) : (
                 <Messages inbox={inbox} />
             )}
@@ -285,8 +294,10 @@ function ThreadView({
     const composer = useThreadComposer(api, thread.client_id, drafts);
     useMarkThreadRead(api, thread);
     const scroll = useRef<ScrollView>(null);
-    const newest = conversation.days.at(-1)?.items.at(-1)?.id;
-    const scrolledTo = useRef<string | undefined>(undefined);
+    const suggestion = useSuggestedReply(thread.id);
+    const shownSuggestion = composer.smsBlocked ? undefined : suggestion;
+    const newest = `${conversation.days.at(-1)?.items.at(-1)?.id ?? ""}:${shownSuggestion?.id ?? ""}`;
+    const scrolledTo = useRef<string | null>(null);
     const atEnd = useRef(true);
     return (
         <KeyboardRoom>
@@ -368,32 +379,40 @@ function ThreadView({
                         ))}
                     </View>
                 ))}
+                {shownSuggestion !== undefined ? (
+                    <SuggestedReply reply={shownSuggestion} onUse={composer.setBody} />
+                ) : null}
             </ScrollView>
             <View style={styles.composer}>
                 {composer.smsBlocked ? null : (
-                    <Choice
-                        label={s.quickReplies}
-                        options={quickReplies()}
-                        value={null}
-                        onChange={composer.quickReply}
-                    />
+                    // one row that scrolls sideways, so a small phone keeps its height for the thread
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                    >
+                        <Choice
+                            label={s.quickReplies}
+                            options={quickReplies()}
+                            value={null}
+                            onChange={composer.quickReply}
+                            style={styles.quickReplies}
+                        />
+                    </ScrollView>
                 )}
-                <TextField
-                    multiline
-                    rows={2}
-                    name={s.replyPlaceholder}
-                    value={composer.body}
-                    onChange={composer.setBody}
-                    placeholder={s.replyPlaceholder}
-                    disabled={composer.smsBlocked}
-                />
-                {composer.error !== null ? <Notice tone="danger">{composer.error}</Notice> : null}
-                {composer.segmentNote !== null ? (
-                    <Notice tone="info">{composer.segmentNote}</Notice>
-                ) : null}
-                <View style={styles.headRow}>
+                <View style={styles.reply}>
+                    <View style={styles.flex}>
+                        <TextField
+                            multiline
+                            rows={2}
+                            name={s.replyPlaceholder}
+                            value={composer.body}
+                            onChange={composer.setBody}
+                            placeholder={s.replyPlaceholder}
+                            disabled={composer.smsBlocked}
+                        />
+                    </View>
                     <Button
-                        style={{ alignSelf: "center" }}
                         icon="send"
                         busy={composer.busy}
                         disabled={!composer.canSend}
@@ -402,6 +421,10 @@ function ThreadView({
                         {s.send}
                     </Button>
                 </View>
+                {composer.error !== null ? <Notice tone="danger">{composer.error}</Notice> : null}
+                {composer.segmentNote !== null ? (
+                    <Notice tone="info">{composer.segmentNote}</Notice>
+                ) : null}
                 {composer.body.length > 0 ? (
                     <Text style={styles.meta}>
                         {s.smsCount(composer.segments.chars, composer.segments.segments)}
@@ -517,4 +540,6 @@ const styles = StyleSheet.create({
         backgroundColor: c.surface,
     },
     gap: { gap: 12 },
+    quickReplies: { flexWrap: "nowrap" },
+    reply: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
 });

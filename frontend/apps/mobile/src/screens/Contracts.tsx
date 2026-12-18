@@ -2,6 +2,7 @@ import {
     type ContractSummary,
     type SignatureRequest,
     contractClauses,
+    linkedSignature,
     signatureActivity,
     signatureBlock,
     signatureHistory,
@@ -51,20 +52,42 @@ const shareText = (text: string): void => {
     Share.share({ message: text }).catch(() => undefined);
 };
 
-export function Contracts() {
+/** The agreements; `linked` opens one signed copy, once per request, from a link elsewhere. */
+export function Contracts({ linked }: { linked?: { id: string; request: number } | undefined }) {
     const library = useContractLibrary();
     const [openId, setOpenId] = useState<string | null>(null);
     const [adding, setAdding] = useState(false);
+    const [handled, setHandled] = useState<number | null>(null);
+    const [linkedId, setLinkedId] = useState<string | null>(null);
+    if (linked !== undefined && linked.request !== handled) {
+        setHandled(linked.request);
+        setLinkedId(linked.id);
+    }
+    const signedCopy = linkedSignature(library.contracts, linkedId);
+    const copySheet =
+        signedCopy === null ? null : (
+            <SignedCopySheet
+                request={signedCopy.request}
+                current={signedCopy.body}
+                issuer={library.issuer}
+                onClose={() => {
+                    setLinkedId(null);
+                }}
+            />
+        );
     const open = library.contracts.find((x) => x.contract.id === openId) ?? null;
     if (open !== null)
         return (
-            <ContractDetail
-                summary={open}
-                issuer={library.issuer}
-                onBack={() => {
-                    setOpenId(null);
-                }}
-            />
+            <>
+                <ContractDetail
+                    summary={open}
+                    issuer={library.issuer}
+                    onBack={() => {
+                        setOpenId(null);
+                    }}
+                />
+                {copySheet}
+            </>
         );
     return (
         <ScrollView contentContainerStyle={styles.body}>
@@ -132,6 +155,7 @@ export function Contracts() {
                     }}
                 />
             ) : null}
+            {copySheet}
         </ScrollView>
     );
 }

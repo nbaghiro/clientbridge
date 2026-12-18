@@ -33,6 +33,7 @@ import { api, apiBaseUrl } from "../lib/api";
 import { connectPowerSync } from "../lib/powersync";
 import { getUserId, useViewer } from "../lib/auth";
 import { ShellContext, linkPath, useOpenLink } from "../lib/links";
+import { AssistantProvider } from "./Assistant";
 import { CommandPalette } from "./CommandPalette";
 import { TaskHost } from "./TaskHost";
 import { NotificationsPanel } from "./NotificationsPanel";
@@ -131,62 +132,64 @@ export function AppShell({ onSignOut }: { onSignOut: () => void }) {
 
     return (
         <ShellContext.Provider value={controls}>
-            <ShellBody
-                nav={nav}
-                notifications={notifications}
-                createOpen={createOpen}
-                setCreateOpen={setCreateOpen}
-                bellOpen={bellOpen}
-                setBellOpen={setBellOpen}
-                accountOpen={accountOpen}
-                setAccountOpen={setAccountOpen}
-                onSearch={() => {
-                    setSearchOpen(true);
-                }}
-                onSignOut={signOut}
-                setupHref={nextStep === undefined ? "/setup" : linkPath(nextStep.target)}
-                onDiscardSync={
-                    sync.rejectedCount > 0
-                        ? () => {
-                              confirm({
-                                  title: strings.sync.discardRejected,
-                                  message: strings.sync.discardRejectedDetail,
-                                  confirmLabel: strings.sync.discardRejected,
-                                  destructive: true,
-                              })
-                                  .then(async (ok) => {
-                                      if (ok) await sync.discardRejected();
+            <AssistantProvider>
+                <ShellBody
+                    nav={nav}
+                    notifications={notifications}
+                    createOpen={createOpen}
+                    setCreateOpen={setCreateOpen}
+                    bellOpen={bellOpen}
+                    setBellOpen={setBellOpen}
+                    accountOpen={accountOpen}
+                    setAccountOpen={setAccountOpen}
+                    onSearch={() => {
+                        setSearchOpen(true);
+                    }}
+                    onSignOut={signOut}
+                    setupHref={nextStep === undefined ? "/setup" : linkPath(nextStep.target)}
+                    onDiscardSync={
+                        sync.rejectedCount > 0
+                            ? () => {
+                                  confirm({
+                                      title: strings.sync.discardRejected,
+                                      message: strings.sync.discardRejectedDetail,
+                                      confirmLabel: strings.sync.discardRejected,
+                                      destructive: true,
                                   })
-                                  .catch(() => undefined);
-                          }
-                        : undefined
-                }
-                notice={sync.notice}
-                onRetrySync={() => {
-                    connectPowerSync(api).catch(() => undefined);
-                }}
-            />
-            {searchOpen ? (
-                <CommandPalette
-                    viewer={viewer}
-                    onClose={() => {
-                        setSearchOpen(false);
+                                      .then(async (ok) => {
+                                          if (ok) await sync.discardRejected();
+                                      })
+                                      .catch(() => undefined);
+                              }
+                            : undefined
+                    }
+                    notice={sync.notice}
+                    onRetrySync={() => {
+                        connectPowerSync(api).catch(() => undefined);
                     }}
                 />
-            ) : null}
-            <TaskHost />
-            <SignOutDialog
-                open={leaving}
-                pending={sync.pending}
-                pendingCount={sync.queueKnown ? sync.pendingCount : null}
-                onCancel={() => {
-                    setLeaving(false);
-                }}
-                onConfirm={() => {
-                    setLeaving(false);
-                    onSignOut();
-                }}
-            />
+                {searchOpen ? (
+                    <CommandPalette
+                        viewer={viewer}
+                        onClose={() => {
+                            setSearchOpen(false);
+                        }}
+                    />
+                ) : null}
+                <TaskHost />
+                <SignOutDialog
+                    open={leaving}
+                    pending={sync.pending}
+                    pendingCount={sync.queueKnown ? sync.pendingCount : null}
+                    onCancel={() => {
+                        setLeaving(false);
+                    }}
+                    onConfirm={() => {
+                        setLeaving(false);
+                        onSignOut();
+                    }}
+                />
+            </AssistantProvider>
         </ShellContext.Provider>
     );
 }

@@ -50,7 +50,9 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 
+import { AskAbout } from "./Assistant";
 import { ClientEditorSheet, NoteSheet, SubjectSheet } from "./ClientSheets";
+import { RecordProposals } from "./Proposals";
 import { ClientFormsSection, FormAnswersSheet } from "./VisitRecords";
 import { api } from "../lib/api";
 import { useRole, useViewer } from "../lib/auth";
@@ -286,7 +288,9 @@ export function ClientRecordView({
                     >
                         {r.history}
                     </Button>
+                    <AskAbout record={{ type: "client", id: cl.id }} onLeave={leave} />
                 </View>
+                <RecordProposals scope={{ kind: "client", id: cl.id }} />
                 {record.textsStopped !== null ? (
                     <Notice tone="info" banner>
                         {record.textsStopped}

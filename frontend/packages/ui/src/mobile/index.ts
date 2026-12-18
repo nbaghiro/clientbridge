@@ -44,6 +44,7 @@ export { Backdrop } from "./Backdrop";
 export { BarChart } from "./BarChart";
 export { BrandMark } from "./BrandMark";
 export { CalendarEventCard } from "./CalendarEventCard";
+export { ChangeCard } from "./ChangeCard";
 export { Checkbox } from "./Checkbox";
 export { Checklist } from "./Checklist";
 export { ContractDocument } from "./ContractDocument";

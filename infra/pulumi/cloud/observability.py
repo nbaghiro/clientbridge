@@ -17,6 +17,8 @@ UPTIME_REGIONS = (
 )  # three regions keep checks in the free tier
 # a stopped PowerSync holds its replication slot, and the WAL it retains fills the disk
 RETAINED_WAL_BYTES = 2 * 1024**3
+# Vertex AI's ID in the Cloud Billing catalog, which Gemini calls on Vertex are billed under
+VERTEX_AI_SERVICE = "services/C7E2-9256-1C43"
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,24 @@ LOG_METRICS = (
         'AND jsonPayload.logger="clientbridge.services.payments" '
         'AND jsonPayload.message=~"^ledger drift" AND severity>=ERROR',
     ),
+    # a failed model call is a WARNING the person sees as a failed turn or a missing draft
+    LogMetric(
+        "assistant-model-failures",
+        "Assistant model calls that failed after their retries",
+        'resource.type="k8s_container" '
+        'AND (resource.labels.container_name="api" OR resource.labels.container_name="worker") '
+        'AND (jsonPayload.message="assistant model call failed" '
+        'OR jsonPayload.message="playbook model call failed")',
+    ),
+    LogMetric(
+        "assistant-errors",
+        "The assistant's chat, playbooks or approvals raised an error",
+        'resource.type="k8s_container" '
+        'AND (resource.labels.container_name="api" OR resource.labels.container_name="worker") '
+        'AND (jsonPayload.logger="clientbridge.services.assistant" '
+        'OR jsonPayload.logger="clientbridge.services.playbooks" '
+        'OR jsonPayload.logger="clientbridge.services.proposals") AND severity>=ERROR',
+    ),
 )
 
 
@@ -70,6 +90,7 @@ def create(
     billing_account: str,
     budget_amount: str,
     budget_currency: str,
+    assistant_budget_amount: str,
 ) -> None:
     channel = gcp.monitoring.NotificationChannel(
         "alerts",
@@ -203,6 +224,27 @@ def create(
         amount={"specified_amount": {"currency_code": budget_currency, "units": budget_amount}},
         budget_filter={
             "projects": [project_number.apply(lambda number: f"projects/{number}")],
+            "calendar_period": "MONTH",
+        },
+        threshold_rules=[
+            {"threshold_percent": 0.5},
+            {"threshold_percent": 0.9},
+            {"threshold_percent": 1.0},
+            {"threshold_percent": 1.0, "spend_basis": "FORECASTED_SPEND"},
+        ],
+        all_updates_rule={"monitoring_notification_channels": channels},
+    )
+    # the pilot's model calls are the one cost that grows with use, so they get their own alert
+    gcp.billing.Budget(
+        "assistant",
+        billing_account=billing_account,
+        display_name="Clientbridge assistant (Vertex AI) monthly",
+        amount={
+            "specified_amount": {"currency_code": budget_currency, "units": assistant_budget_amount}
+        },
+        budget_filter={
+            "projects": [project_number.apply(lambda number: f"projects/{number}")],
+            "services": [VERTEX_AI_SERVICE],
             "calendar_period": "MONTH",
         },
         threshold_rules=[

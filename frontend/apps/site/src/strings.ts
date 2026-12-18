@@ -351,6 +351,7 @@ interface Strings {
                         string,
                         string,
                         string,
+                        string,
                     ];
                 },
                 {
@@ -364,9 +365,13 @@ interface Strings {
                         string,
                         string,
                         string,
+                        string,
                     ];
                 },
-                { readonly title: string; readonly body: readonly [string, string, string] },
+                {
+                    readonly title: string;
+                    readonly body: readonly [string, string, string, string];
+                },
                 {
                     readonly title: string;
                     readonly body: readonly [string];
@@ -378,11 +383,15 @@ interface Strings {
                         string,
                         string,
                         string,
+                        string,
                     ];
                 },
                 { readonly title: string; readonly body: readonly [string] },
-                { readonly title: string; readonly body: readonly [string] },
-                { readonly title: string; readonly body: readonly [string, string, string] },
+                { readonly title: string; readonly body: readonly [string, string] },
+                {
+                    readonly title: string;
+                    readonly body: readonly [string, string, string, string];
+                },
                 { readonly title: string; readonly body: readonly [string, string] },
                 { readonly title: string; readonly body: readonly [string, string] },
                 { readonly title: string; readonly body: readonly [string] },
@@ -397,7 +406,7 @@ interface Strings {
             readonly intro: string;
             readonly sections: readonly [
                 { readonly title: string; readonly body: readonly [string, string] },
-                { readonly title: string; readonly body: readonly [string, string] },
+                { readonly title: string; readonly body: readonly [string, string, string] },
                 { readonly title: string; readonly body: readonly [string] },
                 {
                     readonly title: string;
@@ -411,7 +420,7 @@ interface Strings {
                     readonly items: readonly [string, string, string, string, string, string];
                 },
                 { readonly title: string; readonly body: readonly [string] },
-                { readonly title: string; readonly body: readonly [string, string] },
+                { readonly title: string; readonly body: readonly [string, string, string] },
                 { readonly title: string; readonly body: readonly [string] },
                 { readonly title: string; readonly body: readonly [string] },
                 { readonly title: string; readonly body: readonly [string] },

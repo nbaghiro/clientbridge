@@ -2,6 +2,7 @@ import {
     type SearchHit,
     type SearchKind,
     highlight,
+    looksLikeAsk,
     strings,
     useGlobalSearch,
     formatList,
@@ -23,6 +24,7 @@ import { useNavigation } from "@react-navigation/native";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { AskRow } from "../components/Assistant";
 import { useViewer } from "../lib/auth";
 import { useOpenLink } from "../lib/links";
 
@@ -127,6 +129,7 @@ export function SearchScreen() {
                 </ScrollView>
             </View>
             <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+                {q === "" || looksLikeAsk(q) ? <AskRow q={q} /> : null}
                 {search.load.state === "loading" ? (
                     <Panel flush style={styles.card}>
                         <Skeleton variant="row" count={5} label={s.loading} />
@@ -231,6 +234,7 @@ export function SearchScreen() {
                         </View>
                     ))
                 )}
+                {q !== "" && !looksLikeAsk(q) ? <AskRow q={q} /> : null}
             </ScrollView>
         </SafeAreaView>
     );

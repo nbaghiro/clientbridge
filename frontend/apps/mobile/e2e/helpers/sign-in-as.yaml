@@ -1,0 +1,32 @@
+appId: ${APP_ID}
+---
+# signs whoever is in out and signs in as EMAIL with PASSWORD, whose Today greets NAME
+- launchApp:
+      # the default "all" pulls the whole APK over adb to read its manifest, which can stall for minutes
+      permissions:
+          notifications: allow
+- extendedWaitUntil:
+      visible: "Today|Sign in"
+      timeout: 60000
+- runFlow:
+      when:
+          visible: "Today"
+      commands:
+          - tapOn: "Setup"
+          - scrollUntilVisible:
+                element: "Sign out"
+                direction: DOWN
+          - tapOn: "Sign out"
+          - extendedWaitUntil:
+                visible: "Sign in"
+                timeout: 30000
+- tapOn: "you@business.ca"
+- inputText: ${EMAIL}
+- tapOn: "••••••••"
+- eraseText
+- inputText: ${PASSWORD}
+- runFlow: sign-in.yaml
+- runFlow: decline-save-password.yaml
+- extendedWaitUntil:
+      visible: ${"Good .*, " + NAME}
+      timeout: 90000

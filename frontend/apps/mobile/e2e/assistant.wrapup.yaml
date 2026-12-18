@@ -1,0 +1,109 @@
+appId: ${APP_ID}
+name: NATIVE-AI-03 On a visit checked in by the lane, the transcript typed into the wrap-up becomes one card of four steps, and approving it adds the visit's note and product, books the next visit and texts the client
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: texting-number
+          PAYLOAD: ${output.ai.business}
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: product
+          NAME: "Paw balm"
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Odette Varga"
+          KEY: client
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: book
+          CLIENT: ${output.client.id}
+          WHEN: today
+          KEY: visit
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: check-in
+          PAYLOAD: ${output.visit.id}
+- evalScript: ${output.transcript = "Trimmed the coat and used the paw balm. Book the next visit and text the client."}
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- runFlow:
+      file: helpers/open-visit.yaml
+      env:
+          NAME: "Odette Varga"
+          DAY: ${output.visit.dayLabel}
+- extendedWaitUntil:
+      visible: "Wrap up by voice"
+      timeout: 60000
+- tapOn: "Wrap up by voice"
+- extendedWaitUntil:
+      visible: "Say what you did.*"
+      timeout: 30000
+# the transcript field is the control a flow types into, so no microphone is needed
+- tapOn:
+      text: "What happened at the visit"
+      index: 1
+- inputText: ${output.transcript}
+# the hint puts the keyboard away, which covers the sheet's buttons on Android
+- tapOn: "Say what you did.*"
+- takeScreenshot: wrapup-transcript
+- tapOn: "Prepare"
+- extendedWaitUntil:
+      visible: "Change to approve"
+      timeout: 90000
+- assertVisible: "Add a note to the visit"
+- assertVisible: "Add Paw balm to the visit"
+- assertVisible: "Book Odette Varga for .+"
+- assertVisible: ".*Text Odette Varga.*"
+- takeScreenshot: wrapup-card
+
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => p.conversation_id !== null && p.status === 'open').length === 1"
+- evalScript: ${output.card = output.state.proposals.filter(p => p.conversation_id !== null)[0]}
+- evalScript: ${output.message = output.card.steps.filter(s => s.route === "POST /v1/messages")[0].body.body}
+- assertTrue: ${JSON.stringify(output.card.steps.map(s => s.route)) === JSON.stringify(["POST /v1/notes", "POST /v1/bookings/" + output.visit.id + "/addons", "POST /v1/bookings", "POST /v1/messages"])}
+- assertTrue: ${output.state.addons.length === 0 && output.state.visit_notes.length === 0}
+
+- scrollUntilVisible:
+      element: "Approve"
+      direction: DOWN
+- tapOn: "Approve"
+- extendedWaitUntil:
+      notVisible: "Change to approve"
+      timeout: 90000
+- takeScreenshot: wrapup-approved
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => p.id === output.card.id && p.status === 'approved').length === 1"
+- assertTrue: ${output.state.visit_notes.filter(n => n.parent_id === output.visit.id).length === 1}
+- assertTrue: ${output.state.addons.filter(a => a.booking_id === output.visit.id && a.item_id === output.ai.product.id && a.quantity === 1).length === 1}
+- evalScript: ${output.next = output.state.bookings.filter(b => b.client_id === output.client.id && b.id !== output.visit.id)}
+- assertTrue: ${output.next.length === 1 && Date.parse(output.next[0].starts_at) > Date.parse(output.visit.starts_at) + 12 * 3600000}
+- assertTrue: ${output.state.messages.filter(m => m.client_id === output.client.id && m.direction === "out" && m.body === output.message).length === 1}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.client.phone}
+          WORDS: ${output.words(output.message)}
+- assertTrue: ${output.texts === 1}
