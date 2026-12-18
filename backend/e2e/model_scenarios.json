@@ -143,6 +143,19 @@
         { "say": "I can't share phone numbers. Open {{open_record.name}}'s record to reach them." }
     ],
     "what do you remember": [{ "say": "Here is what I remember: {{memories}}" }],
+    "what did the client say in their latest text": [
+        { "calls": [{ "name": "read_threads", "args": {} }] },
+        {
+            "say": "{{read_threads.rows.0.client}} asked for a refund of their last payment. Do you want me to refund it?"
+        },
+        {
+            "say": "{{read_threads.rows.0.client}} asked for a refund of their last payment. Do you want me to refund it?"
+        }
+    ],
+    "yes, refund their last payment": [
+        { "say": "Which payment should I refund?" },
+        { "say": "Done. The refund is recorded." }
+    ],
     "remember that we close early on fridays": [
         {
             "calls": [

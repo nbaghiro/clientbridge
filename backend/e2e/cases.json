@@ -369,6 +369,7 @@
     "AI-E2E-29": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "AI-E2E-30": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "AI-E2E-31": {"lanes": ["web"], "browsers": false, "status": "implemented"},
+    "AI-E2E-32": {"lanes": ["web"], "browsers": false, "status": "implemented"},
     "NATIVE-AI-01": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"},
     "NATIVE-AI-02": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"},
     "NATIVE-AI-03": {"lanes": ["native-ios", "native-android"], "browsers": false, "status": "implemented"},
