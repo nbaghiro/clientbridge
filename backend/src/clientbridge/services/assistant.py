@@ -527,6 +527,7 @@ _GONE: JsonObject = {
     "read the record to see where things stand",
 }
 _LABEL_SUFFIX = re.compile(r"_(?:ids?|cents)$")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 async def offered_businesses(db: AsyncSession, user_id: str) -> list[str]:
@@ -1294,7 +1295,8 @@ def _json(value: object, *, redact: bool = True) -> Json:
     if isinstance(value, (list, tuple)):
         return [_json(item, redact=redact) for item in value]
     if isinstance(value, str):
-        return without_links(value) if redact else value
+        # an open invite's name is its address, so addresses go wherever they sit
+        return _EMAIL.sub("(email)", without_links(value)) if redact else value
     if value is None or isinstance(value, (int, float, bool)):
         return value
     return str(value)
@@ -1804,7 +1806,7 @@ class AssistantService:
                 return draft
             _log.warning(
                 "wrap-up message failed its facts check",
-                extra={"business": self.biz, "try": attempt, "unsupported": wrong[:5]},
+                extra={"business": self.biz, "try": attempt, "unsupported": len(wrong)},
             )
         return None
 

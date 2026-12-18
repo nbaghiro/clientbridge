@@ -304,6 +304,23 @@ async def test_service_reads_leave_out_contact_details_and_mark_a_clients_words(
     assert not team.refused and not any(is_private(key) for key in _keys(team.content))
 
 
+async def test_an_open_invites_address_never_reaches_the_model(
+    db: AsyncSession, owner: AssistantTools
+) -> None:
+    conversation = await _conversation(db, OWNER_USER)
+    booking = await db.scalar(select(Booking).where(Booking.business_id == BIZ).limit(1))
+    assert booking is not None
+    booking.staff_id = "st_invite"
+    await db.flush()
+    team = await owner.run("read_team", {}, conversation)
+    crew = await owner.run("read_booking_crew", {"booking_id": booking.id}, conversation)
+    for outcome in (team, crew):
+        assert not outcome.refused, outcome.content
+        text = json.dumps(outcome.content)
+        assert "sam.newhire" not in text and "@" not in text, text
+    assert "(email)" in json.dumps(team.content)
+
+
 async def test_the_report_summary_leaves_out_each_persons_pay(
     api: httpx.AsyncClient,
     db: AsyncSession,
