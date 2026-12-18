@@ -789,10 +789,12 @@ test("AI-E2E-25 dispute evidence waits on Today with the bank's date, lists the 
     ]);
     await page.keyboard.press("Escape");
 
-    await openSource(page, title, p.sources.dispute, {
+    const dispute = await openSource(page, title, p.sources.dispute, {
         path: "/payments/refunds",
         open: payment,
     });
+    // the dispute opens after the address changes, so wait for it before Escape closes it
+    await expect(dispute).toBeVisible({ timeout: 60_000 });
     for (const label of [p.sources.visit, checks]) {
         const visit = await openSource(page, title, label);
         await expect(visit.getByText(booked.service).first()).toBeVisible({
