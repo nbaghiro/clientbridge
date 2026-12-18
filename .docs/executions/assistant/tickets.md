@@ -91,7 +91,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 6. Open a prepared follow-up, record a payment on its invoice in another tab, then approve.
    **Expect:** it's refused as out of date and leaves Today.
 7. Have the client of a prepared reply text STOP, then approve the reply.
-   **Expect:** it fails with the reason. After the client texts START, approving again sends it once.
+   **Expect:** no new reply is prepared for them, and approving the one already there fails with the reason. After the client texts START, a fresh reply replaces it, and approving that sends it once.
 8. Turn off the network on a phone and open a prepared item.
    **Expect:** Approve is disabled with a message saying it needs a connection.
 
@@ -105,7 +105,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 
 - `AI-E2E-01` in `apps/web/e2e/proposals.e2e.ts`: review and approve from Today; the exact text arrives once and the item leaves a second tab.
 - `AI-E2E-03` in `apps/web/e2e/proposals.e2e.ts`: dismiss and snooze.
-- `AI-E2E-07` in `apps/web/e2e/proposals.e2e.ts`: approval fails after STOP and sends once after START.
+- `AI-E2E-07` in `apps/web/e2e/proposals.e2e.ts`: no new draft after STOP and approval fails with the reason; after START a fresh reply sends once.
 - `NATIVE-AI-01` in `apps/mobile/e2e/proposals.yaml`: Today counts the items, and the sheet approves one.
 - `AI-E2E-21` in `apps/web/e2e/proposals.e2e.ts`: Today counts the items; the review shows why and its sources, each opening its record.
 - `AI-E2E-24` in `apps/web/e2e/proposals.e2e.ts`: records list their open proposals and show who approved past ones and when.
