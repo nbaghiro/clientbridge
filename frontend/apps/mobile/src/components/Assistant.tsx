@@ -770,7 +770,7 @@ export function WrapUpSheet({ bookingId, onClose }: { bookingId: string; onClose
                                 </Button>
                                 <Button
                                     variant="outline"
-                                    disabled={review.busy || review.offline}
+                                    disabled={!review.canDismiss}
                                     onPress={review.dismiss}
                                 >
                                     {strings.proposals.dismiss}

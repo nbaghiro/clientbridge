@@ -1,7 +1,8 @@
-import type { ChangeCardProps, ChangeStep } from "@clientbridge/app-core";
+import { type ChangeCardProps, type ChangeStep, strings } from "@clientbridge/app-core";
 import { INTENT_COLORS } from "@clientbridge/tokens";
 import { theme } from "@clientbridge/tokens/native";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef } from "react";
+import { AccessibilityInfo, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "./Icon";
 import { IconBadge } from "./IconBadge";
@@ -12,14 +13,25 @@ const c = theme.colors;
 function StepRow({ step }: { step: ChangeStep }) {
     const mark =
         step.state === "done"
-            ? { name: "check" as const, color: c.okFg }
+            ? { name: "check" as const, color: c.okFg, label: strings.ui.stepDone }
             : step.state === "failed"
-              ? { name: "alert" as const, color: c.danFg }
-              : { name: step.icon, color: c.inkSoft };
+              ? { name: "alert" as const, color: c.danFg, label: strings.ui.stepFailed }
+              : step.state === "running"
+                ? { name: "clock" as const, color: c.muted, label: strings.ui.stepRunning }
+                : { name: step.icon, color: c.inkSoft, label: undefined };
+    const shown = useRef(step.state);
+    useEffect(() => {
+        if (shown.current === step.state) return;
+        shown.current = step.state;
+        if (mark.label !== undefined)
+            AccessibilityInfo.announceForAccessibility(
+                strings.ui.stepState(step.title, mark.label),
+            );
+    }, [step.state, step.title, mark.label]);
     return (
         <View style={styles.step}>
             <View style={styles.stepIcon}>
-                <Icon name={mark.name} size={18} color={mark.color} />
+                <Icon name={mark.name} size={18} color={mark.color} label={mark.label} />
             </View>
             <View style={styles.stepMain}>
                 <Text style={styles.stepTitle}>{step.title}</Text>

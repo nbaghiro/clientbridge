@@ -1267,7 +1267,7 @@ export interface ChangeStep {
     title: string;
     // The words the step sends or saves, shown as written.
     text: string | null;
-    state: "pending" | "done" | "failed";
+    state: "pending" | "running" | "done" | "failed";
     // Why a step that ran was refused, from the catalog.
     error: string | null;
 }

@@ -644,6 +644,23 @@
     "ui.done": {
         "message": "(done)"
     },
+    "ui.stepDone": {
+        "message": "Done",
+        "description": "A step of a prepared change ran; read by screen readers beside the step."
+    },
+    "ui.stepFailed": {
+        "message": "Didn't go through",
+        "description": "A step of a prepared change was refused; read by screen readers beside the step."
+    },
+    "ui.stepRunning": {
+        "message": "Running",
+        "description": "A step of a prepared change is running now; read by screen readers beside the step."
+    },
+    "ui.stepState": {
+        "message": "{step}: {state}",
+        "description": "Announced to screen readers when a step of a prepared change finishes or fails, such as \"Text Ann Lee: Done\".",
+        "args": ["step", "state"]
+    },
     "ui.withCount": {
         "message": "{label}, {count}",
         "args": ["label", "count"]
@@ -16398,6 +16415,18 @@
         "message": "This is taking longer than usual. Approve it again to finish it.",
         "description": "A step of an approved change ran past its time limit; approving again completes it without repeating it."
     },
+    "api.proposalStarted": {
+        "message": "A step already ran, so the draft can't change now. Approve it again to finish the remaining steps as written."
+    },
+    "api.proposalOpen": {
+        "message": "This change is still waiting for you to approve or dismiss it."
+    },
+    "api.locksUnavailable": {
+        "message": "This can't be done right now. Please try again in a moment."
+    },
+    "api.assistantTimeout": {
+        "message": "The assistant took too long to answer. Please try again."
+    },
     "api.snoozeOutOfRange": {
         "message": "Choose a time within the next 30 days."
     },
@@ -16492,6 +16521,9 @@
     },
     "proposals.statusDismissed": {
         "message": "Dismissed"
+    },
+    "proposals.statusRunning": {
+        "message": "Running the approved steps. This updates when they finish."
     },
     "proposals.statusFailed": {
         "message": "A step couldn't run. Fix the cause, then approve again; finished steps won't run twice."

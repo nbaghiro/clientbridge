@@ -194,6 +194,10 @@ interface Strings {
         readonly proposalBusy: string;
         readonly proposalNotFound: string;
         readonly proposalStepTimeout: string;
+        readonly proposalStarted: string;
+        readonly proposalOpen: string;
+        readonly locksUnavailable: string;
+        readonly assistantTimeout: string;
         readonly snoozeOutOfRange: string;
         readonly memoryLimit: string;
         readonly memoryTooLong: string;
@@ -232,6 +236,10 @@ interface Strings {
         readonly previous: string;
         readonly next: string;
         readonly done: string;
+        readonly stepDone: string;
+        readonly stepFailed: string;
+        readonly stepRunning: string;
+        readonly stepState: (step: string, state: string) => string;
         readonly withCount: (label: string, count: string) => string;
         readonly onTicket: (name: string, count: number) => string;
         readonly startOf: (day: string) => string;
@@ -5463,6 +5471,7 @@ interface Strings {
         readonly snoozeNextWeek: (when: string) => string;
         readonly statusApproved: string;
         readonly statusDismissed: string;
+        readonly statusRunning: string;
         readonly statusFailed: string;
         readonly statusStale: string;
         readonly chatTitle: string;

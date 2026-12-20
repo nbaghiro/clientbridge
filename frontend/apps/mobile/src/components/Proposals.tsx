@@ -2,6 +2,7 @@ import {
     batchable,
     type Proposal,
     changeCard,
+    goneStale,
     strings,
     useApproveMany,
     useAssistantAvailable,
@@ -57,9 +58,8 @@ export function ProposalHost() {
     const available = useAssistantAvailable();
     const list = useProposals(TODAY);
     if (opened === null || !available) return null;
-    // a proposal that went stale leaves the lists; the sheet keeps it, and approving says why it can't run
-    const live =
-        [...list.open, ...list.snoozed, ...list.approved].find((x) => x.id === opened.id) ?? opened;
+    const found = [...list.open, ...list.snoozed, ...list.approved].find((x) => x.id === opened.id);
+    const live = found ?? (list.isLoading ? opened : goneStale(opened));
     return (
         <ProposalSheet
             key={opened.id}

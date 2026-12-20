@@ -936,6 +936,96 @@ describe("wrap-up", () => {
         rows = {};
     });
 
+    const wrapSteps = [
+        { route: "POST /v1/notes", body: { parent_type: "booking", body: "Calm" } },
+        { route: "POST /v1/bookings", body: { client_id: "cl_ann" } },
+        { route: "POST /v1/messages", body: { client_id: "cl_ann", body: "See you soon." } },
+    ];
+    const conversation = (made: ProposalOut) => ({
+        id: "cnv_w",
+        title: null,
+        status: "awaiting_approval",
+        created_at: "2026-10-13T17:00:00Z",
+        updated_at: "2026-10-13T17:00:00Z",
+        items: [{ kind: "proposal", proposal: made }],
+    });
+
+    async function prepared(post: ReturnType<typeof vi.fn>) {
+        rows = { [WRAP_UP_VISIT_SQL]: [visit] };
+        const api = { post } as unknown as ApiLike;
+        const hook = renderHook(() =>
+            useWrapUp(api, "bk_1", { staffId: "st_priya", role: "staff" }, true),
+        );
+        act(() => {
+            hook.result.current.setTranscript("Calm visit, book again and text her.");
+        });
+        await act(async () => {
+            hook.result.current.submit();
+            await Promise.resolve();
+        });
+        return hook;
+    }
+
+    it("edits the text to the client and approves it with the edit", async () => {
+        const made = proposal({ id: "prp_wrap", steps: wrapSteps });
+        const post = vi
+            .fn()
+            .mockResolvedValueOnce(conversation(made))
+            .mockResolvedValueOnce({ ...made, status: "approved" });
+        const { result } = await prepared(post);
+        expect(result.current.review.canEdit).toBe(true);
+        expect(result.current.review.text).toBe("See you soon.");
+        act(() => {
+            result.current.review.setText("See you in six weeks.");
+        });
+        await act(async () => {
+            result.current.review.approve();
+            await Promise.resolve();
+        });
+        expect(post).toHaveBeenLastCalledWith("/v1/proposals/prp_wrap/approve", {
+            edits: [{ step: 2, text: "See you in six weeks." }],
+        });
+        rows = {};
+    });
+
+    it("closes the editor once a step ran, so approving again finishes without the edit", async () => {
+        const made = proposal({ id: "prp_wrap", steps: wrapSteps });
+        const done = { status: 201 };
+        const partly = {
+            ...made,
+            failed: true,
+            steps: [
+                { ...wrapSteps[0], result: done },
+                { ...wrapSteps[1], result: done },
+                { ...wrapSteps[2], result: { status: 502, error: "sms_failed" } },
+            ],
+        };
+        const post = vi
+            .fn()
+            .mockResolvedValueOnce(conversation(made))
+            .mockResolvedValueOnce(partly)
+            .mockResolvedValueOnce({ ...partly, failed: false, status: "approved" });
+        const { result } = await prepared(post);
+        act(() => {
+            result.current.review.setText("See you in six weeks.");
+        });
+        await act(async () => {
+            result.current.review.approve();
+            await Promise.resolve();
+        });
+        expect(result.current.card?.failed).toBe(true);
+        expect(result.current.card?.draftStep).toBeNull();
+        expect(result.current.review.canEdit).toBe(false);
+        expect(result.current.review.canApprove).toBe(true);
+        await act(async () => {
+            result.current.review.approve();
+            await Promise.resolve();
+        });
+        expect(post).toHaveBeenLastCalledWith("/v1/proposals/prp_wrap/approve", { edits: [] });
+        expect(result.current.review.outcome).toBe("approved");
+        rows = {};
+    });
+
     it("isn't offered while the assistant is off", () => {
         rows = { [WRAP_UP_VISIT_SQL]: [visit] };
         const { result } = renderHook(() =>

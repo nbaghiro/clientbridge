@@ -187,6 +187,12 @@ function abandoned(steps: readonly StepData[], updatedAt: Date, now: Date): bool
 }
 const textOf = (step: StepData): string | null =>
     typeof step.body.body === "string" ? step.body.body : null;
+// the step that texts the client is the one to edit, ahead of a note on the same card
+function draftIndex(steps: readonly StepData[]): number {
+    const editable = (s: StepData): boolean => textOf(s) !== null || s.question !== null;
+    const text = steps.findIndex((s) => editable(s) && s.route === "POST /v1/messages");
+    return text >= 0 ? text : steps.findIndex(editable);
+}
 const idIn = (body: Record<string, unknown>, key: string): string | null =>
     typeof body[key] === "string" ? body[key] : null;
 
@@ -248,7 +254,13 @@ export function changeSteps(
         key: String(i),
         ...stepTitle(step, names, zone),
         text: step.question ?? textOf(step),
-        state: succeeded(step) ? "done" : errored(step, lapsed) ? "failed" : "pending",
+        state: succeeded(step)
+            ? "done"
+            : errored(step, lapsed)
+              ? "failed"
+              : running(step)
+                ? "running"
+                : "pending",
         error: stepError(step, lapsed),
     }));
 }
@@ -290,6 +302,8 @@ export interface Proposal {
     stale: boolean;
     failed: boolean;
     started: boolean;
+    // a run is under way here or on another device, so it can't be decided until it ends
+    running: boolean;
     // "Approved by Hannah on Oct 12" once a person approved it
     approvedBy: string | null;
     snoozeLabel: string | null;
@@ -359,8 +373,8 @@ export function buildProposal(
     const failed = open && steps.some((step) => errored(step, left));
     const snoozedUntil = row.snoozed_until === null ? null : parseTimestamp(row.snoozed_until);
     const snoozed = snoozedUntil !== null && snoozedUntil.getTime() > now.getTime();
-    const draftIndex = steps.findIndex((s) => textOf(s) !== null || s.question !== null);
-    const draftStep = draftIndex < 0 || started || !open ? null : draftIndex;
+    const editable = draftIndex(steps);
+    const draftStep = editable < 0 || started || !open ? null : editable;
     const question = steps.find((s) => s.question !== null)?.question ?? null;
     const owed = formatMoney(row.invoice_owed_cents, row.invoice_currency ?? BUSINESS_CURRENCY);
     const disputed = formatMoney(row.payment_cents, row.payment_currency ?? BUSINESS_CURRENCY);
@@ -447,6 +461,7 @@ export function buildProposal(
         stale,
         failed,
         started,
+        running: open && !left && steps.some(running),
         approvedBy:
             row.status === "approved"
                 ? p.approvedBy(
@@ -529,8 +544,8 @@ function proposalSources(row: ProposalRow, kind: ProposalKind, zone: string): Pr
 export function chatProposal(out: ProposalOut, names: StepNames, zone: string): Proposal {
     const steps = parseSteps(out.steps);
     const started = steps.some(ran);
-    const draftIndex = steps.findIndex((s) => textOf(s) !== null);
-    const draftStep = draftIndex < 0 || started || out.status !== "open" ? null : draftIndex;
+    const editable = draftIndex(steps);
+    const draftStep = editable < 0 || started || out.status !== "open" ? null : editable;
     const view = {
         id: out.id,
         kind: "chat" as const,
@@ -555,6 +570,7 @@ export function chatProposal(out: ProposalOut, names: StepNames, zone: string): 
         stale: out.stale,
         failed: out.failed,
         started,
+        running: out.status === "open" && !out.failed && steps.some(running),
         approvedBy: null,
         snoozeLabel: null,
     };
@@ -569,13 +585,19 @@ function proposalStatus(p: Proposal): string | null {
     if (p.status === "approved") return s.statusApproved;
     if (p.status === "dismissed") return s.statusDismissed;
     if (p.failed) return s.statusFailed;
+    if (p.running) return s.statusRunning;
     if (p.stale) return s.statusStale;
     return null;
 }
 
-/** Whether a card can still be decided; a failed run stays open, so Approve can be pressed again. */
+/** Whether a card can be decided now; a failed run stays open, so Approve can be pressed again. */
 export function isLive(p: Proposal): boolean {
-    return p.status === "open" && !p.stale;
+    return p.status === "open" && !p.stale && !p.running;
+}
+
+/** A proposal that left the replica's lists while open in a review: replied to, paid or decided elsewhere. */
+export function goneStale(p: Proposal): Proposal {
+    return { ...p, stale: true, intent: "neutral" };
 }
 
 /** The shared card's props for a proposal; while its editor shows, the draft step's words are left out. */
@@ -805,7 +827,7 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
             const edits = step !== null && edited ? [{ step, text: current.trim() }] : [];
             send(() => api.post<ProposalOut>(`/v1/proposals/${id}/approve`, { edits }), "approved");
         },
-        canDismiss: proposal !== null && !offline && !busy,
+        canDismiss: proposal !== null && !proposal.running && !offline && !busy,
         dismiss: () => {
             send(() => api.post<ProposalOut>(`/v1/proposals/${id}/dismiss`, {}), "dismissed");
         },

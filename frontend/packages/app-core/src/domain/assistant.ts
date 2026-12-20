@@ -1038,10 +1038,11 @@ export function useWrapUp(
     const [out, setOut] = useState<ProposalOut | null>(null);
     const attempt = useRef<Attempt | null>(null);
     const { busy, error, setError, run } = useAsyncAction();
-    const drafted = out === null ? null : chatProposal(out, names, zone);
-    const review = useProposalReview(api, drafted);
-    const latest = review.result ?? out;
-    const card = latest === null ? null : chatProposal(latest, names, zone);
+    const card = out === null ? null : chatProposal(out, names, zone);
+    const review = useProposalReview(api, card);
+    // after a run the card is the server's answer, so a step that ran closes the editor and isn't edited again
+    if (review.result !== null && review.result !== out && review.result.id === out?.id)
+        setOut(review.result);
     return {
         offered: available && canWrapUp(visit, viewer),
         transcript,

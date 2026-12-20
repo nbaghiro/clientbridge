@@ -587,6 +587,18 @@
     "ui.done": {
         "message": "[(ðöñé) one]"
     },
+    "ui.stepDone": {
+        "message": "[Đöñé one]"
+    },
+    "ui.stepFailed": {
+        "message": "[Đîðñ'ţ ĝö ţĥŕöûĝĥ one two]"
+    },
+    "ui.stepRunning": {
+        "message": "[Ŕûññîñĝ one]"
+    },
+    "ui.stepState": {
+        "message": "{step}: {state}"
+    },
     "ui.withCount": {
         "message": "{label}, {count}"
     },
@@ -15221,6 +15233,18 @@
     "api.proposalStepTimeout": {
         "message": "[Ţĥîš îš ţåķîñĝ ļöñĝéŕ ţĥåñ ûšûåļ. Åþþŕöṽé îţ åĝåîñ ţö ƒîñîšĥ îţ. one two three four]"
     },
+    "api.proposalStarted": {
+        "message": "[Å šţéþ åļŕéåðý ŕåñ, šö ţĥé ðŕåƒţ çåñ'ţ çĥåñĝé ñöŵ. Åþþŕöṽé îţ åĝåîñ ţö ƒîñîšĥ ţĥé ŕéɱåîñîñĝ šţéþš åš ŵŕîţţéñ. one two three four five six seven]"
+    },
+    "api.proposalOpen": {
+        "message": "[Ţĥîš çĥåñĝé îš šţîļļ ŵåîţîñĝ ƒöŕ ýöû ţö åþþŕöṽé öŕ ðîšɱîšš îţ. one two three four]"
+    },
+    "api.locksUnavailable": {
+        "message": "[Ţĥîš çåñ'ţ ƀé ðöñé ŕîĝĥţ ñöŵ. Þļéåšé ţŕý åĝåîñ îñ å ɱöɱéñţ. one two three four]"
+    },
+    "api.assistantTimeout": {
+        "message": "[Ţĥé åššîšţåñţ ţööķ ţöö ļöñĝ ţö åñšŵéŕ. Þļéåšé ţŕý åĝåîñ. one two three four]"
+    },
     "api.snoozeOutOfRange": {
         "message": "[Çĥööšé å ţîɱé ŵîţĥîñ ţĥé ñéẋţ 30 ðåýš. one two three]"
     },
@@ -15304,6 +15328,9 @@
     },
     "proposals.statusDismissed": {
         "message": "[Đîšɱîššéð one two]"
+    },
+    "proposals.statusRunning": {
+        "message": "[Ŕûññîñĝ ţĥé åþþŕöṽéð šţéþš. Ţĥîš ûþðåţéš ŵĥéñ ţĥéý ƒîñîšĥ. one two three four]"
     },
     "proposals.statusFailed": {
         "message": "[Å šţéþ çöûļðñ'ţ ŕûñ. Ƒîẋ ţĥé çåûšé, ţĥéñ åþþŕöṽé åĝåîñ; ƒîñîšĥéð šţéþš ŵöñ'ţ ŕûñ ţŵîçé. one two three four five six]"

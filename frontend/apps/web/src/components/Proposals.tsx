@@ -2,6 +2,7 @@ import {
     batchable,
     type Proposal,
     changeCard,
+    goneStale,
     strings,
     useApproveMany,
     useProposalReview,
@@ -89,8 +90,7 @@ export function ProposalDrawer({
     const [seen, setSeen] = useState<Proposal | null>(found);
     if (found !== null && found !== seen) setSeen(found);
     // Gone from the replica while open here: someone replied, paid or decided it elsewhere.
-    const proposal: Proposal | null =
-        found ?? (seen === null ? null : { ...seen, stale: true, intent: "neutral" });
+    const proposal: Proposal | null = found ?? (seen === null ? null : goneStale(seen));
     const review = useProposalReview(api, proposal);
     const [editing, setEditing] = useState(false);
     useEffect(() => {

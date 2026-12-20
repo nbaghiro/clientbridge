@@ -438,9 +438,14 @@ export function proposalAttention(proposals: readonly Proposal[]): AttentionItem
     }));
 }
 
-/** The subjects prepared work covers, so Today's own item for the same record isn't shown twice. */
-export function coveredSubjects(proposals: readonly Proposal[]): ReadonlySet<string> {
-    return new Set(proposals.map((p) => `${p.subjectType ?? ""}:${p.subjectId ?? ""}`));
+/** The subjects prepared work covers, snoozed too, so Today's own item for the same record stays away. */
+export function coveredSubjects(list: {
+    open: readonly Proposal[];
+    snoozed: readonly Proposal[];
+}): ReadonlySet<string> {
+    return new Set(
+        [...list.open, ...list.snoozed].map((p) => `${p.subjectType ?? ""}:${p.subjectId ?? ""}`),
+    );
 }
 
 /** Each dispute or bank inquiry the owner must answer, with the bank's date. */
@@ -800,8 +805,9 @@ export function useOwnerToday(api: ApiLike, viewer: Viewer | null): OwnerToday {
         if (seen !== null && seen !== moneyKey) reloadSummary().catch(() => undefined);
     }, [moneyKey, payments.isLoading, taxes.isLoading, returns.isLoading, reloadSummary]);
     const pending = earnings.filter((e) => e.status === "pending");
-    const prepared = useProposals(TODAY_SCOPE).open;
-    const covered = coveredSubjects(prepared);
+    const proposals = useProposals(TODAY_SCOPE);
+    const prepared = proposals.open;
+    const covered = coveredSubjects(proposals);
     const attention = [
         ...proposalAttention(prepared),
         ...disputeAttention(
@@ -880,14 +886,16 @@ export function useStaffToday(viewer: Viewer | null): StaffToday {
         next?.clientId ?? "",
         startOfDay(now, zone).toISOString(),
     ]).data[0];
-    const prepared = useProposals(TODAY_SCOPE).open;
+    const proposals = useProposals(TODAY_SCOPE);
+    const prepared = proposals.open;
+    const covered = coveredSubjects(proposals);
     const attention = useMemo(
         () => [
             ...proposalAttention(prepared),
             ...requests,
-            ...staffAttention(agenda, threads, coveredSubjects(prepared)),
+            ...staffAttention(agenda, threads, covered),
         ],
-        [prepared, requests, agenda, threads],
+        [prepared, requests, agenda, threads, covered],
     );
     const mine = hours.data.find((h) => h.staff_id === viewer?.staffId);
     const gaps: StaffDay["gaps"] = [];

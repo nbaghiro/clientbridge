@@ -480,12 +480,19 @@ describe("prepared work on Today", () => {
     it("replaces Today's own item for the same invoice and thread, so nothing shows twice", () => {
         const before = ownerAttention(input(new Set()));
         expect(before.map((a) => a.key)).toEqual(["inv-inv_1", "inv-inv_2", "unread"]);
-        const after = ownerAttention(input(coveredSubjects([reply, followUp])));
+        const after = ownerAttention(
+            input(coveredSubjects({ open: [reply, followUp], snoozed: [] })),
+        );
         expect(after.map((a) => a.key)).toEqual(["inv-inv_2", "unread"]);
         expect(after[1]?.title).toBe(strings.today.attention.unreadTitle(1));
         expect(after[1]?.detail).toBe(strings.today.attention.unreadDetail("Bo"));
         const all = ownerAttention(
-            input(coveredSubjects([reply, prepared({ id: "p2", subject_id: "th_bo" })])),
+            input(
+                coveredSubjects({
+                    open: [reply],
+                    snoozed: [prepared({ id: "p2", subject_id: "th_bo" })],
+                }),
+            ),
         );
         expect(all.map((a) => a.key)).toEqual(["inv-inv_1", "inv-inv_2"]);
     });
@@ -496,6 +503,8 @@ describe("prepared work on Today", () => {
             typeof staffAttention
         >[1];
         expect(staffAttention(agenda, threads, new Set())).toHaveLength(1);
-        expect(staffAttention(agenda, threads, coveredSubjects([reply]))).toEqual([]);
+        expect(
+            staffAttention(agenda, threads, coveredSubjects({ open: [], snoozed: [reply] })),
+        ).toEqual([]);
     });
 });

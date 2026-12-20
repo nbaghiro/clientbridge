@@ -19,6 +19,7 @@ import {
     changeCard,
     changeSteps,
     chatProposal,
+    goneStale,
     isLive,
     listProposals,
     parseSteps,
@@ -240,11 +241,13 @@ describe("a prepared reply", () => {
         expect(recent.stale).toBe(false);
         expect(recent.failed).toBe(false);
         expect(recent.draftStep).toBeNull();
-        expect(recent.steps[0]?.state).toBe("pending");
+        expect(recent.steps[0]?.state).toBe("running");
+        expect(recent.running).toBe(true);
         expect(recent.steps[0]?.error).toBeNull();
         const left = running("2026-10-13T16:58:00Z");
         expect(left.stale).toBe(false);
         expect(left.failed).toBe(true);
+        expect(left.running).toBe(false);
         expect(isLive(left)).toBe(true);
         expect(left.steps[0]?.state).toBe("failed");
         expect(left.steps[0]?.error).toBe(strings.proposals.stepFailed);
@@ -542,10 +545,62 @@ describe("steps", () => {
         const now = chatProposal(out({ steps }), NAMES, ZONE);
         expect(now.started).toBe(true);
         expect(now.draftStep).toBeNull();
-        expect(now.steps[0]?.state).toBe("pending");
+        expect(now.steps[0]?.state).toBe("running");
         const died = out({ steps, failed: true });
         expect(chatProposal(died, NAMES, ZONE).steps[0]?.state).toBe("failed");
         expect(runFailure(died)).toBe(strings.proposals.stepFailed);
+    });
+
+    it("edits a wrap-up's text to the client, not the note before it", () => {
+        const wrapUp = out({
+            conversation_id: "cnv_1",
+            source: "chat",
+            subject_type: "booking",
+            subject_id: "bk_1",
+            steps: [
+                { route: "POST /v1/notes", body: { parent_type: "booking", body: "Calm" } },
+                { route: "POST /v1/bookings/bk_1/addons", body: { item_id: "it_balm" } },
+                { route: "POST /v1/bookings", body: { client_id: "cl_ann" } },
+                { route: "POST /v1/messages", body: { client_id: "cl_ann", body: "See you!" } },
+            ],
+        });
+        const p = chatProposal(wrapUp, NAMES, ZONE);
+        expect(p.draftStep).toBe(3);
+        expect(p.draft).toBe("See you!");
+        const card = changeCard(p, { editing: true }).steps;
+        expect(card.map((step) => step.text)).toEqual(["Calm", null, null, null]);
+        const noteOnly = out({ steps: [{ route: "POST /v1/notes", body: { body: "Calm" } }] });
+        expect(chatProposal(noteOnly, NAMES, ZONE).draftStep).toBe(0);
+    });
+
+    it("shows a running card as running, and it can't be decided until the run ends", () => {
+        const steps = [
+            {
+                route: "POST /v1/messages",
+                body: { client_id: "cl_ann", body: "Hi" },
+                result: { status: 201 },
+            },
+            {
+                route: "POST /v1/bookings",
+                body: { client_id: "cl_ann" },
+                result: { running: true },
+            },
+        ];
+        const now = chatProposal(out({ steps }), NAMES, ZONE);
+        expect(now.running).toBe(true);
+        expect(now.steps.map((step) => step.state)).toEqual(["done", "running"]);
+        expect(changeCard(now).status).toBe(strings.proposals.statusRunning);
+        expect(isLive(now)).toBe(false);
+        expect(chatProposal(out({ steps, failed: true }), NAMES, ZONE).running).toBe(false);
+        const playbook = build({
+            steps: JSON.stringify(steps),
+            updated_at: "2026-10-13T16:59:00Z",
+        });
+        expect(playbook.running).toBe(true);
+        expect(isLive(playbook)).toBe(false);
+        const left = build({ steps: JSON.stringify(steps), updated_at: "2026-10-13T16:00:00Z" });
+        expect(left.running).toBe(false);
+        expect(left.failed).toBe(true);
     });
 
     it("explains a run that left a step refused", () => {
@@ -724,6 +779,32 @@ describe("reviewing a proposal", () => {
             useProposalReview({ post: vi.fn() } as unknown as ApiLike, build()),
         );
         expect(reply.result.current.maxLength).toBeUndefined();
+    });
+
+    it("can't approve, dismiss or snooze a card while another run is under way", () => {
+        const running = build({
+            steps: JSON.stringify([
+                { route: "POST /v1/messages", body: { body: "Hi" }, result: { running: true } },
+            ]),
+            updated_at: "2026-10-13T16:59:00Z",
+        });
+        const { result } = renderHook(() =>
+            useProposalReview({ post: vi.fn() } as unknown as ApiLike, running),
+        );
+        expect(result.current.canApprove).toBe(false);
+        expect(result.current.canDismiss).toBe(false);
+        expect(result.current.canSnooze).toBe(false);
+    });
+
+    it("can't approve a card that left the lists while open, and says it's out of date", () => {
+        const gone = goneStale(build());
+        expect(gone.intent).toBe("neutral");
+        const { result } = renderHook(() =>
+            useProposalReview({ post: vi.fn() } as unknown as ApiLike, gone),
+        );
+        expect(result.current.canApprove).toBe(false);
+        expect(result.current.canEdit).toBe(false);
+        expect(result.current.note).toBe(strings.proposals.statusStale);
     });
 
     it("shows the out-of-date refusal and stays open", async () => {

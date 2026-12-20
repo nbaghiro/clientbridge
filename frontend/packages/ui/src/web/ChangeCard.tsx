@@ -1,14 +1,29 @@
-import type { ChangeCardProps, ChangeStep } from "@clientbridge/app-core/public";
+import { type ChangeCardProps, type ChangeStep, strings } from "@clientbridge/app-core/public";
 import { INTENT_COLORS, cssVar } from "@clientbridge/tokens";
 
 import { Icon } from "./Icon";
 import { IconBadge } from "./IconBadge";
 import { type WebProps, cx } from "./props";
 
-const STATE_ICON = { pending: null, done: "check", failed: "x" } as const;
+const STATE_ICON = { pending: null, running: "clock", done: "check", failed: "x" } as const;
+const STATE_TONE = {
+    pending: "",
+    running: "text-muted",
+    done: "text-success",
+    failed: "text-danger",
+};
+const stateLabel = (state: ChangeStep["state"]): string | null =>
+    state === "done"
+        ? strings.ui.stepDone
+        : state === "failed"
+          ? strings.ui.stepFailed
+          : state === "running"
+            ? strings.ui.stepRunning
+            : null;
 
 function Step({ step }: { step: ChangeStep }) {
     const mark = STATE_ICON[step.state];
+    const label = stateLabel(step.state);
     return (
         <li className="flex items-start gap-3 py-2.5">
             <IconBadge
@@ -25,11 +40,10 @@ function Step({ step }: { step: ChangeStep }) {
             <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
                     <span className="min-w-0 flex-1">{step.title}</span>
-                    {mark === null ? null : (
-                        <span className={step.state === "done" ? "text-success" : "text-danger"}>
-                            <Icon name={mark} size={15} />
-                        </span>
-                    )}
+                    <span role="status" className={STATE_TONE[step.state]}>
+                        {mark === null ? null : <Icon name={mark} size={15} />}
+                        {label === null ? null : <span className="sr-only">{label}</span>}
+                    </span>
                 </p>
                 {step.text !== null ? (
                     <p className="mt-1.5 whitespace-pre-wrap rounded-md border border-line-soft bg-bg px-3 py-2 text-sm leading-relaxed text-ink [overflow-wrap:anywhere]">
