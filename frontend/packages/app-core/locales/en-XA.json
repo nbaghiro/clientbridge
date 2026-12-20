@@ -15218,6 +15218,9 @@
     "api.conversationNotFound": {
         "message": "[Ţĥîš çöñṽéŕšåţîöñ ŵåš ðéļéţéð öŕ îš ñö ļöñĝéŕ åṽåîļåƀļé. one two three four]"
     },
+    "api.noSavedCard": {
+        "message": "[Ţĥîš çļîéñţ ĥåš ñö šåṽéð çåŕð, šö ţĥé åššîšţåñţ çåñ'ţ çĥåŕĝé ţĥéɱ. Ţåķé ţĥé þåýɱéñţ ƒŕöɱ ţĥé îñṽöîçé öŕ šåļé îñšţéåð. one two three four five six seven]"
+    },
     "api.answerTooLong": {
         "message": "[Ýöûŕ åñšŵéŕ îš ķéþţ ŵîţĥ ţĥé ǫûéšţîöñ åš öñé ɱéɱöŕý, åñð ţöĝéţĥéŕ ţĥéý'ŕé ţöö ļöñĝ. Šĥöŕţéñ ţĥé åñšŵéŕ åñð ţŕý åĝåîñ. one two three four five six seven]"
     },

@@ -1185,13 +1185,15 @@ class AssistantTools:
                 locale_for(business=business), slot.starts_at, business.timezone
             )
             return f"the class {await self._item_name(slot.item_id)} on {starts}"
+        # a program is a class schedule anyone enrols in, so it has no client of its own
         program = await self.db.scalar(
-            scoped(Recurrence, self.biz).where(Recurrence.id == record_id)
+            scoped(Recurrence, self.biz).where(
+                Recurrence.id == record_id, Recurrence.client_id.is_(None)
+            )
         )
         if program is None:
             raise missing
-        item = await self._item_name(program.item_id)
-        return f"the program {item}{await self._for(program.client_id)}"
+        return f"the program {await self._item_name(program.item_id)}"
 
     async def _item_name(self, item_id: str) -> str:
         name = await self.db.scalar(

@@ -10,6 +10,7 @@ from scripts.demo_finance import (
     seed_payouts,
 )
 from scripts.demo_validate import tax_errors
+from scripts.seed_demo import DISPUTED, build_birchbark
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +20,7 @@ from clientbridge.models.billing import Estimate, Invoice, Line
 from clientbridge.models.business import Business
 from clientbridge.models.catalog import Item, Package
 from clientbridge.models.clients import Client
+from clientbridge.models.documents import Signature
 from clientbridge.models.ledger import Entry
 from clientbridge.models.payments import Payment
 from clientbridge.models.scheduling import Booking
@@ -345,3 +347,21 @@ def test_seed_daily_money_and_completed_visit_chronology(hour: int) -> None:
         for payment in ctx.all(Payment):
             if payment.invoice_id == invoice.id and payment.paid_at:
                 assert payment.paid_at >= invoice.issued_at
+
+
+def test_the_seed_gives_the_assistant_two_follow_ups_and_a_chargeback_with_its_proof() -> None:
+    ctx = build_birchbark(FROZEN)
+    disputed = ctx.get(Payment, DISPUTED)
+    assert disputed.booking_id is not None and disputed.client_id is not None
+    visit = ctx.get(Booking, disputed.booking_id)
+    assert visit.checked_in_at is not None and visit.starts_at <= visit.checked_in_at
+    signed = [
+        s for s in ctx.all(Signature) if s.client_id == disputed.client_id and s.status == "signed"
+    ]
+    assert signed and all(s.signed_at is not None and s.signed_at < visit.starts_at for s in signed)
+    paid = {p.invoice_id for p in ctx.all(Payment)}
+    for invoice_id in ("inv_1003", "inv_1416"):
+        invoice = ctx.get(Invoice, invoice_id)
+        assert invoice.overdue_notified_at is not None
+        assert invoice.overdue_notified_at <= ctx.now - timedelta(days=7)
+    assert "inv_1416" not in paid

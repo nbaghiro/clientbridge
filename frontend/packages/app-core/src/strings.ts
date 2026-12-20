@@ -189,6 +189,7 @@ interface Strings {
         readonly assistantTurns: string;
         readonly turnBusy: string;
         readonly conversationNotFound: string;
+        readonly noSavedCard: string;
         readonly answerTooLong: string;
         readonly proposalStale: string;
         readonly proposalBusy: string;

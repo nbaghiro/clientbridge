@@ -16399,6 +16399,9 @@
     "api.conversationNotFound": {
         "message": "This conversation was deleted or is no longer available."
     },
+    "api.noSavedCard": {
+        "message": "This client has no saved card, so the assistant can't charge them. Take the payment from the invoice or sale instead."
+    },
     "api.answerTooLong": {
         "message": "Your answer is kept with the question as one memory, and together they're too long. Shorten the answer and try again."
     },

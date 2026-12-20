@@ -76,6 +76,8 @@ describe("refused requests", () => {
             ["proposal_open", strings.api.proposalOpen],
             ["locks_unavailable", strings.api.locksUnavailable],
             ["assistant_timeout", strings.api.assistantTimeout],
+            ["answer_too_long", strings.api.answerTooLong],
+            ["no_saved_card", strings.api.noSavedCard],
         ];
         for (const [code, message] of cases)
             expect(failureMessage(refused(409, code), "fallback")).toBe(message);

@@ -25,7 +25,7 @@ from clientbridge.models.documents import FormResponse
 from clientbridge.models.messaging import Message
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Audit
-from clientbridge.models.scheduling import Booking
+from clientbridge.models.scheduling import Booking, Recurrence
 from clientbridge.services.assistant import (
     CORE_TOOLS,
     EXCLUDED_ROUTES,
@@ -814,13 +814,17 @@ async def test_a_card_charge_from_the_chat_needs_a_saved_card_and_never_opens_a_
         await owner.run("collect_deposit", {"booking_id": booking_id}, conversation),
         await owner.run("pay_order", {"order_id": walk_in}, conversation),
         await owner.run("record_invoice_payment", card, conversation),
+        await owner.run("sell_package", {"client_id": cardless, "item_id": "it_x"}, conversation),
+        await owner.run("sell_gift_card", {"amount_cents": 5000}, conversation),
     ]
-    assert [r.content.get("error") for r in refusals] == ["no_saved_card"] * 3
+    assert [r.content.get("error") for r in refusals] == ["no_saved_card"] * 5
     assert await _count(db, Proposal) == before
     cash = await owner.run("record_invoice_payment", {**card, "method": "cash"}, conversation)
     paid = await owner.run("pay_order", {"order_id": theirs}, conversation)
     for outcome in (cash, paid):
         assert not outcome.refused, outcome.content
+    at_desk = await owner.run("sell_gift_card", {"amount_cents": 5000, "cash": True}, conversation)
+    assert not at_desk.refused, at_desk.content
     proposals = [await db.get(Proposal, o.proposal_id) for o in (cash, paid)]
     bodies = [p.steps[0]["body"] for p in proposals if p is not None]
     assert isinstance(bodies[0], dict) and "payment_method_id" not in bodies[0]
@@ -853,7 +857,10 @@ async def test_a_change_to_a_clients_membership_package_or_sale_names_whose_it_i
         item_id=item.id,
         sessions_total=5,
     )
-    db.add_all([membership, package])
+    program = Recurrence(
+        id=new_id("recurrence"), business_id=BIZ, item_id=item.id, frequency="weekly"
+    )
+    db.add_all([membership, package, program])
     await db.flush()
     walk_in = ok(await as_owner.post("/v1/orders", json={"lines": [_GROOM]}), 201).json()
     described = await owner.changes(
@@ -862,6 +869,7 @@ async def test_a_change_to_a_clients_membership_package_or_sale_names_whose_it_i
             ("cancel_membership", {"subscription_id": membership.id}),
             ("use_package_session", {"package_id": package.id}),
             ("pay_order_cash", {"order_id": walk_in["id"], "tendered_cents": 20000}),
+            ("enrol_in_program", {"program_id": program.id, "client_id": client}),
         ],
     )
     assert isinstance(described, list)
@@ -869,6 +877,9 @@ async def test_a_change_to_a_clients_membership_package_or_sale_names_whose_it_i
     assert described[0].endswith(f'subscription: the membership "{whose}')
     assert described[1].endswith(f'package: the package "{whose}')
     assert f"order: sale S-{walk_in['number']} for a walk-in;" in described[2]
+    # a program is a schedule anyone enrols in, never a walk-in's
+    assert 'program: the program "Gold Membership";' in described[3]
+    assert "walk-in" not in described[3]
     missing = await owner.changes(conversation, [("cancel_membership", {"subscription_id": "x"})])
     assert isinstance(missing, ToolOutcome) and missing.content["error"] == "not_found"
 
