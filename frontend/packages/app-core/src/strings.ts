@@ -206,6 +206,7 @@ interface Strings {
         readonly wrapUpUnknownItem: string;
         readonly wrapUpNoOpenTime: string;
         readonly wrapUpEmpty: string;
+        readonly wrapUpStarted: string;
         readonly disputeClosed: string;
         readonly disputePastDue: string;
     };

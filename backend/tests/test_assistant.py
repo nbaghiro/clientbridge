@@ -1806,6 +1806,37 @@ async def test_a_repeated_wrap_up_returns_its_first_conversation_and_card(
     assert len(model.requests) == 2
 
 
+async def test_a_wrap_up_is_refused_while_an_earlier_card_for_the_visit_has_a_step_that_ran(
+    as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    booking_id, _ = await visit(db)
+    model.queue(reading(products=[], tell_client=False))
+    first = await wrap(as_owner, booking_id)
+    assert first.status_code == 201, first.text
+    # nothing of the first card ran, so a second device can still draft a new one
+    model.queue(reading(products=[], tell_client=False))
+    second = await wrap(as_owner, booking_id)
+    assert second.status_code == 201, second.text
+    proposal_id = second.json()["items"][2]["proposal"]["id"]
+    steps = await db.scalar(select(Proposal.steps).where(Proposal.id == proposal_id))
+    assert steps is not None
+    asked = len(model.requests)
+
+    for result in ({"status": 201}, {"running": True}):
+        ran = [{**steps[0], "result": result}, *steps[1:]]
+        await db.execute(update(Proposal).where(Proposal.id == proposal_id).values(steps=ran))
+        await db.flush()
+        refused(await wrap(as_owner, booking_id), 409, "wrap_up_started")
+    assert len(model.requests) == asked
+
+    failed = [{**steps[0], "result": {"status": 422, "error": "step_refused"}}, *steps[1:]]
+    await db.execute(update(Proposal).where(Proposal.id == proposal_id).values(steps=failed))
+    await db.flush()
+    model.queue(reading(products=[], tell_client=False))
+    third = await wrap(as_owner, booking_id)
+    assert third.status_code == 201, third.text
+
+
 async def test_the_next_visit_is_the_open_time_nearest_the_visits_time_of_day(
     as_owner: httpx.AsyncClient, chat: None, model: FakeLanguageModel, db: AsyncSession
 ) -> None:

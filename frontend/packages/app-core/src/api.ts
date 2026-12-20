@@ -241,6 +241,7 @@ const FAILURES: Record<string, (detail: FailureDetail) => string> = {
     wrap_up_unknown_item: () => strings.api.wrapUpUnknownItem,
     wrap_up_no_open_time: () => strings.api.wrapUpNoOpenTime,
     wrap_up_empty: () => strings.api.wrapUpEmpty,
+    wrap_up_started: () => strings.api.wrapUpStarted,
     dispute_closed: () => strings.api.disputeClosed,
     dispute_past_due: () => strings.api.disputePastDue,
 };

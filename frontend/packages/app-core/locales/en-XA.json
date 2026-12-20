@@ -15269,6 +15269,9 @@
     "api.wrapUpEmpty": {
         "message": "[Ţĥé ŵŕåþ-ûþ ðîðñ'ţ åšķ ƒöŕ å ñöţé, å þŕöðûçţ, å ƀööķîñĝ öŕ å ţéẋţ. one two three four]"
     },
+    "api.wrapUpStarted": {
+        "message": "[Å šţéþ öƒ ţĥîš ṽîšîţ'š éåŕļîéŕ ŵŕåþ-ûþ åļŕéåðý ŕåñ. Åþþŕöṽé ţĥåţ çåŕð åĝåîñ ţö ƒîñîšĥ îţ. one two three four five six]"
+    },
     "api.disputeClosed": {
         "message": "[Ţĥîš ðîšþûţé îš çļöšéð, šö éṽîðéñçé çåñ'ţ ƀé šéñţ åñýɱöŕé. one two three four]"
     },

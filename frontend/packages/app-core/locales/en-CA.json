@@ -16451,6 +16451,10 @@
     "api.wrapUpEmpty": {
         "message": "The wrap-up didn't ask for a note, a product, a booking or a text."
     },
+    "api.wrapUpStarted": {
+        "message": "A step of this visit's earlier wrap-up already ran. Approve that card again to finish it.",
+        "description": "Refuses a new wrap-up while an earlier one for the same visit is partly done, so nothing is billed or booked twice."
+    },
     "api.disputeClosed": {
         "message": "This dispute is closed, so evidence can't be sent anymore."
     },

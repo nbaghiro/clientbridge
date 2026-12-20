@@ -122,6 +122,8 @@ from clientbridge.services.proposals import (
     ProposalService,
     RouteCaller,
     assert_assistant_on,
+    started,
+    steps_of,
 )
 
 ToolLabel = Literal["read", "write", "outbound", "money", "excluded"]
@@ -1838,6 +1840,7 @@ class AssistantService:
         if wrapped is not None:
             return wrapped
         visit = await self._checked_in(data.booking_id)
+        await self._assert_unstarted(visit.booking.id)
         locale = locale_for(business=business)
         deadline = time.monotonic() + TURN_SECONDS
         draft = await self._read_wrap_up(business, data.transcript, deadline)
@@ -1917,6 +1920,20 @@ class AssistantService:
         if prior is None:
             return None
         return await self.get(str(prior["conversation_id"]))
+
+    async def _assert_unstarted(self, booking_id: str) -> None:
+        """Refuses while an open card for the visit has a step that ran, so none runs twice."""
+        found = await self.db.scalars(
+            scoped(Proposal, self.biz).where(
+                Proposal.subject_type == "booking",
+                Proposal.subject_id == booking_id,
+                Proposal.status == "open",
+            )
+        )
+        if any(started(steps_of(proposal)) for proposal in found):
+            raise Conflict(
+                "an earlier wrap-up of this visit has a step that ran", code="wrap_up_started"
+            )
 
     async def _checked_in(self, booking_id: str) -> _Visit:
         """The visit, once checked in, for owners, admins and the member doing it."""
@@ -2095,6 +2112,8 @@ class AssistantService:
         ]
         try:
             async with transaction(self.db):
+                # the earlier card may have been approved while this one was drafting
+                await self._assert_unstarted(booking.id)
                 self.db.add(
                     Conversation(
                         id=conversation_id,
