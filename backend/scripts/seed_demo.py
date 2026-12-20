@@ -871,6 +871,8 @@ APPTS = [
 ]
 
 INV_SEQ = [1000]
+# Casey Park's unpaid groom, numbered right after APPTS so the second follow-up never moves
+OWING_VISIT = ("cl_regular_75", "sj_regular_75", "it_groom_sm", "st_owner", -31, 11)
 
 
 def seed_appointments() -> None:
@@ -915,6 +917,42 @@ def seed_appointments() -> None:
         )
         if status == "completed":
             _invoice_for(i, client, bk, item_id, price, dur, tax, member, d)
+
+
+def seed_owing_visit() -> None:
+    client, pet, item_id, member, d, h = OWING_VISIT
+    item = next(x for x in ITEMS if x[0] == item_id)
+    price, dur, tax = item[3], item[4] or 60, item[6]
+    start = at(d, h)
+    rows.append(
+        Slot(
+            id="ses_owing",
+            business_id=BIZ,
+            item_id=item_id,
+            staff_id=member,
+            starts_at=start,
+            ends_at=start + timedelta(minutes=dur),
+            capacity=1,
+            status="completed",
+        )
+    )
+    rows.append(
+        Booking(
+            id="bk_owing",
+            business_id=BIZ,
+            slot_id="ses_owing",
+            starts_at=start,
+            staff_id=member,
+            client_id=client,
+            subject_id=pet,
+            status="completed",
+            source="manual",
+            price_cents=price,
+            confirmed_at=at(d - 1, 12),
+            completed_at=start + timedelta(minutes=dur),
+        )
+    )
+    _invoice_for(0, client, "bk_owing", item_id, price, dur, tax, member, d, True, owing=True)
 
 
 def _invoice_for(
@@ -1880,8 +1918,6 @@ INSERT_ORDER = [
 
 FILLER_ITEMS = ["it_groom_sm", "it_bath", "it_nails", "it_deshed", "it_cat"]
 FILLER_STAFF = ["st_owner", "st_diego", "st_priya"]
-# the first filler visit from this day on is left unpaid, a second overdue invoice to follow up
-OWING_FROM = -30
 
 
 def _working_hours(member: str, day: date) -> tuple[time, time] | None:
@@ -1901,7 +1937,6 @@ def seed_calendar_filler() -> None:
     """Steady bookings from four months back to a month out; past ones are completed and paid."""
     rng = random.Random(7)
     INV_SEQ[0] = max(INV_SEQ[0], 1100)  # above the hand-numbered invoices
-    owing = False
     pairs = sorted({(client, pet) for *_, client, pet, _ in APPTS})
     busy = [(r.staff_id, r.starts_at, r.ends_at) for r in rows if isinstance(r, Slot)]
     n = 0
@@ -1973,11 +2008,7 @@ def seed_calendar_filler() -> None:
                     )
                 )
                 if done:
-                    unpaid = not owing and d >= OWING_FROM
-                    owing = owing or unpaid
-                    _invoice_for(
-                        n, client, bk, item_id, price, dur, tax, member, d, True, owing=unpaid
-                    )
+                    _invoice_for(n, client, bk, item_id, price, dur, tax, member, d, True)
 
 
 SERIES_VISITS = 8
@@ -2194,6 +2225,7 @@ def build_birchbark(as_of: datetime | None = None) -> DemoContext:
     seed_lapsed_entitlements()
     seed_payment_methods()
     seed_appointments()
+    seed_owing_visit()
     seed_estimates()
     seed_platform(owner)
     seed_coverage()

@@ -359,9 +359,15 @@ def test_the_seed_gives_the_assistant_two_follow_ups_and_a_chargeback_with_its_p
         s for s in ctx.all(Signature) if s.client_id == disputed.client_id and s.status == "signed"
     ]
     assert signed and all(s.signed_at is not None and s.signed_at < visit.starts_at for s in signed)
+
+
+@pytest.mark.parametrize("days", range(7))
+def test_the_seed_names_the_same_two_follow_ups_on_every_weekday(days: int) -> None:
+    ctx = build_birchbark(FROZEN + timedelta(days=days))
     paid = {p.invoice_id for p in ctx.all(Payment)}
-    for invoice_id in ("inv_1003", "inv_1416"):
+    for invoice_id, client_id in (("inv_1003", "cl_marcus"), ("inv_1012", "cl_regular_75")):
         invoice = ctx.get(Invoice, invoice_id)
+        assert invoice.client_id == client_id
         assert invoice.overdue_notified_at is not None
         assert invoice.overdue_notified_at <= ctx.now - timedelta(days=7)
-    assert "inv_1416" not in paid
+    assert "inv_1012" not in paid

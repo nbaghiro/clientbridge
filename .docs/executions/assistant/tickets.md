@@ -88,7 +88,7 @@ Staging reseeds its demo businesses every night at 03:00 or 04:00 Vancouver time
    **Expect:** the change happens once, the item leaves Today on web and phones, and the record shows who approved it and when.
 4. Dismiss another prepared reply, and snooze a third until tomorrow.
    **Expect:** both leave Today; the snoozed one is listed under Snoozed with its time.
-5. Open Casey Park's follow-up, record a partial payment on `inv_1416` in another tab, then approve.
+5. Open Casey Park's follow-up, record a partial payment on `inv_1012` in another tab, then approve.
    **Expect:** it's refused as out of date and leaves Today. The next playbook run (every 15 minutes, or `make playbooks` locally) prepares a new one for the amount left.
 6. Select both follow-ups (Marcus's and Casey Park's new one) and press Approve twice quickly.
    **Expect:** each invoice is reminded once.
@@ -165,7 +165,7 @@ Staging reseeds its demo businesses every night at 03:00 or 04:00 Vancouver time
 ### Overdue invoice follow-ups (CB-74)
 
 **Covers:** the follow-up playbook on Today, web and mobile
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (CB-71). The seed dates the automatic overdue notices of Marcus's `inv_1003` and Casey Park's `inv_1416` 11 and 16 days back, so each gets a follow-up, and Liam's `inv_1005` 3 days back, so it doesn't yet.
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (CB-71). The seed dates the automatic overdue notices of Marcus's `inv_1003` and Casey Park's `inv_1012` 10 to 17 days back, so each gets a follow-up, and Liam's `inv_1005` 2 to 5 days back, so it doesn't yet.
 
 **Where to test**
 
@@ -175,7 +175,7 @@ Staging reseeds its demo businesses every night at 03:00 or 04:00 Vancouver time
 **QA steps**
 
 1. Open Today as the owner.
-   **Expect:** two follow-ups, for Marcus's `inv_1003` and Casey Park's `inv_1416`, each with the amount left and how late it is, matching the invoice; none for Liam's `inv_1005`, whose notice isn't a week old yet, and none for paid invoices.
+   **Expect:** two follow-ups, for Marcus's `inv_1003` and Casey Park's `inv_1012`, each with the amount left and how late it is, matching the invoice; none for Liam's `inv_1005`, whose notice isn't a week old yet, and none for paid invoices.
 2. Open Marcus's follow-up.
    **Expect:** it mentions Marcus's next visit when one is booked within a week, and says the reminder text and payment link are the ones the app always sends.
 3. Record a partial payment on `inv_1003`.
@@ -357,8 +357,8 @@ Staging reseeds its demo businesses every night at 03:00 or 04:00 Vancouver time
    **Expect:** no wrap-up, since it isn't checked in.
 2. Open the checked-in visit and wrap up by voice, naming its pet, for example: "Cooper was great, nails trimmed, add the paw and nose balm, book Cooper again in six weeks and let the owner know."
    **Expect:** a live transcript, then one proposal with the visit note, Paw & Nose Balm (60g) from the catalog, a booking six weeks out at an open time, and the text.
-3. Choose Edit, change the text to the pet's owner and approve.
-   **Expect:** Edit opens the text, not the visit note; the note on the visit, the balm on the bill, the booking and the edited text, each once.
+3. Change the text to the pet's owner in the Text to send field under the proposal and approve.
+   **Expect:** the field holds the text, not the visit note; the note on the visit, the balm on the bill, the booking and the edited text, each once.
 4. Sign in as Diego.
    **Expect:** Priya's visit isn't in his schedule, so he has nothing to wrap up.
 

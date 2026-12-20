@@ -71,7 +71,7 @@ from tests.llm import ZONE, MemorySpendStore, says
 # what the seed leaves for Birchbark: four unanswered questions, two follow-ups and a dispute
 SEED_THREADS = {"th_amelie", "th_david", "th_marcus", "th_sophie"}
 SEED_FOLLOW_UP = "inv_1003"
-SEED_FOLLOW_UPS = {SEED_FOLLOW_UP, "inv_1416"}
+SEED_FOLLOW_UPS = {SEED_FOLLOW_UP, "inv_1012"}
 SEED_DISPUTE = "pay_1006"
 SEED_WORK = {*SEED_THREADS, *SEED_FOLLOW_UPS, SEED_DISPUTE}
 
