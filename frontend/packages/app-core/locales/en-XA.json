@@ -15467,6 +15467,12 @@
     "proposals.draftLabel": {
         "message": "[Ţéẋţ ţö šéñð one two]"
     },
+    "proposals.noteLabel": {
+        "message": "[Ñöţé ţö šåṽé one two]"
+    },
+    "proposals.evidenceLabel": {
+        "message": "[Éṽîðéñçé ţö šéñð one two]"
+    },
     "proposals.answerLabel": {
         "message": "[Ýöûŕ åñšŵéŕ one two]"
     },

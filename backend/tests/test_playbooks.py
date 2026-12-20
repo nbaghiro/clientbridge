@@ -42,6 +42,7 @@ from clientbridge.services.playbooks import (
     PLAYBOOKS_JOB,
     QUESTION_CHARS,
     run_playbooks,
+    shortened,
     unsupported,
 )
 from clientbridge.services.proposals import Called, get_route_caller, run_prune_proposals
@@ -1265,4 +1266,10 @@ async def test_a_question_leaves_room_in_the_memory_for_its_answer(
     model.decision, model.question = "ask", "Is there parking? " * 20
     assert await prepare(subject_id="th_sophie") == 1
     (step,) = (await open_proposals(db))["th_sophie"].steps
-    assert len(str(step["question"])) <= QUESTION_CHARS
+    question = str(step["question"])
+    assert len(question) <= QUESTION_CHARS
+    assert question == "Is there parking? " * 6 + "Is there…"
+    assert shortened("Is there parking?", 12) == "Is there…"
+    assert shortened("Supercalifragilistic", 8) == "Superca…"
+    assert shortened("Short?", 12) == "Short?"
+    assert shortened("Is it free? Thanks", 13) == "Is it free?…"

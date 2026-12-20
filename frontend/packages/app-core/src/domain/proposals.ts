@@ -193,6 +193,13 @@ function draftIndex(steps: readonly StepData[]): number {
     const text = steps.findIndex((s) => editable(s) && s.route === "POST /v1/messages");
     return text >= 0 ? text : steps.findIndex(editable);
 }
+/** The editor's name, from what its step writes: a text, a note or the bank's evidence. */
+function editorLabel(step: StepData | undefined): string {
+    const p = strings.proposals;
+    if (step?.route === "POST /v1/notes") return p.noteLabel;
+    if (step?.route.endsWith("/dispute-evidence") === true) return p.evidenceLabel;
+    return p.draftLabel;
+}
 const idIn = (body: Record<string, unknown>, key: string): string | null =>
     typeof body[key] === "string" ? body[key] : null;
 
@@ -292,6 +299,7 @@ export interface Proposal {
     // the step whose words can be edited before approving, while nothing has run
     draftStep: number | null;
     draft: string | null;
+    draftLabel: string;
     question: string | null;
     sources: ProposalLink[];
     createdAt: Date;
@@ -452,6 +460,7 @@ export function buildProposal(
                 : kind === "question"
                   ? ""
                   : textOf(steps[draftStep] ?? EMPTY_STEP),
+        draftLabel: editorLabel(draftStep === null ? undefined : steps[draftStep]),
         question,
         sources: proposalSources(row, kind, zone),
         createdAt,
@@ -561,6 +570,7 @@ export function chatProposal(out: ProposalOut, names: StepNames, zone: string): 
         steps: changeSteps(steps, names, zone, out.failed),
         draftStep,
         draft: draftStep === null ? null : textOf(steps[draftStep] ?? EMPTY_STEP),
+        draftLabel: editorLabel(draftStep === null ? undefined : steps[draftStep]),
         question: null,
         sources: [],
         createdAt: parseTimestamp(out.created_at),

@@ -16684,6 +16684,14 @@
     "proposals.draftLabel": {
         "message": "Text to send"
     },
+    "proposals.noteLabel": {
+        "message": "Note to save",
+        "description": "The editor on a card whose editable step saves a note"
+    },
+    "proposals.evidenceLabel": {
+        "message": "Evidence to send",
+        "description": "The editor on a card whose editable step sends dispute evidence to the bank"
+    },
     "proposals.answerLabel": {
         "message": "Your answer"
     },

@@ -168,7 +168,7 @@ export function ProposalDrawer({
                 <ChangeCard {...card}>
                     {showEditor ? (
                         <TextField
-                            label={question ? s.answerLabel : s.draftLabel}
+                            label={question ? s.answerLabel : proposal.draftLabel}
                             multiline
                             rows={question ? 3 : 5}
                             autoFocus

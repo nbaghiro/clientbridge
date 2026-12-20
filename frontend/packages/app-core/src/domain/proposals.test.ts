@@ -573,6 +573,16 @@ describe("steps", () => {
         expect(chatProposal(noteOnly, NAMES, ZONE).draftStep).toBe(0);
     });
 
+    it("names the editor after the step it edits", () => {
+        const one = (route: string) =>
+            chatProposal(out({ steps: [{ route, body: { body: "Hi" } }] }), NAMES, ZONE).draftLabel;
+        expect(one("POST /v1/messages")).toBe(strings.proposals.draftLabel);
+        expect(one("POST /v1/notes")).toBe(strings.proposals.noteLabel);
+        expect(one("POST /v1/payments/pay_1/dispute-evidence")).toBe(
+            strings.proposals.evidenceLabel,
+        );
+    });
+
     it("shows a running card as running, and it can't be decided until the run ends", () => {
         const steps = [
             {

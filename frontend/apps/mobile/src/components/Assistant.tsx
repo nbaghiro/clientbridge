@@ -104,12 +104,6 @@ export function AskAbout({ record, onLeave }: { record: RecordLink; onLeave: () 
     );
 }
 
-/** The editor is named after the step it edits: a text, a note or the bank's evidence. */
-export function draftLabel(proposal: Proposal): string {
-    const step = proposal.draftStep === null ? undefined : proposal.steps[proposal.draftStep];
-    return step?.title ?? strings.proposals.draftLabel;
-}
-
 function ChatCard({
     proposal,
     busy,
@@ -151,7 +145,7 @@ function ChatCard({
         >
             {editing ? (
                 <TextField
-                    label={draftLabel(proposal)}
+                    label={proposal.draftLabel}
                     multiline
                     rows={4}
                     value={text}
@@ -784,7 +778,7 @@ export function WrapUpSheet({ bookingId, onClose }: { bookingId: string; onClose
                 >
                     {review.canEdit ? (
                         <TextField
-                            label={draftLabel(card)}
+                            label={card.draftLabel}
                             multiline
                             rows={4}
                             value={review.text}

@@ -117,6 +117,17 @@ class _ModelFailed(Exception):
     pass
 
 
+def shortened(text: str, limit: int) -> str:
+    """The text within the limit, cut after a whole word and marked with an ellipsis."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    # the word the limit falls in is left out whole
+    if not (text[limit - 1].isspace() or cut[-1].isspace()) and len(cut.split()) > 1:
+        cut = cut.rsplit(None, 1)[0]
+    return cut.rstrip(" ,;:.-") + "…"
+
+
 @cache
 def prompt(name: str) -> str:
     return (PROMPTS / f"{name}.md").read_text()
@@ -400,7 +411,7 @@ class Playbook:
         if decision is None or decision.decision == "skip":
             return True
         if decision.decision == "ask":
-            question = decision.question.strip()[:QUESTION_CHARS]
+            question = shortened(decision.question.strip(), QUESTION_CHARS)
             if not question:
                 return True
             step = ProposalStep(

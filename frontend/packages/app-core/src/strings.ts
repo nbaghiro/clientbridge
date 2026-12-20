@@ -5526,6 +5526,8 @@ interface Strings {
         readonly snooze: string;
         readonly snoozed: string;
         readonly draftLabel: string;
+        readonly noteLabel: string;
+        readonly evidenceLabel: string;
         readonly answerLabel: string;
         readonly answerLeft: (count: number) => string;
         readonly sourcesTitle: string;

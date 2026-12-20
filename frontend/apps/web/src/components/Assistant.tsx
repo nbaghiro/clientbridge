@@ -190,7 +190,7 @@ function ChatCard({ proposal, chat }: { proposal: Proposal; chat: Chat }) {
         >
             {editing && editable ? (
                 <TextField
-                    label={p.draftLabel}
+                    label={proposal.draftLabel}
                     multiline
                     rows={4}
                     value={text}

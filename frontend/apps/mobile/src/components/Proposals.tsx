@@ -28,7 +28,6 @@ import { StyleSheet, Text, View } from "react-native";
 
 import { api } from "../lib/api";
 import { useOpenLink } from "../lib/links";
-import { draftLabel } from "./Assistant";
 
 const c = theme.colors;
 const p = strings.proposals;
@@ -129,7 +128,7 @@ function ProposalSheet({ proposal, onClose }: { proposal: Proposal; onClose: () 
             >
                 {editing || (question && live) ? (
                     <TextField
-                        label={question ? p.answerLabel : draftLabel(proposal)}
+                        label={question ? p.answerLabel : proposal.draftLabel}
                         multiline
                         rows={question ? 3 : 5}
                         maxLength={review.maxLength}

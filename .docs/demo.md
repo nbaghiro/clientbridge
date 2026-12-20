@@ -49,24 +49,24 @@ The sections below cover what each business adds.
 
 ## Which demo shows what
 
-| To try | Use |
-| --- | --- |
-| Estimates, accepting and booking the job | Northlight, Brightwater, Foothills, Fieldnote, Clearcoat |
-| On my way and arriving at a client's place | Northlight, Brightwater, Foothills, Clearcoat |
-| Add-ons that lengthen a visit | Brightwater, Northlight, Clearcoat |
-| A crew of two on one job | Northlight, Brightwater, Foothills, Fieldnote, Clearcoat |
-| Staff who offer only some services | Maple and Main, Harbourside, Inkwell, Cedar, Ridgeline, Fieldnote, Clearcoat, Riverbend |
-| Shared rooms, tables and cars | Riverbend, Harbourside, Ridgeline, Lakeside |
-| Repeating series | Birchbark, Cedar, Brightwater, Lakeside, Maple and Main, Foothills, Harbourside, Inkwell |
-| Packs, including a pack for one pet, student or vehicle | Birchbark, Cedar, Ridgeline, Lakeside, Maple and Main, Fieldnote, Harbourside, Foothills, Clearcoat, Riverbend |
-| Memberships and plans | Birchbark, Cedar, Ridgeline, Lakeside, Foothills, Clearcoat |
-| Classes with a waitlist | Birchbark, Cedar, Ridgeline, Lakeside |
-| Programs and camps (enrol in every day at once) | Lakeside, Ridgeline, Riverbend |
-| Pickup permissions | Lakeside |
-| Visit records and the insurance receipt | Harbourside (Maple and Main uses visit records for colour formulas) |
-| Gift cards | most demos; Brightwater and Clearcoat show one bought for a parent |
-| A trial plan | Cedar |
-| The assistant: prepared replies, an overdue follow-up and dispute evidence | Birchbark |
+| To try                                                                     | Use                                                                                                            |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Estimates, accepting and booking the job                                   | Northlight, Brightwater, Foothills, Fieldnote, Clearcoat                                                       |
+| On my way and arriving at a client's place                                 | Northlight, Brightwater, Foothills, Clearcoat                                                                  |
+| Add-ons that lengthen a visit                                              | Brightwater, Northlight, Clearcoat                                                                             |
+| A crew of two on one job                                                   | Northlight, Brightwater, Foothills, Fieldnote, Clearcoat                                                       |
+| Staff who offer only some services                                         | Maple and Main, Harbourside, Inkwell, Cedar, Ridgeline, Fieldnote, Clearcoat, Riverbend                        |
+| Shared rooms, tables and cars                                              | Riverbend, Harbourside, Ridgeline, Lakeside                                                                    |
+| Repeating series                                                           | Birchbark, Cedar, Brightwater, Lakeside, Maple and Main, Foothills, Harbourside, Inkwell                       |
+| Packs, including a pack for one pet, student or vehicle                    | Birchbark, Cedar, Ridgeline, Lakeside, Maple and Main, Fieldnote, Harbourside, Foothills, Clearcoat, Riverbend |
+| Memberships and plans                                                      | Birchbark, Cedar, Ridgeline, Lakeside, Foothills, Clearcoat                                                    |
+| Classes with a waitlist                                                    | Birchbark, Cedar, Ridgeline, Lakeside                                                                          |
+| Programs and camps (enrol in every day at once)                            | Lakeside, Ridgeline, Riverbend                                                                                 |
+| Pickup permissions                                                         | Lakeside                                                                                                       |
+| Visit records and the insurance receipt                                    | Harbourside (Maple and Main uses visit records for colour formulas)                                            |
+| Gift cards                                                                 | most demos; Brightwater and Clearcoat show one bought for a parent                                             |
+| A trial plan                                                               | Cedar                                                                                                          |
+| The assistant: prepared replies, an overdue follow-up and dispute evidence | Birchbark                                                                                                      |
 
 ## The businesses
 
@@ -99,7 +99,7 @@ Birchbark is built by hand in `scripts/seed_demo.py` rather than on the demo eng
 | Today's bath checked in, groomer off to a house call | Cooper (`bk_today_cooper`) and Miso (`bk_today_miso`, with the house-call note)                  |
 | Paid by Tap to Pay with a tip                        | Willow (`bk_tap_willow`, `ord_tap`): a bath and treats, with Diego's tip                         |
 | 5-bath pack for one pet                              | Rex (`pkg_marcus`), two baths used                                                               |
-| Overdue invoices                                     | Marcus (`inv_1002`, `inv_1003`), Casey Park (`inv_1416`) and Liam (`inv_1005`)                   |
+| Overdue invoices                                     | Marcus (`inv_1003`), Casey Park (`inv_1416`) and Liam (`inv_1005`)                               |
 | Refunds                                              | Olivia (`pay_refr`) and Noah's goodwill credit on a sale (`pay_demo_partial_refund`)             |
 | No-show                                              | Grace (`bk_011`)                                                                                 |
 | Daycare membership, paused and past due              | David (`sub_david`), Priscilla (`sub_priscilla`) and Ethan (`sub_pastdue`)                       |
