@@ -148,6 +148,8 @@ test("AI-E2E-11 moving a visit and texting the client comes back as one card wit
     await expect(answer(chat, "Done. The visit moved and the client has the text.")).toBeVisible({
         timeout: 90_000,
     });
+    const told = strings.ui.stepState(p.step.text(fixture.clientName), strings.ui.stepDone);
+    await expect(card.getByRole("status").filter({ hasText: told })).toHaveCount(1);
 
     const [after] = await select<{ starts_at: Date }>`
         SELECT starts_at FROM bookings WHERE id = ${bookingId}`;

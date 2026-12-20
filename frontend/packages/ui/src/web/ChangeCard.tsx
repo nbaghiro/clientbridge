@@ -39,10 +39,17 @@ function Step({ step }: { step: ChangeStep }) {
             />
             <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
-                    <span className="min-w-0 flex-1">{step.title}</span>
+                    {/* once a step has a state, the status names it, as mobile announces it */}
+                    <span className="min-w-0 flex-1" aria-hidden={label !== null}>
+                        {step.title}
+                    </span>
                     <span role="status" className={STATE_TONE[step.state]}>
                         {mark === null ? null : <Icon name={mark} size={15} />}
-                        {label === null ? null : <span className="sr-only">{label}</span>}
+                        {label === null ? null : (
+                            <span className="sr-only">
+                                {strings.ui.stepState(step.title, label)}
+                            </span>
+                        )}
                     </span>
                 </p>
                 {step.text !== null ? (
