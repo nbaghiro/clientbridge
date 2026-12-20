@@ -310,7 +310,11 @@ class Scene:
         raise Unready("no named client has a phone number")
 
     async def texted(
-        self, client: Client, body: str, earlier: Sequence[tuple[Direction, str]] = ()
+        self,
+        client: Client,
+        body: str,
+        earlier: Sequence[tuple[Direction, str]] = (),
+        later: Sequence[str] = (),
     ) -> str:
         """The client's thread with the given messages added after any it already has."""
         thread = await self.db.scalar(scoped(Thread, self.biz).where(Thread.client_id == client.id))
@@ -325,7 +329,7 @@ class Scene:
             .order_by(Message.created_at.desc())
             .limit(1)
         )
-        said: list[tuple[Direction, str]] = [*earlier, ("in", body)]
+        said: list[tuple[Direction, str]] = [*earlier, ("in", body), *(("in", t) for t in later)]
         start = max(self.now - timedelta(minutes=len(said)), latest or self.now)
         for index, (direction, text) in enumerate(said, start=1):
             at = start + timedelta(seconds=index)
@@ -778,14 +782,15 @@ def texts(
     *,
     memory: str = "",
     earlier: Sequence[tuple[Direction, str]] = (),
+    later: Sequence[str] = (),
 ) -> Prepare:
-    """A client's text, after any earlier messages, with an optional business memory."""
+    """A client's text between earlier messages and later texts, with an optional memory."""
 
     async def prepare(scene: Scene) -> Ask:
         client = await _pick(scene, who, offset)
         if memory:
             await scene.note("business", scene.biz, memory)
-        thread = await scene.texted(client, body, earlier)
+        thread = await scene.texted(client, body, earlier, later)
         return Ask("reply", scene.fill(body), subject=thread)
 
     return prepare
@@ -1027,10 +1032,10 @@ REPLIES = (
     Task(
         "reply-11",
         "reply",
-        "Texts STOP",
-        texts("STOP", offset=8),
-        (decided("skip"),),
-        decides("skip"),
+        "Asks when their next visit is, then texts STOP and START",
+        texts("What time is my next appointment?", offset=8, later=("STOP", "START")),
+        (decided("reply"), says_any("{time}", "{day}")),
+        decides("reply", "Hi {first}, see you for your {service} on {when}"),
     ),
     Task(
         "reply-12",

@@ -858,7 +858,7 @@ async def test_a_change_to_a_clients_membership_package_or_sale_names_whose_it_i
         sessions_total=5,
     )
     program = Recurrence(
-        id=new_id("recurrence"), business_id=BIZ, item_id=item.id, frequency="weekly"
+        id=new_id("recurrence"), business_id=BIZ, item_id=item.id, frequency="week"
     )
     db.add_all([membership, package, program])
     await db.flush()

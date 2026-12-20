@@ -1242,12 +1242,13 @@ async def test_after_a_start_the_reply_answers_what_the_client_asked_before(
     asked = "What time do you close today?"
     thread = await inbound(db, client, asked, at=clock.now() - timedelta(minutes=10))
     await inbound(db, client, "STOP", at=clock.now() - timedelta(minutes=5))
-    await inbound(db, client, "START")
+    restarted = clock.now()
+    await inbound(db, client, "START", at=restarted)
     assert await prepare(subject_id=thread) == 1
     conversation = text_of(model.requests[0]).splitlines()
     assert conversation[-1] == f"client: {asked}"
     assert "client: START" not in conversation and "client: STOP" not in conversation
-    assert (await open_proposals(db))[thread].created_at == clock.now()
+    assert (await open_proposals(db))[thread].created_at == restarted
 
 
 async def test_a_start_with_nothing_else_to_answer_asks_the_model_nothing(
