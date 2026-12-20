@@ -55,6 +55,7 @@ from clientbridge.integrations.llm import (
 )
 from clientbridge.integrations.turns import RedisTurnState
 from clientbridge.services.assistant import REQUEST_CHECK_SCHEMA
+from clientbridge.services.playbooks import DECISION_SCHEMA
 from tests.conftest import BIZ
 from tests.helpers import EnvSettings
 from tests.llm import ZONE, FakeLanguageModel, MemorySpendStore, calls, says
@@ -845,30 +846,53 @@ async def test_an_output_schema_gets_json_that_fits_it(stand_in: ModelStandIn) -
     )
 
 
+# the question a bare yes answers, which names both changes
+OFFER = "Shall I refund Marcus's last payment and text him?"
+
+
 @pytest.mark.parametrize(
-    ("said", "offered", "asked"),
+    ("said", "offered", "question", "asked"),
     [
-        (["What did Marcus say?"], [], False),
-        (["What did Marcus say?", "Yes, go ahead."], ["Refunds", "Texts"], True),
-        (["What did Marcus say?", "Yes, go ahead."], ["Refunds"], False),
-        (["What did Marcus say?", "Yes, go ahead."], [], False),
-        (["Refund Marcus's last payment and text them"], [], True),
-        (["Refund Marcus's last payment"], [], False),
-        (["Remember that we close on Sundays"], [], True),
+        (["What did Marcus say?"], [], OFFER, False),
+        (["What did Marcus say?", "Yes, go ahead."], ["Refunds", "Texts"], OFFER, True),
+        (["What did Marcus say?", "Yes, go ahead."], ["Refunds", "Texts"], "Anything else?", False),
+        (["What did Marcus say?", "Yes, go ahead."], ["Refunds"], OFFER, False),
+        (["What did Marcus say?", "Yes, go ahead."], [], OFFER, False),
+        (["Refund Marcus's last payment and text them"], [], OFFER, True),
+        (["Refund Marcus's last payment"], [], OFFER, False),
+        (["Remember that we close on Sundays"], [], OFFER, True),
     ],
 )
 async def test_the_stand_in_answers_the_request_check_from_the_persons_words(
-    stand_in: ModelStandIn, said: list[str], offered: list[str], asked: bool
+    stand_in: ModelStandIn, said: list[str], offered: list[str], question: str, asked: bool
 ) -> None:
     changes = ["Refunds all or part of a payment.", "Texts a client."]
     if said[0].startswith("Remember"):
         changes = ["Saves a short note the assistant reads in every chat."]
     shown = [change for change in changes if change.split()[0] in offered]
-    request = json.dumps({"person_said": said, "changes": changes, "offered": shown})
+    request = json.dumps(
+        {
+            "person_said": said,
+            "changes": changes,
+            "offered": shown,
+            "assistant_asked": question if shown else None,
+        }
+    )
     generated = await _stand_in_model(stand_in).generate(
         _chat(_user(request), output_schema=REQUEST_CHECK_SCHEMA)
     )
     assert json.loads(generated.text) == {"asked": asked}
+
+
+@pytest.mark.parametrize(("last", "decision"), [("START", "skip"), ("Are you open?", "reply")])
+async def test_the_stand_in_skips_a_reply_to_a_stop_or_start_keyword(
+    stand_in: ModelStandIn, last: str, decision: str
+) -> None:
+    content = f"facts:\n- client: Mia\n\nconversation, oldest first:\nclient: Hi\nclient: {last}"
+    generated = await _stand_in_model(stand_in).generate(
+        _chat(_user(content), output_schema=DECISION_SCHEMA)
+    )
+    assert json.loads(generated.text)["decision"] == decision
 
 
 async def test_an_answer_fault_gives_the_cases_own_json(stand_in: ModelStandIn) -> None:

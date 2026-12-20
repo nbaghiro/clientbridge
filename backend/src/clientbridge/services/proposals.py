@@ -409,8 +409,16 @@ class ProposalService:
         asking = next((i for i, step in enumerate(steps) if step.question), None)
         if asking is None:
             raise Unprocessable("this proposal asks no question", code="proposal_no_question")
+        from clientbridge.services.notes import MEMORY_CHARS, MEMORY_LIMITS  # notes imports this
+
         # the memory reads on its own in every later draft, so it keeps what it answers
         memory = f"{steps[asking].question} {text}"
+        parent = steps[asking].body.get("parent_type")
+        if parent in MEMORY_LIMITS and len(memory) > MEMORY_CHARS:
+            raise Unprocessable(
+                f"the question and answer are kept together in at most {MEMORY_CHARS} characters",
+                code="answer_too_long",
+            )
         return await self.approve(proposal_id, [StepEdit(step=asking, text=memory)], caller)
 
     async def dismiss(self, proposal_id: str) -> ProposalOut:
@@ -651,10 +659,15 @@ class ProposalService:
         if proposal.conversation_id is not None or subject_id is None:
             return False
         if proposal.subject_type == "thread":
+            # a broadcast reaches every thread but answers none of them
             newer = await self.db.scalar(
                 scoped(Message, self.biz)
                 .with_only_columns(Message.id)
-                .where(Message.thread_id == subject_id, Message.created_at > made)
+                .where(
+                    Message.thread_id == subject_id,
+                    Message.created_at > made,
+                    Message.broadcast_id.is_(None),
+                )
                 .limit(1)
             )
             return newer is not None

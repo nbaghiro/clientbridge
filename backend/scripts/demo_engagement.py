@@ -622,6 +622,7 @@ SIGNERS = (
     ("cl_sophie", "sj_mochi", False),
     ("cl_priscilla", "sj_kobe", False),
     ("cl_liam", "sj_maple", False),
+    ("cl_grace", "sj_pepper", True),
 )
 
 

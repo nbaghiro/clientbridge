@@ -172,6 +172,8 @@ export function ProposalDrawer({
                             multiline
                             rows={question ? 3 : 5}
                             autoFocus
+                            maxLength={review.maxLength}
+                            hint={review.hint}
                             value={review.text}
                             onChange={review.setText}
                         />

@@ -16382,6 +16382,9 @@
     "api.conversationNotFound": {
         "message": "This conversation was deleted or is no longer available."
     },
+    "api.answerTooLong": {
+        "message": "Your answer is kept with the question as one memory, and together they're too long. Shorten the answer and try again."
+    },
     "api.proposalStale": {
         "message": "This is out of date: the record changed after it was prepared. Nothing was changed."
     },
@@ -16648,6 +16651,11 @@
     },
     "proposals.answerLabel": {
         "message": "Your answer"
+    },
+    "proposals.answerLeft": {
+        "message": "{count, plural, one {# character left} other {# characters left}}",
+        "description": "Under the answer to a question: how much more fits, since the answer is kept with the question",
+        "args": ["count"]
     },
     "proposals.sourcesTitle": {
         "message": "Prepared from"

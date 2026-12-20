@@ -327,6 +327,11 @@ def _reply_keyword(body: str) -> str:
     return bare if bare in _LOOSE_STOP_WORDS else text
 
 
+def is_reply_keyword(body: str) -> bool:
+    """A STOP or START reply, which changes what may be texted and asks nothing."""
+    return _reply_keyword(body) in STOP_WORDS | START_WORDS
+
+
 async def route_inbound_sms(db: AsyncSession, business_id: str, number: str) -> Client | None:
     """The business's one live client on the number, archived or not, as it still holds it."""
     return await db.scalar(

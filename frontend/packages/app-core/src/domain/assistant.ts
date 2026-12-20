@@ -22,6 +22,7 @@ import type { Intent } from "../ui";
 import { type Viewer, isManager } from "./auth";
 import type { ShellTarget } from "./navigation";
 import {
+    MEMORY_CHARS,
     type Proposal,
     type ProposalLink,
     type ProposalOut,
@@ -43,7 +44,6 @@ type SpendOut = Schemas["SpendOut"];
 
 // The spend limit is in US dollars, as Google bills it.
 const SPEND_CURRENCY = "USD";
-const MEMORY_CHARS = 300;
 const MEMORY_LIMITS = { business: 50, personal: 20 } as const;
 // a dropped stream is read back from the conversation, checking this often while the turn runs
 const RECOVER_MS = 2000;

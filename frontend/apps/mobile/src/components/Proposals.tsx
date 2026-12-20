@@ -132,6 +132,8 @@ function ProposalSheet({ proposal, onClose }: { proposal: Proposal; onClose: () 
                         label={question ? p.answerLabel : draftLabel(proposal)}
                         multiline
                         rows={question ? 3 : 5}
+                        maxLength={review.maxLength}
+                        hint={review.hint}
                         value={review.text}
                         onChange={review.setText}
                         disabled={review.busy}

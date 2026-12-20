@@ -25,6 +25,7 @@ import {
     runFailure,
     snoozeChoices,
     useApproveMany,
+    answerRoom,
     useProposalReview,
     useProposals,
 } from "./proposals";
@@ -695,6 +696,34 @@ describe("reviewing a proposal", () => {
         expect(post).toHaveBeenCalledWith("/v1/proposals/prp_1/answer", {
             text: "We groom in light rain.",
         });
+    });
+
+    it("keeps an answer within the room its question leaves in one memory", () => {
+        const asked = "Q".repeat(149) + "?";
+        const question = build({
+            steps: JSON.stringify([
+                { route: "POST /v1/notes", body: { body: "" }, question: asked },
+            ]),
+        });
+        const { result } = renderHook(() =>
+            useProposalReview({ post: vi.fn() } as unknown as ApiLike, question),
+        );
+        expect(answerRoom(asked)).toBe(149);
+        expect(result.current.maxLength).toBe(149);
+        expect(result.current.hint).toBe(strings.proposals.answerLeft(149));
+        act(() => {
+            result.current.setText("a".repeat(150));
+        });
+        expect(result.current.canApprove).toBe(false);
+        act(() => {
+            result.current.setText("a".repeat(149));
+        });
+        expect(result.current.hint).toBe(strings.proposals.answerLeft(0));
+        expect(result.current.canApprove).toBe(true);
+        const reply = renderHook(() =>
+            useProposalReview({ post: vi.fn() } as unknown as ApiLike, build()),
+        );
+        expect(reply.result.current.maxLength).toBeUndefined();
     });
 
     it("shows the out-of-date refusal and stays open", async () => {

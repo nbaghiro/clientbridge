@@ -31,6 +31,8 @@ type ProposalKind = "reply" | "question" | "follow_up" | "dispute_evidence" | "c
 type ProposalStatus = ProposalOut["status"];
 type SubjectType = NonNullable<ProposalOut["subject_type"]>;
 
+// a memory's length on the server; an answered question is kept as one, with its question
+export const MEMORY_CHARS = 300;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 // how long a playbook's proposal stays useful; dispute evidence lasts until the bank's date
@@ -57,7 +59,8 @@ SELECT p.id, p.subject_type, p.subject_id, p.status, p.steps, p.snoozed_until, p
             WHEN 'invoice' THEN i.updated_at WHEN 'payment' THEN pay.updated_at
             WHEN 'booking' THEN b.updated_at WHEN 'client' THEN sc.updated_at END
            AS subject_updated_at,
-       (SELECT MAX(m.created_at) FROM messages m WHERE m.thread_id = t.id) AS last_message_at,
+       (SELECT MAX(m.created_at) FROM messages m
+        WHERE m.thread_id = t.id AND m.broadcast_id IS NULL) AS last_message_at,
        (SELECT m.created_at FROM messages m WHERE m.thread_id = t.id AND m.direction = 'in'
         ORDER BY m.created_at DESC LIMIT 1) AS last_inbound_at,
        (SELECT m.body FROM messages m WHERE m.thread_id = t.id AND m.direction = 'in'
@@ -694,6 +697,9 @@ export interface ProposalReview {
     // the draft or the answer, as the person has it
     text: string;
     setText: (text: string) => void;
+    // an answer is kept with its question in one memory, so it gets what room is left
+    maxLength: number | undefined;
+    hint: string | undefined;
     edited: boolean;
     canEdit: boolean;
     offline: boolean;
@@ -713,6 +719,11 @@ export interface ProposalReview {
     outcome: "approved" | "dismissed" | "snoozed" | null;
     // the server's answer after a run, which carries each step's result
     result: ProposalOut | null;
+}
+
+/** How long an answer can be: the memory keeps the question, a space and then the answer. */
+export function answerRoom(question: string): number {
+    return Math.max(MEMORY_CHARS - question.length - 1, 0);
 }
 
 /** Why an approval run left the proposal open: the first refused step's reason. */
@@ -742,6 +753,8 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
     const original = proposal?.draft ?? "";
     const current = text ?? original;
     const isQuestion = proposal?.kind === "question";
+    const room = isQuestion ? answerRoom(proposal.question ?? "") : undefined;
+    const fits = room === undefined || current.trim().length <= room;
     const edited = current.trim() !== original.trim();
     const live = proposal !== null && isLive(proposal);
     const note = offline ? s.offline : proposal?.stale === true ? s.statusStale : null;
@@ -764,6 +777,11 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
     return {
         text: current,
         setText,
+        maxLength: room,
+        hint:
+            room === undefined
+                ? undefined
+                : s.answerLeft(Math.max(room - current.trim().length, 0)),
         edited,
         canEdit: live && proposal.draftStep !== null,
         offline,
@@ -771,7 +789,7 @@ export function useProposalReview(api: ApiLike, proposal: Proposal | null): Prop
         busy,
         error,
         approveLabel: isQuestion ? s.answer : s.approve,
-        canApprove: live && !offline && !busy && (!isQuestion || current.trim() !== ""),
+        canApprove: live && !offline && !busy && fits && (!isQuestion || current.trim() !== ""),
         approve: () => {
             const step = proposal?.draftStep ?? null;
             if (isQuestion) {

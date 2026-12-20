@@ -1278,6 +1278,24 @@ async def test_long_conversations_shorten_old_results_then_summarise_old_turns(
     assert turns is not None
     assert sum(1 for entry in turns if entry.get("kind") == "summary") == 1
 
+    more: list[JsonObject] = []
+    for n in range(6, 12):
+        more.append({"kind": "question", "text": f"Question {n}", "at": "x"})
+        more.append({"kind": "model", "parts": [{"text": "y" * 1_000}]})
+        more.append({"kind": "done", "status": "answered"})
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.id == conversation)
+        .values(turns=Conversation.turns.op("||")(literal(more, JSONB)))
+    )
+    await db.flush()
+    model.queue(says("Grace, then questions 1 to 5."), says("Done."))
+    await ask(as_owner, conversation, "One more?")
+    again = model.requests[-2].turns[0].parts[0]
+    assert isinstance(again, Text)
+    # the second summary builds on the first, so the start of the conversation isn't lost
+    assert json.loads(again.text)["summary_so_far"] == "They asked about Grace, cl_grace."
+
 
 async def test_a_summary_cut_off_at_the_turns_deadline_counts_toward_spend(
     as_owner: httpx.AsyncClient,

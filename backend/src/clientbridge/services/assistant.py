@@ -2610,7 +2610,7 @@ class AssistantService:
         if model is None:
             return
         await assert_spend_left(self.chat.spend, self.biz, setting.plan, setting.timezone)
-        previous = earlier.get("summary") if earlier else None
+        previous = earlier.get("text") if earlier else None
         transcript: JsonObject = {"summary_so_far": previous, "turns": [*older]}
         request = Generation(
             tier="fast",

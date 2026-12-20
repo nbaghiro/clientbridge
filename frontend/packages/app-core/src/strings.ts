@@ -189,6 +189,7 @@ interface Strings {
         readonly assistantTurns: string;
         readonly turnBusy: string;
         readonly conversationNotFound: string;
+        readonly answerTooLong: string;
         readonly proposalStale: string;
         readonly proposalBusy: string;
         readonly proposalNotFound: string;
@@ -5516,6 +5517,7 @@ interface Strings {
         readonly snoozed: string;
         readonly draftLabel: string;
         readonly answerLabel: string;
+        readonly answerLeft: (count: number) => string;
         readonly sourcesTitle: string;
         readonly approveMany: string;
         readonly approveManyBody: string;

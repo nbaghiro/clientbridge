@@ -4033,6 +4033,33 @@ describe("assistant queries", () => {
         expect(run("PROPOSALS_SQL", ["2026-07-01T00:00:00Z"])[0]?.next_visit_at).toBeNull();
     });
 
+    it("dates a reply's thread by its texts with the client, never by a broadcast", () => {
+        scoped("proposals", [
+            {
+                id: "prp_reply",
+                subject_type: "thread",
+                subject_id: "th_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-26T11:00:00Z",
+            },
+        ]);
+        scoped("messages", [
+            {
+                id: "m_holiday",
+                thread_id: "th_1",
+                direction: "out",
+                body: "Closed Monday",
+                status: "sent",
+                broadcast_id: "bc_1",
+                created_at: "2026-06-26T12:00:00Z",
+            },
+        ]);
+        expect(pick(run("PROPOSALS_SQL", [NOW_ISO]), "id", "last_message_at")).toEqual([
+            { id: "prp_reply", last_message_at: "2026-06-26T11:00:00Z" },
+        ]);
+    });
+
     it("marks a proposal whose subject is gone", () => {
         scoped("proposals", [
             {

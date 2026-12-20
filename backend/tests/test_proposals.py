@@ -725,6 +725,29 @@ async def test_answering_a_question_saves_it_as_the_steps_text_and_approves(
     ).status_code == 422
 
 
+async def test_an_answer_that_with_its_question_overfills_a_memory_is_refused_before_it_runs(
+    as_owner: httpx.AsyncClient, db: AsyncSession, caller: RecordingCaller
+) -> None:
+    thread = await open_thread(db, BIZ, await new_client(db))
+    question = "Q" * 149 + "?"
+    asked: Step = {
+        "route": "POST /v1/notes",
+        "body": {"parent_type": "business", "parent_id": BIZ, "body": ""},
+        "question": question,
+    }
+    proposal_id = await propose(db, [asked], subject=("thread", thread.id))
+    url = f"/v1/proposals/{proposal_id}/answer"
+    refused(await as_owner.post(url, json={"text": "a" * 160}), 422, "answer_too_long")
+    assert caller.calls == []
+    res = await as_owner.post(url, json={"text": "a" * 149})
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "approved"
+    saved = await db.scalar(
+        select(Note.body).where(Note.parent_type == "business", Note.body.startswith("QQQ"))
+    )
+    assert saved == f"{question} {'a' * 149}"
+
+
 def test_every_step_that_contacts_a_client_runs_after_the_other_changes() -> None:
     def step(template: str, body: dict[str, object]) -> ProposalStep:
         method, _, path = template.partition(" ")
@@ -1158,7 +1181,7 @@ async def test_answering_a_question_starts_a_run_for_its_thread(
     proposal_id = await propose(db, [asked], subject=("thread", thread.id))
     res = await as_owner.post(f"/v1/proposals/{proposal_id}/answer", json={"text": "Yes"})
     assert res.status_code == 200, res.text
-    started = (PLAYBOOKS_JOB, f"playbooks:{BIZ}:{thread.id}", (BIZ, thread.id))
+    started = (PLAYBOOKS_JOB, f"playbooks:{BIZ}:{thread.id}:{proposal_id}", (BIZ, thread.id))
     assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == [started]
 
 

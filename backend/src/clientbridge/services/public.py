@@ -1228,7 +1228,7 @@ class PublicManageService:
             .where(Message.id == result.id)
         )
         if thread_id is not None:
-            await start_playbooks(self.db, jobs, business.id, thread_id)
+            await start_playbooks(self.db, jobs, business.id, thread_id, result.id)
         return result
 
     async def cancel(self, token: str, idempotency_key: str | None) -> ManageCancelResult:

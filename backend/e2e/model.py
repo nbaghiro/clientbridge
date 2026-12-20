@@ -16,6 +16,7 @@ from typing import Literal
 
 from clientbridge.core import clock
 from clientbridge.integrations.llm import Json, JsonObject
+from clientbridge.services.messaging import is_reply_keyword
 
 SCENARIOS = Path(__file__).with_name("model_scenarios.json")
 PROJECT = "clientbridge-e2e"
@@ -164,6 +165,11 @@ def _latest(content: JsonObject) -> str:
     texts = [str(part["text"]) for part in _parts(content) if "text" in part]
     starts = [i for i, text in enumerate(texts) if not text.startswith(_OPENED_FROM)]
     return "".join(texts[starts[-1] :] if starts else texts)
+
+
+def _keyword_last(question: str) -> bool:
+    said = [line for line in question.splitlines() if line.startswith(("client: ", "business: "))]
+    return bool(said) and said[-1].startswith("client: ") and is_reply_keyword(said[-1][8:])
 
 
 def signature(name: str) -> str:
@@ -400,6 +406,11 @@ def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) 
     schema = _object(_object(body.get("generationConfig")).get("responseSchema"))
     if set(_object(schema.get("properties"))) == {"asked"}:
         return [{"text": json.dumps({"asked": requested(question)})}]
+    # the reply prompt skips a STOP or START, as a real model does
+    if set(_object(schema.get("properties"))) == {"decision", "question"} and _keyword_last(
+        question
+    ):
+        return [{"text": json.dumps({"decision": "skip", "question": ""})}]
     phrase = max((p for p in scenarios if p in question.lower()), key=len, default=None)
     rounds = scenarios[phrase] if phrase is not None else []
     # a fast call has no history, so its scripted round is always the first

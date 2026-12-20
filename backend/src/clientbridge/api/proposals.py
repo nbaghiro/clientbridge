@@ -64,7 +64,7 @@ async def answer_proposal(
     answered = await ProposalService(db, principal, locks).answer(proposal_id, body.text, caller)
     # the thread's reply can now be drafted with the answer
     if answered.subject_type == "thread" and answered.subject_id is not None:
-        await start_playbooks(db, jobs, principal.business_id, answered.subject_id)
+        await start_playbooks(db, jobs, principal.business_id, answered.subject_id, answered.id)
     return answered
 
 

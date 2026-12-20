@@ -24,7 +24,7 @@ from clientbridge.core.locale import (
     format_money,
     locale_for,
 )
-from clientbridge.core.scoping import scoped
+from clientbridge.core.scoping import scoped, scoped_delete
 from clientbridge.integrations.jobs import Jobs
 from clientbridge.integrations.llm import (
     Generated,
@@ -55,7 +55,7 @@ from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.schemas.proposals import ProposalStep
 from clientbridge.services import ledger
 from clientbridge.services.consents import stopped_clients
-from clientbridge.services.messaging import client_number
+from clientbridge.services.messaging import client_number, is_reply_keyword
 from clientbridge.services.plans import serving
 from clientbridge.services.proposals import (
     LIFETIMES,
@@ -78,14 +78,15 @@ CALL_SECONDS = 60.0
 _ROTATION_SECONDS = 15 * 60
 HISTORY = 12
 UPCOMING = 3
-QUESTION_CHARS = 300
+# a question leaves most of a 300-character memory for the owner's answer kept with it
+QUESTION_CHARS = 120
 REPLY_CHARS = 1000
 EVIDENCE_CHARS = 20000
 _LONGEST_CLAIM = timedelta(days=30)
 _FIGURE = re.compile(r"\d+(?:[.,:]\d+)*")
 _WORD = re.compile(r"[^\W\d_]+")
 _OUTPUT_TOKENS = 1024
-_DECISION_SCHEMA: JsonObject = {
+DECISION_SCHEMA: JsonObject = {
     "type": "object",
     "properties": {
         "decision": {
@@ -95,7 +96,10 @@ _DECISION_SCHEMA: JsonObject = {
         },
         "question": {
             "type": "string",
-            "description": "for ask, one short question for the owner; otherwise empty",
+            "description": (
+                f"for ask, one question for the owner of at most {QUESTION_CHARS} characters;"
+                " otherwise empty"
+            ),
         },
     },
     "required": ["decision", "question"],
@@ -231,14 +235,20 @@ async def run_playbooks(
 
 
 async def start_playbooks(
-    db: AsyncSession, jobs: Jobs, business_id: str, subject_id: str | None = None
+    db: AsyncSession,
+    jobs: Jobs,
+    business_id: str,
+    subject_id: str | None = None,
+    version: str | None = None,
 ) -> None:
-    """Queue a run for one business, or one of its subjects, when it has the assistant on."""
+    """Queue a run for one business, or one version of a subject, when it has the assistant on."""
     business = await db.get(Business, business_id)
     if business is None or not business.assistant_enabled or not assistant_offered(business_id):
         return
-    # one job per subject, so a text on another thread isn't absorbed by a run already queued
-    job_id = f"playbooks:{business_id}" + ("" if subject_id is None else f":{subject_id}")
+    # a job per subject version, so a text that arrives mid-run isn't absorbed by that run
+    job_id = ":".join(
+        part for part in ("playbooks", business_id, subject_id, version) if part is not None
+    )
     await jobs.enqueue(PLAYBOOKS_JOB, business_id, subject_id, job_id=job_id)
 
 
@@ -266,6 +276,7 @@ class Playbook:
         self.only = subject_id
         self.deadline = deadline
         self.locale = locale_for(business=business)
+        self.held: dict[tuple[str | None, str | None], list[Proposal]] = {}
         self.drafts = 0
         self.made = 0
         # one failed call likely means an outage, so the run asks the model nothing more
@@ -274,6 +285,7 @@ class Playbook:
     async def run(self) -> None:
         await assert_spend_left(self.spend, self.biz, self.business.plan, self.business.timezone)
         memories = await self._memories()
+        self.held = await self._held()
         await self.follow_ups()
         # evidence has a bank's deadline, so a busy inbox never holds it up
         await self.disputes(memories)
@@ -313,7 +325,7 @@ class Playbook:
         """Unanswered client texts from the last three days, from clients who can be texted back."""
         latest = (
             select(Message.id)
-            .where(Message.thread_id == Thread.id)
+            .where(Message.thread_id == Thread.id, Message.broadcast_id.is_(None))
             .order_by(Message.created_at.desc(), Message.id.desc())
             .limit(1)
             .correlate(Thread)
@@ -369,37 +381,41 @@ class Playbook:
 
     async def _reply(
         self, thread: Thread, client: Client, last: Message, memories: list[str]
-    ) -> None:
+    ) -> bool:
+        # a STOP or START isn't something to answer, so the reply is to what the client said before
+        said = [
+            message
+            for message in await self._messages(thread.id)
+            if not (message.direction == "in" and is_reply_keyword(message.body or ""))
+        ]
+        if (
+            not said
+            or said[-1].direction != "in"
+            or said[-1].created_at <= self.now - LIFETIMES["reply"]
+        ):
+            return True
         facts = [*await self._client_facts(client), *memories]
-        content = "\n".join(
-            [
-                _facts_block(facts),
-                "conversation, oldest first:",
-                *await self._conversation(thread.id),
-            ]
-        )
+        content = "\n".join([_facts_block(facts), "conversation, oldest first:", *_lines(said)])
         decision = await self._decide(content)
         if decision is None or decision.decision == "skip":
-            return
+            return True
         if decision.decision == "ask":
             question = decision.question.strip()[:QUESTION_CHARS]
             if not question:
-                return
+                return True
             step = ProposalStep(
                 route="POST /v1/notes",
                 body={"parent_type": "business", "parent_id": self.biz, "body": ""},
                 question=question,
             )
-            await self._propose("thread", thread.id, [step], based_on=last.created_at)
-            return
+            return await self._propose("thread", thread.id, [step], based_on=last.created_at)
         draft = await self._checked(prompt("reply"), content, facts, REPLY_CHARS)
-        if draft is not None:
-            step = ProposalStep(
-                route="POST /v1/messages", body={"client_id": client.id, "body": draft}
-            )
-            await self._propose("thread", thread.id, [step], based_on=last.created_at)
+        if draft is None:
+            return True
+        step = ProposalStep(route="POST /v1/messages", body={"client_id": client.id, "body": draft})
+        return await self._propose("thread", thread.id, [step], based_on=last.created_at)
 
-    async def _evidence(self, payment: Payment, memories: list[str]) -> None:
+    async def _evidence(self, payment: Payment, memories: list[str]) -> bool:
         facts = [*await self._payment_facts(payment), *memories]
         texts = [] if payment.client_id is None else await self._client_texts(payment.client_id)
         content = "\n".join(
@@ -410,17 +426,18 @@ class Playbook:
             ]
         )
         summary = await self._checked(prompt("dispute_evidence"), content, facts, EVIDENCE_CHARS)
-        if summary is not None:
-            step = ProposalStep(
-                route=f"POST /v1/payments/{payment.id}/dispute-evidence", body={"body": summary}
-            )
-            await self._propose("payment", payment.id, [step], based_on=payment.updated_at)
+        if summary is None:
+            return True
+        step = ProposalStep(
+            route=f"POST /v1/payments/{payment.id}/dispute-evidence", body={"body": summary}
+        )
+        return await self._propose("payment", payment.id, [step], based_on=payment.updated_at)
 
     async def _decide(self, content: str) -> Decision | None:
         """Whether to reply, from at most two tries at an answer that fits the schema."""
         for attempt in range(2):
             decided = await self._generate(
-                prompt("reply_decision"), content, output_schema=_DECISION_SCHEMA
+                prompt("reply_decision"), content, output_schema=DECISION_SCHEMA
             )
             try:
                 return Decision.model_validate(json.loads(decided.text))
@@ -479,27 +496,50 @@ class Playbook:
         return generated
 
     async def _once(
-        self, key: str, lifetime: timedelta, prepare: Callable[[], Awaitable[None]]
+        self, key: str, lifetime: timedelta, prepare: Callable[[], Awaitable[bool]]
     ) -> None:
-        """Prepares this version of the subject once; a failed try leaves it for the next run."""
+        """Prepares this version of the subject once; a failed or lost try leaves it for later."""
         token = await self.locks.acquire(key, max(int(lifetime.total_seconds()), 60))
         if token is None:
             return
         self.drafts += 1
         done = False
         try:
-            await prepare()
-            done = True
+            done = await prepare()
         except _ModelFailed:
             self.down = True
         finally:
             if not done:
                 await self.locks.release(key, token)
 
+    async def _held(self) -> dict[tuple[str | None, str | None], list[Proposal]]:
+        """The business's open and dismissed playbook proposals, read once per run."""
+        stmt = scoped(Proposal, self.biz).where(
+            Proposal.conversation_id.is_(None),
+            Proposal.subject_id.is_not(None),
+            Proposal.status.in_(("open", "dismissed")),
+        )
+        if self.only is not None:
+            stmt = stmt.where(Proposal.subject_id == self.only)
+        held: dict[tuple[str | None, str | None], list[Proposal]] = {}
+        for proposal in (await self.db.scalars(stmt)).all():
+            held.setdefault((proposal.subject_type, proposal.subject_id), []).append(proposal)
+        return held
+
+    def _holds(self, proposal: Proposal, changed: datetime) -> bool:
+        ended = proposal.status == "open" and lifetime_ended(proposal, self.now)
+        return started(steps_of(proposal)) or (proposal.created_at >= changed and not ended)
+
     async def _blocked(
         self, subject_type: ProposalSubject, subject_id: str, changed: datetime
     ) -> bool:
         """An open proposal still current, or a dismissal since the subject last changed."""
+        held = self.held.get((subject_type, subject_id), [])
+        if any(self._holds(proposal, changed) for proposal in held):
+            return True
+        if not any(proposal.status == "open" for proposal in held):
+            return False
+        # an out-of-date card is read again before it goes, as someone may have approved it since
         existing = await self.db.scalars(
             scoped(Proposal, self.biz).where(
                 Proposal.conversation_id.is_(None),
@@ -510,8 +550,7 @@ class Playbook:
         )
         blocked = False
         for proposal in existing.all():
-            ended = proposal.status == "open" and lifetime_ended(proposal, self.now)
-            if started(steps_of(proposal)) or (proposal.created_at >= changed and not ended):
+            if self._holds(proposal, changed):
                 blocked = True
             elif proposal.status == "open":
                 await self.db.delete(proposal)
@@ -526,10 +565,29 @@ class Playbook:
         steps: list[ProposalStep],
         *,
         based_on: datetime | None = None,
-    ) -> None:
+    ) -> bool:
         """Stores the proposal as of the version it was drafted from, so a change since is newer."""
+        made = await self._insert(subject_type, subject_id, steps, based_on)
+        # another run stored a draft first; an older one gives way, a newer one stands
+        if (
+            made is None
+            and based_on is not None
+            and await self._replace_older(subject_type, subject_id, based_on)
+        ):
+            made = await self._insert(subject_type, subject_id, steps, based_on)
+        await self.db.commit()
+        self.made += made is not None
+        return made is not None
+
+    async def _insert(
+        self,
+        subject_type: ProposalSubject,
+        subject_id: str,
+        steps: list[ProposalStep],
+        based_on: datetime | None,
+    ) -> str | None:
         dated = {} if based_on is None else {"created_at": based_on}
-        made = await self.db.scalar(
+        return await self.db.scalar(
             insert(Proposal)
             .values(
                 id=new_id("proposal"),
@@ -548,8 +606,26 @@ class Playbook:
             )
             .returning(Proposal.id)
         )
-        await self.db.commit()
-        self.made += made is not None
+
+    async def _replace_older(
+        self, subject_type: ProposalSubject, subject_id: str, based_on: datetime
+    ) -> bool:
+        """Deletes the subject's open draft when it is older than this one and nothing has run."""
+        current = await self.db.scalar(
+            scoped(Proposal, self.biz)
+            .where(
+                Proposal.conversation_id.is_(None),
+                Proposal.subject_type == subject_type,
+                Proposal.subject_id == subject_id,
+                Proposal.status == "open",
+            )
+            .with_for_update()
+        )
+        if current is None or current.created_at >= based_on or started(steps_of(current)):
+            return False
+        await self.db.execute(scoped_delete(Proposal, self.biz).where(Proposal.id == current.id))
+        log_outcome(self.biz, source_of(current), current.created_at, "expired")
+        return True
 
     async def _memories(self) -> list[str]:
         notes = await self.db.scalars(
@@ -692,14 +768,26 @@ class Playbook:
         return [] if thread is None else await self._conversation(thread)
 
     async def _conversation(self, thread_id: str) -> list[str]:
+        return _lines(await self._messages(thread_id))
+
+    async def _messages(self, thread_id: str) -> list[Message]:
+        """The thread's recent texts with the client, oldest first; broadcasts aren't a reply."""
         recent = await self.db.scalars(
             scoped(Message, self.biz)
-            .where(Message.thread_id == thread_id, Message.body.is_not(None))
+            .where(
+                Message.thread_id == thread_id,
+                Message.body.is_not(None),
+                Message.broadcast_id.is_(None),
+            )
             .order_by(Message.created_at.desc(), Message.id.desc())
             .limit(HISTORY)
         )
-        return [
-            f"{'client' if message.direction == 'in' else 'business'}: "
-            f"{without_links(message.body or '')}"
-            for message in reversed(recent.all())
-        ]
+        return list(reversed(recent.all()))
+
+
+def _lines(messages: Sequence[Message]) -> list[str]:
+    return [
+        f"{'client' if message.direction == 'in' else 'business'}: "
+        f"{without_links(message.body or '')}"
+        for message in messages
+    ]

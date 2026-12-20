@@ -59,7 +59,7 @@ async def stripe_webhook(
         return Response(status_code=400)
     await send_queued(db, email, sms, push, jobs, inline=0)
     if event.type.startswith("charge.dispute.") and (payment := await disputed_payment(db, event)):
-        await start_playbooks(db, jobs, payment.business_id, payment.id)
+        await start_playbooks(db, jobs, payment.business_id, payment.id, event.id)
     return Response(status_code=200)
 
 
@@ -95,7 +95,7 @@ async def sms_webhook(
     )
     await send_queued(db, email, sms, push, jobs, inline=0)
     if message is not None:
-        await start_playbooks(db, jobs, message.business_id, message.thread_id)
+        await start_playbooks(db, jobs, message.business_id, message.thread_id, message.id)
     return Response(status_code=200)
 
 

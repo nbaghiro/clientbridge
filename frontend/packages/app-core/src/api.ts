@@ -231,6 +231,7 @@ const FAILURES: Record<string, (detail: FailureDetail) => string> = {
     snooze_out_of_range: () => strings.api.snoozeOutOfRange,
     memory_limit: () => strings.api.memoryLimit,
     memory_too_long: () => strings.api.memoryTooLong,
+    answer_too_long: () => strings.api.answerTooLong,
     visit_not_checked_in: () => strings.api.visitNotCheckedIn,
     wrap_up_unknown_item: () => strings.api.wrapUpUnknownItem,
     wrap_up_no_open_time: () => strings.api.wrapUpNoOpenTime,

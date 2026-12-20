@@ -928,6 +928,7 @@ def _invoice_for(
     member: str,
     d: float,
     settled: bool = False,
+    owing: bool = False,
 ) -> None:
     INV_SEQ[0] += 1
     num = INV_SEQ[0]
@@ -938,6 +939,8 @@ def _invoice_for(
     paid = settled or i % 5 != 4
     partial = not settled and i % 5 == 2
     amount_paid = total if paid and not partial else (round(total * 0.25) if partial else 0)
+    if owing:
+        amount_paid = 0
     rows.append(
         Invoice(
             id=inv,
@@ -1877,6 +1880,8 @@ INSERT_ORDER = [
 
 FILLER_ITEMS = ["it_groom_sm", "it_bath", "it_nails", "it_deshed", "it_cat"]
 FILLER_STAFF = ["st_owner", "st_diego", "st_priya"]
+# the first filler visit from this day on is left unpaid, a second overdue invoice to follow up
+OWING_FROM = -30
 
 
 def _working_hours(member: str, day: date) -> tuple[time, time] | None:
@@ -1896,6 +1901,7 @@ def seed_calendar_filler() -> None:
     """Steady bookings from four months back to a month out; past ones are completed and paid."""
     rng = random.Random(7)
     INV_SEQ[0] = max(INV_SEQ[0], 1100)  # above the hand-numbered invoices
+    owing = False
     pairs = sorted({(client, pet) for *_, client, pet, _ in APPTS})
     busy = [(r.staff_id, r.starts_at, r.ends_at) for r in rows if isinstance(r, Slot)]
     n = 0
@@ -1967,7 +1973,11 @@ def seed_calendar_filler() -> None:
                     )
                 )
                 if done:
-                    _invoice_for(n, client, bk, item_id, price, dur, tax, member, d, settled=True)
+                    unpaid = not owing and d >= OWING_FROM
+                    owing = owing or unpaid
+                    _invoice_for(
+                        n, client, bk, item_id, price, dur, tax, member, d, True, owing=unpaid
+                    )
 
 
 SERIES_VISITS = 8
@@ -2159,6 +2169,14 @@ def seed_dispute() -> None:
     payment.dispute_respond_by = at(6, 17)
 
 
+def check_in_disputed_visit(ctx: DemoContext) -> None:
+    """The chargeback's visit gets its check-in once the calendar has placed it."""
+    payment = ctx.get(Payment, DISPUTED)
+    assert payment.booking_id is not None
+    visit = ctx.get(Booking, payment.booking_id)
+    visit.checked_in_at = visit.starts_at + timedelta(minutes=3)
+
+
 def build_birchbark(as_of: datetime | None = None) -> DemoContext:
     global now, rows
     if as_of is not None:
@@ -2193,6 +2211,7 @@ def build_birchbark(as_of: datetime | None = None) -> DemoContext:
     add_finance_scenarios(ctx)
     build_calendar(ctx)
     finish_schedule(ctx)
+    check_in_disputed_visit(ctx)
     add_visit_day(ctx)
     prepare_finance(ctx)
     build_identity(ctx)

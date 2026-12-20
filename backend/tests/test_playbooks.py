@@ -32,14 +32,15 @@ from clientbridge.models.billing import Invoice
 from clientbridge.models.business import Business
 from clientbridge.models.clients import Client, Note
 from clientbridge.models.documents import Contract, Signature
-from clientbridge.models.messaging import Message, Thread
+from clientbridge.models.messaging import Broadcast, Message, Thread
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Audit
 from clientbridge.models.scheduling import Booking
-from clientbridge.services import playbooks
+from clientbridge.services import ledger, playbooks
 from clientbridge.services.playbooks import (
     MOST_DRAFTS,
     PLAYBOOKS_JOB,
+    QUESTION_CHARS,
     run_playbooks,
     unsupported,
 )
@@ -66,10 +67,12 @@ from tests.helpers import (
 )
 from tests.llm import ZONE, MemorySpendStore, says
 
-# what the seed leaves for Birchbark: four unanswered questions, one follow-up and a dispute
+# what the seed leaves for Birchbark: four unanswered questions, two follow-ups and a dispute
 SEED_THREADS = {"th_amelie", "th_david", "th_marcus", "th_sophie"}
 SEED_FOLLOW_UP = "inv_1003"
+SEED_FOLLOW_UPS = {SEED_FOLLOW_UP, "inv_1416"}
 SEED_DISPUTE = "pay_1006"
+SEED_WORK = {*SEED_THREADS, *SEED_FOLLOW_UPS, SEED_DISPUTE}
 
 type Prepare = Callable[..., Awaitable[int]]
 
@@ -220,7 +223,7 @@ async def test_the_seed_gets_a_proposal_for_each_kind_of_work(
 ) -> None:
     made = await prepare()
     proposals = await open_proposals(db)
-    assert set(proposals) == {*SEED_THREADS, SEED_FOLLOW_UP, SEED_DISPUTE}
+    assert set(proposals) == SEED_WORK
     assert made == len(proposals)
     follow_up = proposals[SEED_FOLLOW_UP]
     assert follow_up.subject_type == "invoice"
@@ -586,25 +589,25 @@ async def test_reaching_the_limit_mid_run_stops_and_leaves_the_rest_for_later(
     model.drafts = [costly]
     made = await prepare()
     proposals = await open_proposals(db)
-    assert made == len(proposals) == 2  # the follow-up, then the dispute's evidence
+    assert made == len(proposals) == 3  # the follow-ups, then the dispute's evidence
     assert len(model.requests) == 1
     assert len(locks.held) == 1
     spend.micros.clear()
     await prepare()
-    assert set(await open_proposals(db)) == {*SEED_THREADS, SEED_FOLLOW_UP, SEED_DISPUTE}
+    assert set(await open_proposals(db)) == SEED_WORK
 
 
 async def test_a_model_outage_leaves_the_job_running_and_the_work_for_the_next_run(
     db: AsyncSession, prepare: Prepare, model: Drafting, locks: FakeLocks
 ) -> None:
     model.failing = True
-    assert await prepare() == 1  # the follow-up needs no model
-    assert set(await open_proposals(db)) == {SEED_FOLLOW_UP}
+    assert await prepare() == 2  # the follow-ups need no model
+    assert set(await open_proposals(db)) == SEED_FOLLOW_UPS
     assert locks.held == {}
     assert len(model.requests) == 1
     model.failing = False
     await prepare()
-    assert set(await open_proposals(db)) == {*SEED_THREADS, SEED_FOLLOW_UP, SEED_DISPUTE}
+    assert set(await open_proposals(db)) == SEED_WORK
 
 
 async def test_each_run_drafts_for_a_bounded_number_of_subjects(
@@ -662,7 +665,7 @@ async def test_one_business_failing_leaves_the_rest_of_the_run_going(
     model.broken = first[1]
     await prepare()
     assert await open_proposals(db, first[0]) == {}
-    expected = {theirs} if last[0] == other.id else {*SEED_THREADS, SEED_FOLLOW_UP, SEED_DISPUTE}
+    expected = {theirs} if last[0] == other.id else SEED_WORK
     assert set(await open_proposals(db, last[0])) == expected
 
 
@@ -731,12 +734,16 @@ async def test_a_client_text_starts_a_run(
     ok(await text_in(api, {"From": phone, "Body": "Can I move my visit?", "MessageSid": "SM_pb_1"}))
     thread = await db.scalar(select(Thread.id).where(Thread.client_id == client_id))
     assert thread is not None
-    started = (
-        PLAYBOOKS_JOB,
-        f"playbooks:{BIZ}:{thread}",
-        (BIZ, thread),
-    )
-    assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == [started]
+    ok(await text_in(api, {"From": phone, "Body": "Or Thursday?", "MessageSid": "SM_pb_4"}))
+    texts = (
+        await db.scalars(
+            select(Message.id).where(Message.thread_id == thread).order_by(Message.created_at)
+        )
+    ).all()
+    # the second text gets a job of its own, so a run already drafting the first can't absorb it
+    assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == [
+        (PLAYBOOKS_JOB, f"playbooks:{BIZ}:{thread}:{text}", (BIZ, thread)) for text in texts
+    ]
     jobs.calls.clear()
     ok(
         await text_in(
@@ -772,7 +779,7 @@ async def test_a_dispute_event_starts_a_run_for_its_payment(
     )
     started = (
         PLAYBOOKS_JOB,
-        f"playbooks:{BIZ}:{payment.id}",
+        f"playbooks:{BIZ}:{payment.id}:evt_pb_1",
         (BIZ, payment.id),
     )
     assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == [started]
@@ -1023,6 +1030,9 @@ async def test_a_partial_payment_expires_the_follow_up_and_the_next_run_prepares
 ) -> None:
     await prepare(subject_id=SEED_FOLLOW_UP)
     first = (await open_proposals(db))[SEED_FOLLOW_UP]
+    invoice = await db.get(Invoice, SEED_FOLLOW_UP)
+    assert invoice is not None
+    owed = await ledger.invoice_balance(db, invoice)
     paid = await as_owner.post(
         f"/v1/invoices/{SEED_FOLLOW_UP}/payments",
         json={"amount_cents": 500, "method": "cash"},
@@ -1033,6 +1043,8 @@ async def test_a_partial_payment_expires_the_follow_up_and_the_next_run_prepares
     locks.held.clear()
     assert await prepare(subject_id=SEED_FOLLOW_UP) == 1
     assert (await open_proposals(db))[SEED_FOLLOW_UP].id != first.id
+    # the card reads the amount left from the invoice, which now counts the payment
+    assert await ledger.invoice_balance(db, invoice) == owed - 500
 
 
 async def test_each_run_counts_subjects_and_drafts_dispute_evidence_first(
@@ -1078,7 +1090,7 @@ async def test_a_model_call_that_hangs_is_cut_off_and_counted(
 ) -> None:
     monkeypatch.setattr(playbooks, "CALL_SECONDS", 0.05)
     model.hanging = True
-    assert await asyncio.wait_for(prepare(), 5) == 1  # the follow-up needs no model
+    assert await asyncio.wait_for(prepare(), 5) == 2  # the follow-ups need no model
     assert len(model.requests) == 1
     # a cut-off call reports no usage, though the model read what it was sent
     assert spend.micros[(BIZ, spend_month(clock.now(), ZONE))] > 0
@@ -1137,5 +1149,119 @@ async def test_a_manage_page_message_starts_a_run_for_its_thread(
     )
     assert sent.status_code == 200, sent.text
     thread = await db.scalar(select(Thread.id).where(Thread.client_id == booking.client_id))
-    started = (PLAYBOOKS_JOB, f"playbooks:{BIZ}:{thread}", (BIZ, thread))
+    started = (PLAYBOOKS_JOB, f"playbooks:{BIZ}:{thread}:{sent.json()['id']}", (BIZ, thread))
     assert [call for call in jobs.calls if call[0] == PLAYBOOKS_JOB] == [started]
+
+
+def stored_by_another_run(
+    db: AsyncSession, thread: str, at: datetime
+) -> Callable[[], Awaitable[None]]:
+    async def store() -> None:
+        db.add(
+            Proposal(
+                id=new_id("proposal"),
+                business_id=BIZ,
+                subject_type="thread",
+                subject_id=thread,
+                status="open",
+                steps=[{"route": "POST /v1/messages", "body": {"client_id": "x", "body": "Other"}}],
+                created_at=at,
+            )
+        )
+        await db.flush()
+
+    return store
+
+
+async def test_a_draft_another_run_stored_from_an_older_text_gives_way(
+    db: AsyncSession, prepare: Prepare, model: Drafting, locks: FakeLocks
+) -> None:
+    client = await new_client(db)
+    thread = await inbound(db, client, "Can I come Tuesday?", at=clock.now() - timedelta(hours=1))
+    await inbound(db, client, "Or Wednesday?")
+    model.during = stored_by_another_run(db, thread, clock.now() - timedelta(hours=1))
+    assert await prepare(subject_id=thread) == 1
+    (step,) = (await open_proposals(db))[thread].steps
+    assert isinstance(step["body"], dict) and step["body"]["body"] != "Other"
+    assert len(locks.held) == 1
+
+
+async def test_a_draft_another_run_stored_from_a_newer_text_stands_and_frees_the_claim(
+    db: AsyncSession, prepare: Prepare, model: Drafting, locks: FakeLocks
+) -> None:
+    client = await new_client(db)
+    thread = await inbound(db, client, "Can I come Tuesday?")
+    model.during = stored_by_another_run(db, thread, clock.now() + timedelta(minutes=1))
+    assert await prepare(subject_id=thread) == 0
+    (step,) = (await open_proposals(db))[thread].steps
+    assert isinstance(step["body"], dict) and step["body"]["body"] == "Other"
+    assert locks.held == {}
+
+
+async def test_a_broadcast_neither_answers_a_client_nor_outdates_their_reply(
+    db: AsyncSession, as_owner: httpx.AsyncClient, prepare: Prepare
+) -> None:
+    broadcast = Broadcast(
+        id=new_id("broadcast"), business_id=BIZ, name="Holiday hours", status="sent"
+    )
+    db.add(broadcast)
+    await db.flush()
+
+    async def holiday_hours(thread: str, at: datetime) -> None:
+        db.add(
+            Message(
+                id=new_id("message"),
+                business_id=BIZ,
+                thread_id=thread,
+                direction="out",
+                body="We close at noon on Friday.",
+                status="sent",
+                broadcast_id=broadcast.id,
+                created_at=at,
+            )
+        )
+        await db.flush()
+
+    await prepare(subject_id="th_sophie")
+    draft = (await open_proposals(db))["th_sophie"]
+    await holiday_hours("th_sophie", draft.created_at + timedelta(minutes=5))
+    assert (await as_owner.get(f"/v1/proposals/{draft.id}")).json()["stale"] is False
+    assert await prepare(subject_id="th_sophie") == 0
+    assert (await open_proposals(db))["th_sophie"].id == draft.id
+
+    client = await new_client(db)
+    thread = await inbound(db, client, "Can I move Tuesday?", at=clock.now() - timedelta(hours=1))
+    await holiday_hours(thread, clock.now())
+    assert await prepare(subject_id=thread) == 1
+
+
+async def test_after_a_start_the_reply_answers_what_the_client_asked_before(
+    db: AsyncSession, prepare: Prepare, model: Drafting
+) -> None:
+    client = await new_client(db)
+    asked = "What time do you close today?"
+    thread = await inbound(db, client, asked, at=clock.now() - timedelta(minutes=10))
+    await inbound(db, client, "STOP", at=clock.now() - timedelta(minutes=5))
+    await inbound(db, client, "START")
+    assert await prepare(subject_id=thread) == 1
+    conversation = text_of(model.requests[0]).splitlines()
+    assert conversation[-1] == f"client: {asked}"
+    assert "client: START" not in conversation and "client: STOP" not in conversation
+    assert (await open_proposals(db))[thread].created_at == clock.now()
+
+
+async def test_a_start_with_nothing_else_to_answer_asks_the_model_nothing(
+    db: AsyncSession, prepare: Prepare, model: Drafting
+) -> None:
+    thread = await inbound(db, await new_client(db), "START")
+    assert await prepare(subject_id=thread) == 0
+    assert model.requests == []
+
+
+async def test_a_question_leaves_room_in_the_memory_for_its_answer(
+    db: AsyncSession, prepare: Prepare, model: Drafting
+) -> None:
+    model.decision, model.question = "ask", "Is there parking? " * 20
+    assert await prepare(subject_id="th_sophie") == 1
+    (step,) = (await open_proposals(db))["th_sophie"].steps
+    assert len(str(step["question"])) <= QUESTION_CHARS
