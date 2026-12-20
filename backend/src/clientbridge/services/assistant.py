@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from functools import cache
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
@@ -65,13 +65,14 @@ from clientbridge.integrations.locks import Locks
 from clientbridge.integrations.stripe import PaymentGateway
 from clientbridge.integrations.turns import TurnState
 from clientbridge.models.assistant import Conversation, Proposal, ProposalSubject
-from clientbridge.models.billing import Invoice
+from clientbridge.models.billing import Estimate, Invoice, Order
 from clientbridge.models.business import Business, Plan, Staff, User
-from clientbridge.models.catalog import Item
+from clientbridge.models.catalog import Item, Package, Subscription
 from clientbridge.models.clients import Client, Note, Subject
+from clientbridge.models.documents import Contract, Signature
 from clientbridge.models.messaging import Thread
 from clientbridge.models.payments import Payment
-from clientbridge.models.scheduling import Booking, Slot
+from clientbridge.models.scheduling import Booking, Recurrence, Slot
 from clientbridge.schemas.assistant import (
     AnswerItem,
     BookingsQuery,
@@ -113,6 +114,7 @@ from clientbridge.services.catalog import CatalogService
 from clientbridge.services.clients import ClientService
 from clientbridge.services.consents import texts_stopped
 from clientbridge.services.messaging import MessageService, client_number
+from clientbridge.services.payments import resolve_saved_method_ref
 from clientbridge.services.plans import serving
 from clientbridge.services.playbooks import unsupported
 from clientbridge.services.proposals import (
@@ -471,6 +473,23 @@ _SUBJECT_PARAMS: dict[str, ProposalSubject] = {
     "payment_id": "payment",
     "thread_id": "thread",
 }
+# named through their client or service, since their own id tells the request check nothing
+_OWNED_PARAMS = frozenset(
+    {
+        "subscription_id",
+        "package_id",
+        "order_id",
+        "estimate_id",
+        "signature_id",
+        "slot_id",
+        "program_id",
+    }
+)
+# a chat step charges only a saved card, since no one is there to fill in a card form
+_CARD_CHARGES = frozenset(
+    {"collect_deposit", "pay_order", "record_invoice_payment", "sell_gift_card", "sell_package"}
+)
+_SAVED_CARD = "payment_method_id"
 _PRIVATE_KEYS = frozenset(
     {
         "unit",
@@ -517,6 +536,7 @@ _SHORT_RESULT_CHARS = 160
 _SPOKEN = frozenset({"question", "model", "results", "resume"})
 _TURN_STATUS = TypeAdapter[TurnStatus](TurnStatus)
 _SPOKEN_WORD = re.compile(r"[^\W_]+")
+_STORED_NAME = re.compile(r'"(?:[^"\\]|\\.)*"')
 _PARENTHESISED = re.compile(r"\([^)]*\)")
 _RECORD_ID = re.compile(rf"\b(?:{'|'.join(sorted(set(PREFIXES.values())))})_[0-9A-Za-z]+\b")
 # a running turn's task, kept so it isn't collected while its stream has gone
@@ -700,28 +720,26 @@ def _route_tool(
         for param in path_params
     }
     required: list[Json] = [*path_params]
-    query_params: tuple[str, ...] = ()
+    query_params = tuple(param.alias for param in route.dependant.query_params)
     body: type[BaseModel] | None = None
-    if method == "GET":
-        query_params = tuple(param.alias for param in route.dependant.query_params)
-        for param in route.dependant.query_params:
-            annotation = TypeAdapter[object](param.field_info.annotation)
-            schema = portable(_schema(annotation.json_schema()))
-            if param.alias == _BEFORE:
-                schema["description"] = f"{schema.get('description', '')}; defaults to now"
-            elif param.field_info.description:
-                schema["description"] = param.field_info.description
-            properties[param.alias] = schema
-            if param.field_info.is_required() and param.alias != _BEFORE:
-                required.append(param.alias)
-    elif route.body_field is not None:
+    for param in route.dependant.query_params:
+        annotation = TypeAdapter[object](param.field_info.annotation)
+        schema = portable(_schema(annotation.json_schema()))
+        if param.alias == _BEFORE:
+            schema["description"] = f"{schema.get('description', '')}; defaults to now"
+        elif param.field_info.description:
+            schema["description"] = param.field_info.description
+        properties[param.alias] = schema
+        if param.field_info.is_required() and param.alias != _BEFORE:
+            required.append(param.alias)
+    if method != "GET" and route.body_field is not None:
         model = route.body_field.field_info.annotation
         if not isinstance(model, type) or not issubclass(model, BaseModel):
             raise UnportableSchema(f"{method} {path} takes a body that isn't one model")
         schema = portable(_schema(model.model_json_schema()))
         fields = _schema(schema.get("properties"))
         if set(fields) & set(properties):
-            raise UnportableSchema(f"{method} {path} has a body field named like a path part")
+            raise UnportableSchema(f"{method} {path} has a body field named like a parameter")
         properties.update(fields)
         listed = schema.get("required")
         required.extend(listed if isinstance(listed, list) else [])
@@ -883,7 +901,14 @@ class AssistantTools:
             )
         _known(tool, arguments)
         parts = {param: _path_part(arguments, param) for param in tool.path_params}
-        fields = {k: v for k, v in arguments.items() if k not in parts}
+        query = {
+            param: _query_value(value)
+            for param in tool.query_params
+            if (value := arguments.get(param)) is not None
+        }
+        fields = {
+            k: v for k, v in arguments.items() if k not in parts and k not in tool.query_params
+        }
         body: dict[str, object] = {}
         if tool.body is not None:
             try:
@@ -891,13 +916,76 @@ class AssistantTools:
             except ValidationError as error:
                 raise ToolRefused(_invalid(error)) from error
             body = checked.model_dump(mode="json", exclude_unset=True)
-        method, _, path = tool.route.partition(" ")
-        for param, value in parts.items():
-            path = path.replace(f"{{{param}}}", quote(value, safe=""))
         subject = _subject(parts, body)
         if subject is not None:
             await self.record(*subject)
+        if name in _CARD_CHARGES:
+            card = await self._saved_card(name, parts, body, query)
+            if card is not None and _SAVED_CARD in tool.query_params:
+                query[_SAVED_CARD] = card
+            elif card is not None:
+                body[_SAVED_CARD] = card
+        method, _, path = tool.route.partition(" ")
+        for param, value in parts.items():
+            path = path.replace(f"{{{param}}}", quote(value, safe=""))
+        if query:
+            path = f"{path}?{urlencode(query)}"
         return ProposalStep(route=f"{method} {path}", body=body), subject
+
+    async def _saved_card(
+        self,
+        name: str,
+        parts: Mapping[str, str],
+        body: Mapping[str, object],
+        query: Mapping[str, str],
+    ) -> str | None:
+        """The saved card a charge uses, the client's default unless named; None for cash."""
+        if body.get("cash") is True or body.get("method", "card") != "card":
+            return None
+        payer = await self._payer(name, parts, body)
+        given = query.get(_SAVED_CARD) or body.get(_SAVED_CARD)
+        card = given if isinstance(given, str) and given else "default"
+        try:
+            if payer is None:
+                raise NotFound("no client to charge")
+            await resolve_saved_method_ref(self.db, self.biz, card, payer)
+        except NotFound as error:
+            raise ToolRefused(
+                {
+                    "error": "no_saved_card",
+                    "message": "the client has no saved card to charge, and the chat can't take "
+                    "a card; tell the person to take this payment in the app",
+                }
+            ) from error
+        return card
+
+    async def _payer(
+        self, name: str, parts: Mapping[str, str], body: Mapping[str, object]
+    ) -> str | None:
+        """The client a card charge is for, from the record it pays or its body."""
+        if name == "collect_deposit":
+            booking = await self.db.scalar(
+                scoped(Booking, self.biz, soft_delete=True).where(Booking.id == parts["booking_id"])
+            )
+            if booking is None:
+                raise NotFound("booking not found")
+            return booking.client_id
+        if name == "pay_order":
+            order = await self.db.scalar(
+                scoped(Order, self.biz).where(Order.id == parts["order_id"])
+            )
+            if order is None:
+                raise NotFound("order not found")
+            return order.client_id
+        if name == "record_invoice_payment":
+            invoice = await self.db.scalar(
+                scoped(Invoice, self.biz).where(Invoice.id == parts["invoice_id"])
+            )
+            if invoice is None:
+                raise NotFound("invoice not found")
+            return invoice.client_id
+        payer = body.get("purchaser_client_id" if name == "sell_gift_card" else "client_id")
+        return payer if isinstance(payer, str) else None
 
     async def changes(
         self, conversation_id: str, calls: Sequence[tuple[str, JsonObject]]
@@ -917,6 +1005,7 @@ class AssistantTools:
         tool = self.registry.tools[name]
         action = tool.description.split(". ")[0].rstrip(".")
         parts = {param: _path_part(arguments, param) for param in tool.path_params}
+        parts.update(parse_qsl(urlsplit(step.route.partition(" ")[2]).query))
         fields = _schema(tool.parameters.get("properties"))
         # remember's note body is built in code, so it's described by the scope it was given
         body = (
@@ -967,9 +1056,13 @@ class AssistantTools:
             return f"({', '.join(said)})"
         if not isinstance(value, str):
             return "(not shown)"
+        if key == _SAVED_CARD:
+            return "the client's default saved card" if value == "default" else "a saved card"
         subject = _SUBJECT_PARAMS.get(key)
         if subject is not None:
             return _named(await self.record(subject, value))
+        if key in _OWNED_PARAMS:
+            return await self._owned(key, value)
         if key.endswith(("_id", "_ids")) and _RECORD_ID.fullmatch(value):
             return value
         with suppress(ValueError):
@@ -1036,6 +1129,80 @@ class AssistantTools:
             "amount": format_money(locale, payment.amount_cents, payment.currency),
             "client": payer.name if payer else None,
         }
+
+    async def _owned(self, key: str, record_id: str) -> str:
+        """A record named through its client and service, so the check can tell whose it is."""
+        missing = NotFound(f"{key.removesuffix('_id')} not found")
+        if key == "subscription_id":
+            membership = await self.db.scalar(
+                scoped(Subscription, self.biz).where(Subscription.id == record_id)
+            )
+            if membership is None:
+                raise missing
+            item = await self._item_name(membership.item_id)
+            return f"the membership {item}{await self._for(membership.client_id)}"
+        if key == "package_id":
+            package = await self.db.scalar(scoped(Package, self.biz).where(Package.id == record_id))
+            if package is None:
+                raise missing
+            item = await self._item_name(package.item_id)
+            return f"the package {item}{await self._for(package.client_id)}"
+        if key == "order_id":
+            order = await self.db.scalar(scoped(Order, self.biz).where(Order.id == record_id))
+            if order is None:
+                raise missing
+            sale = f"sale S-{order.number}" if order.number else "an unnumbered sale"
+            return f"{sale}{await self._for(order.client_id)}"
+        if key == "estimate_id":
+            estimate = await self.db.scalar(
+                scoped(Estimate, self.biz).where(Estimate.id == record_id)
+            )
+            if estimate is None:
+                raise missing
+            numbered = f"estimate {estimate.number}" if estimate.number else "a draft estimate"
+            return f"{numbered}{await self._for(estimate.client_id)}"
+        if key == "signature_id":
+            signature = await self.db.scalar(
+                scoped(Signature, self.biz).where(Signature.id == record_id)
+            )
+            if signature is None:
+                raise missing
+            contract = await self.db.scalar(
+                scoped(Contract, self.biz)
+                .with_only_columns(Contract.name)
+                .where(Contract.id == signature.contract_id)
+            )
+            return (
+                f"the signature request for {_quoted(contract)}"
+                f"{await self._for(signature.client_id)}"
+            )
+        if key == "slot_id":
+            slot = await self.db.scalar(scoped(Slot, self.biz).where(Slot.id == record_id))
+            if slot is None:
+                raise missing
+            business = await self.business()
+            starts = format_day_and_time(
+                locale_for(business=business), slot.starts_at, business.timezone
+            )
+            return f"the class {await self._item_name(slot.item_id)} on {starts}"
+        program = await self.db.scalar(
+            scoped(Recurrence, self.biz).where(Recurrence.id == record_id)
+        )
+        if program is None:
+            raise missing
+        item = await self._item_name(program.item_id)
+        return f"the program {item}{await self._for(program.client_id)}"
+
+    async def _item_name(self, item_id: str) -> str:
+        name = await self.db.scalar(
+            scoped(Item, self.biz).with_only_columns(Item.name).where(Item.id == item_id)
+        )
+        return _quoted(name)
+
+    async def _for(self, client_id: str | None) -> str:
+        if client_id is None:
+            return " for a walk-in"
+        return f" for the client {_quoted((await self._client(client_id)).name)}"
 
     async def business(self) -> Business:
         if self._business is None:
@@ -1117,7 +1284,7 @@ class AssistantTools:
             "read_catalog": self._catalog,
             "read_threads": self._threads,
         }
-        return ToolOutcome(content=capped(await reads[tool.name](arguments)))
+        return ToolOutcome(content=capped(_object(await reads[tool.name](arguments))))
 
     async def _clients(self, arguments: JsonObject) -> JsonObject:
         query = _validated(ClientsQuery, arguments)
@@ -1239,7 +1406,7 @@ class AssistantTools:
                 "last_message": None
                 if thread.last_direction is None
                 else {
-                    "text": None if thread.last_body is None else without_links(thread.last_body),
+                    "text": thread.last_body,
                     "written_by": "client" if thread.last_direction == "in" else "business",
                     "at": _when(locale, thread.last_at, business.timezone),
                 },
@@ -2322,11 +2489,13 @@ class AssistantService:
             for entry in entries
             if entry.get("kind") == "question"
         ][-REQUEST_MESSAGES:]
-        # only the person's words and the app's own descriptions, so nothing a client wrote
+        offered, question = _offered(entries)
+        # the person's words and the app's descriptions; the assistant's question only for a yes
         request: JsonObject = {
             "person_said": [*said],
             "changes": [*changes],
-            "offered": [*_offered(entries)],
+            "offered": [*offered],
+            "assistant_asked": question,
         }
         ends = min(deadline, time.monotonic() + REQUEST_CHECK_SECONDS)
         check = Generation(
@@ -2366,7 +2535,7 @@ class AssistantService:
         refused: JsonObject = {
             "error": "not_requested",
             "message": "the person hasn't asked for this change; ask them first whether they "
-            "want it, and prepare it only once they say so",
+            "want it, naming the client or record it's for, and prepare it only once they say so",
         }
         return ToolOutcome(content=refused, refused=True)
 
@@ -2610,18 +2779,41 @@ def _rendered(live: Sequence[JsonObject], shorten_before: int) -> list[Turn]:
     return _merged(turns)
 
 
-def _offered(entries: Sequence[JsonObject]) -> list[str]:
-    """Changes refused in the turn the person's latest message answers, unless a card came since."""
+def _offered(entries: Sequence[JsonObject]) -> tuple[list[str], str | None]:
+    """Changes refused in the turn the latest message answers whose names its question shows."""
     asked = [index for index, entry in enumerate(entries) if entry.get("kind") == "question"]
     if not asked or any("proposal" in entry for entry in entries[asked[-1] :]):
-        return []
+        return [], None
     since = asked[-2] + 1 if len(asked) > 1 else 0
-    return [
+    answered = entries[since : asked[-1]]
+    refused = [
         change
-        for entry in entries[since : asked[-1]]
+        for entry in answered
         if entry.get("kind") == "results"
         for change in _strings(entry.get("offered"))
     ]
+    spoken = [entry for entry in answered if entry.get("kind") in ("model", "results")]
+    # the model's answer after the refusal is the question the person's message replies to
+    if not refused or not spoken or spoken[-1].get("kind") != "model":
+        return [], None
+    question = " ".join(_text(part) for part in _parts(spoken[-1])).strip()
+    words = set(_SPOKEN_WORD.findall(question.casefold()))
+    # a yes agrees to what the person was asked, so each record's name must be in the question
+    kept = [
+        change
+        for change in refused
+        if all(_first_word(name) in words for name in _stored_names(change))
+    ]
+    return (kept, question[:REQUEST_MESSAGE_CHARS]) if kept else ([], None)
+
+
+def _stored_names(change: str) -> list[str]:
+    """The names a change's description quotes, all after its action and the first ". "."""
+    return [str(json.loads(found)) for found in _STORED_NAME.findall(change.partition(". ")[2])]
+
+
+def _first_word(name: str) -> str:
+    return next(iter(_SPOKEN_WORD.findall(name.casefold())), "")
 
 
 def _results_turn(calls: Sequence[tuple[str, str]], content: JsonObject) -> Turn:
@@ -2735,8 +2927,15 @@ def _outcome(proposal: Proposal) -> JsonObject | None:
     results: list[Json] = [{"route": step.route, "result": _json(step.result)} for step in steps]
     if proposal.status == "approved":
         return {"status": "approved", "steps": results}
-    if proposal.status == "dismissed":
+    if proposal.status == "dismissed" and all(step.result is None for step in steps):
         return {"status": "dismissed", "note": "the person dismissed this change"}
+    if proposal.status == "dismissed":
+        return {
+            "status": "dismissed",
+            "steps": results,
+            "note": "the person dismissed the rest of this change after some steps ran; a step "
+            "whose result has a status under 400 happened, and a running one may have",
+        }
     # a step cut off by its time limit may have finished, so it isn't reported as failed
     if any(step.result is not None and step.result.get("running") is True for step in steps):
         return None

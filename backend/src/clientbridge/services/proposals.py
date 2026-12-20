@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
@@ -68,6 +68,14 @@ NOTIFYING_ROUTES = frozenset(
         "POST /v1/payments/{payment_id}/refund",
     }
 )
+# a body field other than notify that tells the client, read with the route's own default
+TELLING_FLAGS: dict[str, Callable[[Mapping[str, object]], bool]] = {
+    "POST /v1/invoices": lambda body: body.get("send") is True,
+    "POST /v1/estimates": lambda body: body.get("send") is True,
+    "POST /v1/invoices/{invoice_id}/payments": lambda body: body.get("send_receipt") is not False,
+    "POST /v1/recurrences": lambda body: body.get("confirmation") != "none",
+    "POST /v1/gift-cards": lambda body: body.get("recipient") is not None,
+}
 _FORWARDED = ("cookie", "x-session-token", "origin", "x-business-id", "x-expected-user")
 
 ProposalOutcome = Literal["approved", "edited", "dismissed", "expired", "failed"]
@@ -293,7 +301,8 @@ def _route_labels() -> tuple[tuple[str, str, re.Pattern[str], str], ...]:
 
 def _template(step: ProposalStep) -> tuple[str, str] | None:
     """The registry route a step calls, with its label."""
-    method, _, path = step.route.partition(" ")
+    method, _, target = step.route.partition(" ")
+    path = target.partition("?")[0]
     for template, verb, pattern, label in _route_labels():
         if verb == method and pattern.fullmatch(path):
             return template, label
@@ -305,9 +314,12 @@ def contacts_client(step: ProposalStep) -> bool:
     if found is None:
         return False
     template, label = found
-    return label == "outbound" or (
-        template in NOTIFYING_ROUTES and step.body.get("notify") is not False
-    )
+    if label == "outbound":
+        return True
+    if template in NOTIFYING_ROUTES:
+        return step.body.get("notify") is not False
+    telling = TELLING_FLAGS.get(template)
+    return telling is not None and telling(step.body)
 
 
 def run_order(steps: Sequence[ProposalStep]) -> list[int]:

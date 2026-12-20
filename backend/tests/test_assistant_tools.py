@@ -19,7 +19,7 @@ from clientbridge.integrations.llm import Json, JsonObject
 from clientbridge.main import app
 from clientbridge.models.assistant import Conversation, Proposal
 from clientbridge.models.business import Staff
-from clientbridge.models.catalog import Item
+from clientbridge.models.catalog import Item, Package, Subscription
 from clientbridge.models.clients import Note
 from clientbridge.models.documents import FormResponse
 from clientbridge.models.messaging import Message
@@ -58,9 +58,11 @@ from tests.conftest import (
     FakeSmsSender,
     session_token,
 )
-from tests.helpers import new_client, sent_invoice
+from tests.helpers import enable_payments, new_client, ok, sent_invoice
+from tests.test_bookings import CL_AMELIE, SEEDED_CARD, deposit_booking
 
 REGISTRY = tool_registry(app.router)
+_GROOM = {"description": "Full Groom", "unit_amount_cents": 10000, "tax_class": "federal_only"}
 
 
 def _accepts_idempotency(route: APIRoute) -> bool:
@@ -766,6 +768,134 @@ async def test_threads_and_payments_open_as_records(
     for kind in ("thread", "invoice", "payment", "client"):
         gone = await owner.run("open_record", {"type": kind, "id": "x_missing"}, conversation)
         assert gone.refused and gone.content["status"] == 404, kind
+
+
+async def test_a_deposit_from_the_chat_charges_the_clients_saved_card(
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    owner: AssistantTools,
+    gateway: FakePaymentGateway,
+) -> None:
+    await enable_payments(db)
+    booking_id = await deposit_booking(as_owner, db, starts="2027-06-01T10:00:00Z")
+    conversation = await _conversation(db, OWNER_USER)
+    outcome = await owner.run("collect_deposit", {"booking_id": booking_id}, conversation)
+    assert not outcome.refused, outcome.content
+    proposal = await db.get(Proposal, outcome.proposal_id)
+    assert proposal is not None
+    route = f"POST /v1/bookings/{booking_id}/deposit?payment_method_id=default"
+    assert proposal.steps[0]["route"] == route
+    described = await owner.changes(conversation, [("collect_deposit", {"booking_id": booking_id})])
+    assert isinstance(described, list)
+    assert described[0].endswith("; payment method: the client's default saved card")
+    method, _, path = route.partition(" ")
+    called = await owner.caller.call(method, path, {}, uuid4().hex)
+    assert called.status == 200, called.body
+    assert SEEDED_CARD in gateway.charged_methods
+
+
+async def test_a_card_charge_from_the_chat_needs_a_saved_card_and_never_opens_a_card_form(
+    as_owner: httpx.AsyncClient, db: AsyncSession, owner: AssistantTools
+) -> None:
+    await enable_payments(db)
+    conversation = await _conversation(db, OWNER_USER)
+    cardless = await new_client(db, name="Noor Haddad")
+    booking_id = await deposit_booking(
+        as_owner, db, starts="2027-06-02T10:00:00Z", client_id=cardless
+    )
+    invoice_id = await sent_invoice(db, client=cardless, total=5000)
+    walk_in = ok(await as_owner.post("/v1/orders", json={"lines": [_GROOM]}), 201).json()["id"]
+    theirs = ok(
+        await as_owner.post("/v1/orders", json={"lines": [_GROOM], "client_id": CL_AMELIE}), 201
+    ).json()["id"]
+    before = await _count(db, Proposal)
+    card: JsonObject = {"invoice_id": invoice_id, "method": "card", "amount_cents": 5000}
+    refusals = [
+        await owner.run("collect_deposit", {"booking_id": booking_id}, conversation),
+        await owner.run("pay_order", {"order_id": walk_in}, conversation),
+        await owner.run("record_invoice_payment", card, conversation),
+    ]
+    assert [r.content.get("error") for r in refusals] == ["no_saved_card"] * 3
+    assert await _count(db, Proposal) == before
+    cash = await owner.run("record_invoice_payment", {**card, "method": "cash"}, conversation)
+    paid = await owner.run("pay_order", {"order_id": theirs}, conversation)
+    for outcome in (cash, paid):
+        assert not outcome.refused, outcome.content
+    proposals = [await db.get(Proposal, o.proposal_id) for o in (cash, paid)]
+    bodies = [p.steps[0]["body"] for p in proposals if p is not None]
+    assert isinstance(bodies[0], dict) and "payment_method_id" not in bodies[0]
+    assert bodies[1] == {"payment_method_id": "default"}
+
+
+async def test_a_change_to_a_clients_membership_package_or_sale_names_whose_it_is(
+    as_owner: httpx.AsyncClient, db: AsyncSession, owner: AssistantTools
+) -> None:
+    conversation = await _conversation(db, OWNER_USER)
+    client = await new_client(db, name="Sophie Brandt")
+    item = Item(
+        id=new_id("item"),
+        business_id=BIZ,
+        kind="service",
+        name="Gold Membership",
+        price_cents=9000,
+        currency="CAD",
+        duration_min=60,
+    )
+    db.add(item)
+    await db.flush()
+    membership = Subscription(
+        id=new_id("subscription"), business_id=BIZ, client_id=client, item_id=item.id
+    )
+    package = Package(
+        id=new_id("package"),
+        business_id=BIZ,
+        client_id=client,
+        item_id=item.id,
+        sessions_total=5,
+    )
+    db.add_all([membership, package])
+    await db.flush()
+    walk_in = ok(await as_owner.post("/v1/orders", json={"lines": [_GROOM]}), 201).json()
+    described = await owner.changes(
+        conversation,
+        [
+            ("cancel_membership", {"subscription_id": membership.id}),
+            ("use_package_session", {"package_id": package.id}),
+            ("pay_order_cash", {"order_id": walk_in["id"], "tendered_cents": 20000}),
+        ],
+    )
+    assert isinstance(described, list)
+    whose = 'Gold Membership" for the client "Sophie Brandt"'
+    assert described[0].endswith(f'subscription: the membership "{whose}')
+    assert described[1].endswith(f'package: the package "{whose}')
+    assert f"order: sale S-{walk_in['number']} for a walk-in;" in described[2]
+    missing = await owner.changes(conversation, [("cancel_membership", {"subscription_id": "x"})])
+    assert isinstance(missing, ToolOutcome) and missing.content["error"] == "not_found"
+
+
+async def test_every_read_replaces_an_email_address_in_a_clients_text(
+    db: AsyncSession, owner: AssistantTools
+) -> None:
+    conversation = await _conversation(db, OWNER_USER)
+    client = await new_client(db, name="Jane Doe")
+    thread = await open_thread(db, BIZ, client)
+    db.add(
+        Message(
+            id=new_id("message"),
+            business_id=BIZ,
+            thread_id=thread.id,
+            direction="in",
+            body="Send it to jane.doe@example.com please",
+            status="delivered",
+            created_at=clock.now(),
+        )
+    )
+    await db.flush()
+    found = await owner.run("read_threads", {"client_id": client}, conversation)
+    read = await owner.run("read_messages", {"thread_id": thread.id}, conversation)
+    for outcome in (found, read):
+        assert "jane.doe@example.com" not in json.dumps(outcome.content)
+        assert "Send it to (email) please" in json.dumps(outcome.content)
 
 
 def test_the_core_tools_load_first_as_model_tools() -> None:

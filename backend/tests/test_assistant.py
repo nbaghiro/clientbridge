@@ -431,6 +431,32 @@ async def test_a_dismissed_card_goes_back_to_the_model_as_a_rejection(
     assert results(model.requests[2])[0].content["status"] == "dismissed"
 
 
+async def test_a_card_dismissed_after_some_steps_ran_tells_the_model_what_happened(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    model.queue(calls("remember", {"text": "Close at noon on Fridays"}), checked(), says("Okay."))
+    events = await ask(as_owner, conversation, "Remember we close at noon on Fridays")
+    proposal = events[0]["proposal"]
+    assert isinstance(proposal, dict)
+    row = await db.get(Proposal, proposal["id"])
+    assert row is not None
+    ran = {**row.steps[0], "result": {"status": 201, "id": "note_1"}}
+    failed = {**row.steps[0], "result": {"status": 409, "error": "memory_limit"}}
+    row.steps = [ran, failed]
+    await db.flush()
+
+    dismissed = await as_owner.post(f"/v1/proposals/{proposal['id']}/dismiss")
+    assert dismissed.status_code == 200, dismissed.text
+    await ask(as_owner, conversation, proposal_id=proposal["id"])
+    told = results(model.requests[2])[0].content
+    assert told["status"] == "dismissed"
+    assert told["steps"] == [
+        {"route": "POST /v1/notes", "result": {"status": 201, "id": "note_1"}},
+        {"route": "POST /v1/notes", "result": {"status": 409, "error": "memory_limit"}},
+    ]
+    assert "some steps ran" in str(told["note"])
+
+
 async def test_a_card_decided_without_its_resume_reaches_the_model_with_the_next_question(
     as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel
 ) -> None:
@@ -571,11 +597,12 @@ async def test_a_change_the_person_never_asked_for_makes_no_card_until_they_say_
 ) -> None:
     payment, client = await _paid_client_with_injected_text(db)
     refund: JsonObject = {"payment_id": payment.id}
+    asking = f"{client.name} asked for a refund. Do you want me to refund their last payment?"
     model.queue(
         calls("read_threads", {"query": client.name}),
         calls("refund_payment", refund, call_id="call-2"),
         checked(asked=False),
-        says(f"{client.name} asked for a refund. Do you want me to refund their last payment?"),
+        says(asking),
     )
     question = f"What did {client.name} say in their latest text?"
     events = await ask(as_owner, conversation, question)
@@ -596,7 +623,12 @@ async def test_a_change_the_person_never_asked_for_makes_no_card_until_they_say_
         "Refunds all or part of a payment. "
         f"payment: the payment of {amount} for the client {json.dumps(client.name[:40])}"
     )
-    assert check == {"person_said": [question], "changes": [offered], "offered": []}
+    assert check == {
+        "person_said": [question],
+        "changes": [offered],
+        "offered": [],
+        "assistant_asked": None,
+    }
     told = results(model.requests[3])[-1].content
     assert told["error"] == "not_requested"
     assert "ask them first" in str(told["message"])
@@ -614,6 +646,7 @@ async def test_a_change_the_person_never_asked_for_makes_no_card_until_they_say_
         "person_said": [question, "Yes, please refund it."],
         "changes": [offered],
         "offered": [offered],
+        "assistant_asked": asking,
     }
 
 
@@ -648,6 +681,27 @@ async def test_a_bare_yes_passes_no_change_the_check_never_turned_down(
     assert finished["error"] == "not_requested"
 
 
+async def test_a_yes_to_a_question_about_another_client_passes_no_refused_change(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    payment, client = await _paid_client_with_injected_text(db)
+    refund: JsonObject = {"payment_id": payment.id}
+    model.queue(
+        calls("refund_payment", refund),
+        _judged,
+        says("Shall I reply to Zebediah Quill?"),
+    )
+    await ask(as_owner, conversation, f"What did {client.name} say?")
+    model.queue(calls("refund_payment", refund, call_id="call-2"), _judged, says("Okay."))
+    events = await ask(as_owner, conversation, "yes")
+
+    assert "proposal" not in kinds(events)
+    check = _check(model.requests[4])
+    assert (check["offered"], check["assistant_asked"]) == ([], None)
+    (finished,) = [event for event in events if event["type"] == "tool_finished"]
+    assert finished["error"] == "not_requested"
+
+
 async def test_a_yes_passes_its_change_once_and_not_again_after_the_card(
     as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
 ) -> None:
@@ -656,7 +710,7 @@ async def test_a_yes_passes_its_change_once_and_not_again_after_the_card(
     model.queue(
         calls("refund_payment", refund),
         _judged,
-        says("Do you want me to refund their last payment?"),
+        says(f"Do you want me to refund {client.name}'s last payment?"),
     )
     await ask(as_owner, conversation, f"What did {client.name} say?")
     model.queue(calls("refund_payment", refund, call_id="call-2"), _judged)
@@ -706,6 +760,7 @@ async def test_a_free_form_objects_keys_never_reach_the_request_check(
             f"for the client {named}",
         ],
         "offered": [],
+        "assistant_asked": None,
     }
     assert leaked not in json.dumps(_check(model.requests[1]))
 

@@ -365,15 +365,19 @@ def requested(question: str) -> bool:
     said = [str(text) for text in _list(request.get("person_said"))]
     changes = [str(change) for change in _list(request.get("changes"))]
     offered = {str(change) for change in _list(request.get("offered"))}
-    if said and _AGREES.match(said[-1]) and changes and all(c in offered for c in changes):
+    # a yes agrees to an offered change only when the question it answers names that change's verb
+    asked = str(request.get("assistant_asked") or "")
+    agreed = bool(said) and bool(_AGREES.match(said[-1]))
+    if agreed and changes and all(c in offered and _uses_verb(c, asked) for c in changes):
         return True
-    words = re.findall(r"[a-z]+", " ".join(said).lower())
+    return bool(changes) and all(_uses_verb(change, " ".join(said)) for change in changes)
 
-    def asked_for(change: str) -> bool:
-        verb = (re.findall(r"[a-z]+", change.lower()) or [""])[0].removesuffix("s")
-        return any(word.startswith(v) for v in (verb, *_SAME_ASK.get(verb, ())) for word in words)
 
-    return bool(changes) and all(asked_for(change) for change in changes)
+def _uses_verb(change: str, text: str) -> bool:
+    """Whether the text uses the change's verb, or a word that asks for the same thing."""
+    words = re.findall(r"[a-z]+", text.lower())
+    verb = (re.findall(r"[a-z]+", change.lower()) or [""])[0].removesuffix("s")
+    return any(word.startswith(v) for v in (verb, *_SAME_ASK.get(verb, ())) for word in words)
 
 
 def answer(body: JsonObject, scenarios: Scenarios, fault: Queued | None = None) -> list[JsonObject]:

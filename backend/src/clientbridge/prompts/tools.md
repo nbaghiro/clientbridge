@@ -64,22 +64,22 @@ One line per tool: its name, then what it does. `services/assistant.py` reads th
 - invoice_booking: Creates a draft invoice for a visit.
 - send_invoice: Sends an invoice to its client by text.
 - remind_invoice: Texts the client a reminder about an unpaid invoice, with the payment link.
-- record_invoice_payment: Records a payment on an invoice: cash, a cheque, an e-Transfer already received, or a charge to the client's saved card. Amounts are in cents.
+- record_invoice_payment: Records a payment on an invoice: cash, a cheque, an e-Transfer already received, or a charge to the client's saved card. Amounts are in cents. A card payment uses the client's default card unless payment_method_id names another, and is refused with no_saved_card when they have none.
 - create_estimate: Creates a draft estimate for a client.
 - send_estimate: Sends an estimate to its client by text.
 - convert_estimate: Turns an accepted estimate into an invoice.
-- collect_deposit: Charges a visit's deposit to the client's saved card.
+- collect_deposit: Charges a visit's deposit to the client's saved card. It uses their default card unless payment_method_id names another, and is refused with no_saved_card when they have none.
 - refund_payment: Refunds all or part of a payment. Amounts are in cents.
 - cancel_payment: Cancels a payment that hasn't gone through yet.
 - submit_dispute_evidence: Sends the business's evidence for a disputed card payment.
 - record_tax_filing: Records a sales tax filing.
 - create_order: Starts a sale.
 - pay_order_cash: Records a cash payment for a sale.
-- pay_order: Charges a sale to the client's saved card.
+- pay_order: Charges a sale to the client's saved card. It uses their default card unless payment_method_id names another, and is refused with no_saved_card when they have none.
 - apply_order_gift_card: Pays part or all of a sale with a gift card.
-- sell_gift_card: Sells a gift card.
+- sell_gift_card: Sells a gift card. Unless paid in cash, it charges the purchaser's default saved card or the one payment_method_id names, and is refused with no_saved_card when they have none.
 - redeem_gift_card: Takes an amount off a gift card.
-- sell_package: Sells a client a package of sessions.
+- sell_package: Sells a client a package of sessions. Unless paid in cash, it charges the client's default saved card or the one payment_method_id names, and is refused with no_saved_card when they have none.
 - use_package_session: Uses one session of a client's package.
 - cover_visit_with_package: Pays for a visit with a client's package.
 - start_membership: Starts a membership for a client.

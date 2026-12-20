@@ -36,6 +36,7 @@ from clientbridge.services.proposals import (
     NOTIFYING_ROUTES,
     Called,
     RouteCaller,
+    contacts_client,
     get_route_caller,
     run_order,
     run_prune_proposals,
@@ -732,7 +733,8 @@ def test_every_step_that_contacts_a_client_runs_after_the_other_changes() -> Non
 
     outbound = [route for route, (label, _) in ROUTE_TOOLS.items() if label == "outbound"]
     changes = [route for route, (label, _) in ROUTE_TOOLS.items() if label in ("write", "money")]
-    quiet = [step(route, {"notify": False}) for route in changes]
+    silenced: dict[str, object] = {"notify": False, "send_receipt": False, "confirmation": "none"}
+    quiet = [step(route, silenced) for route in changes]
     contacting = [step(route, {}) for route in [*outbound, *sorted(NOTIFYING_ROUTES)]]
     order = run_order([*contacting, *quiet])
     assert order == [*range(len(contacting), len(contacting) + len(quiet)), *range(len(contacting))]
@@ -746,6 +748,29 @@ def test_the_routes_that_notify_are_those_whose_body_takes_notify() -> None:
         if tool.route is not None and tool.body is not None and "notify" in tool.body.model_fields
     }
     assert taking == NOTIFYING_ROUTES
+
+
+def test_a_step_that_tells_the_client_through_another_field_also_runs_last() -> None:
+    def contacts(route: str, body: dict[str, object]) -> bool:
+        return contacts_client(ProposalStep(route=route, body=body))
+
+    payments = "POST /v1/invoices/in_1/payments"
+    assert [
+        contacts("POST /v1/invoices", {"send": True}),
+        contacts("POST /v1/estimates", {"send": True}),
+        contacts(payments, {"method": "cash", "amount_cents": 100}),
+        contacts("POST /v1/recurrences", {}),
+        contacts("POST /v1/gift-cards", {"recipient": "+15145550100"}),
+        contacts("POST /v1/signatures/sig_1/resend?copy=1", {}),
+    ] == [True] * 6
+    assert [
+        contacts("POST /v1/invoices", {}),
+        contacts("POST /v1/estimates", {"send": False}),
+        contacts(payments, {"method": "cash", "amount_cents": 100, "send_receipt": False}),
+        contacts("POST /v1/recurrences", {"confirmation": "none"}),
+        contacts("POST /v1/gift-cards", {}),
+        contacts("POST /v1/bookings/bk_1/deposit?payment_method_id=default", {}),
+    ] == [False] * 6
 
 
 async def test_a_failed_change_leaves_a_resent_signature_request_unsent(
