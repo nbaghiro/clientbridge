@@ -1,9 +1,14 @@
 import { strings } from "@clientbridge/app-core";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { useEffect, useRef, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 
 const a = strings.assistant;
+
+// before Android 13 the recognizer can fall back to a network service, whatever the phone reports
+const onDevice = (): boolean =>
+    ExpoSpeechRecognitionModule.supportsOnDeviceRecognition() &&
+    (Platform.OS !== "android" || Platform.Version >= 33);
 
 const join = (...parts: string[]): string =>
     parts
@@ -57,7 +62,7 @@ export function useDictation(transcript: string, setTranscript: (text: string) =
                 setProblem(a.wrapUp.unavailable);
                 return;
             }
-            if (!ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()) {
+            if (!onDevice()) {
                 setProblem(a.wrapUp.notOnDevice);
                 return;
             }
