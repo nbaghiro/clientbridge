@@ -973,6 +973,7 @@ describe("wrap-up", () => {
             .mockResolvedValueOnce(conversation(made))
             .mockResolvedValueOnce({ ...made, status: "approved" });
         const { result } = await prepared(post);
+        expect(result.current.canStartOver).toBe(true);
         expect(result.current.review.canEdit).toBe(true);
         expect(result.current.review.text).toBe("See you soon.");
         act(() => {
@@ -1014,6 +1015,11 @@ describe("wrap-up", () => {
             await Promise.resolve();
         });
         expect(result.current.card?.failed).toBe(true);
+        expect(result.current.canStartOver).toBe(false);
+        act(() => {
+            result.current.reset();
+        });
+        expect(result.current.card?.id).toBe("prp_wrap");
         expect(result.current.card?.draftStep).toBeNull();
         expect(result.current.review.canEdit).toBe(false);
         expect(result.current.review.canApprove).toBe(true);

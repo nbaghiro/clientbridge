@@ -769,9 +769,15 @@ export function WrapUpSheet({ bookingId, onClose }: { bookingId: string; onClose
                                 >
                                     {strings.proposals.dismiss}
                                 </Button>
-                                <Button variant="quiet" disabled={review.busy} onPress={wrap.reset}>
-                                    {a.wrapUp.startOver}
-                                </Button>
+                                {wrap.canStartOver ? (
+                                    <Button
+                                        variant="quiet"
+                                        disabled={review.busy}
+                                        onPress={wrap.reset}
+                                    >
+                                        {a.wrapUp.startOver}
+                                    </Button>
+                                ) : null}
                             </>
                         ) : undefined
                     }

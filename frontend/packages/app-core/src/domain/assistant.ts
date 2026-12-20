@@ -1019,6 +1019,8 @@ interface WrapUp {
     // the one proposal the transcript became, to review and approve
     card: Proposal | null;
     review: ProposalReview;
+    // once a step has run, starting over would repeat it, so only approve and dismiss stay
+    canStartOver: boolean;
     reset: () => void;
 }
 
@@ -1043,6 +1045,7 @@ export function useWrapUp(
     // after a run the card is the server's answer, so a step that ran closes the editor and isn't edited again
     if (review.result !== null && review.result !== out && review.result.id === out?.id)
         setOut(review.result);
+    const canStartOver = card?.started !== true;
     return {
         offered: available && canWrapUp(visit, viewer),
         transcript,
@@ -1071,7 +1074,9 @@ export function useWrapUp(
         error,
         card,
         review,
+        canStartOver,
         reset: () => {
+            if (!canStartOver) return;
             setOut(null);
             setTranscript("");
             attempt.current = null;
