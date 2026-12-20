@@ -20,7 +20,7 @@ Every finding is fixed on the `assistant` branch except the part of #8 about cla
 - What's wrong: the card's editable step was the first step with a `body`, and a wrap-up's note comes before its text. The same rule applied to any chat card with a note and a text.
 - Scenario: CB-79 step 3 asks the tester to edit the text to the owner. They can only edit the note, and the client gets the model's text unchanged.
 - Fix: prefer the step that texts the client, and add the edit to the wrap-up's tests.
-- Status: fixed in `26e55784`. The editor's label followed the old rule and still read "Text to send" over a note, and `72d0531a` names it after the step it edits: a text, a note or the bank's evidence.
+- Status: fixed in `26e55784`. The editor's label followed the old rule and still read "Text to send" over a note, and `72d0531a` names it after the step it edits: a text, a note or the bank's evidence. `b378eb69` finds the reply editor in NATIVE-AI-05 by that label.
 
 **3. No fresh reply is prepared after START with a real model**
 - Kind: bug. Severity: High. `backend/src/clientbridge/prompts/reply_decision.md:5`
