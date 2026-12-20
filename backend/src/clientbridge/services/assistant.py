@@ -537,6 +537,7 @@ _SPOKEN = frozenset({"question", "model", "results", "resume"})
 _TURN_STATUS = TypeAdapter[TurnStatus](TurnStatus)
 _SPOKEN_WORD = re.compile(r"[^\W_]+")
 _STORED_NAME = re.compile(r'"(?:[^"\\]|\\.)*"')
+_CLIENT_NAME = re.compile(r'\bthe client ("(?:[^"\\]|\\.)*")')
 _PARENTHESISED = re.compile(r"\([^)]*\)")
 _RECORD_ID = re.compile(rf"\b(?:{'|'.join(sorted(set(PREFIXES.values())))})_[0-9A-Za-z]+\b")
 # a running turn's task, kept so it isn't collected while its stream has gone
@@ -2800,18 +2801,18 @@ def _offered(entries: Sequence[JsonObject]) -> tuple[list[str], str | None]:
         return [], None
     question = " ".join(_text(part) for part in _parts(spoken[-1])).strip()
     words = set(_SPOKEN_WORD.findall(question.casefold()))
-    # a yes agrees to what the person was asked, so each record's name must be in the question
+    # a yes agrees to what the person was asked, so whose each change is must be in the question
     kept = [
-        change
-        for change in refused
-        if all(_first_word(name) in words for name in _stored_names(change))
+        change for change in refused if all(_first_word(name) in words for name in _whose(change))
     ]
     return (kept, question[:REQUEST_MESSAGE_CHARS]) if kept else ([], None)
 
 
-def _stored_names(change: str) -> list[str]:
-    """The names a change's description quotes, all after its action and the first ". "."""
-    return [str(json.loads(found)) for found in _STORED_NAME.findall(change.partition(". ")[2])]
+def _whose(change: str) -> list[str]:
+    """The clients a change is for, or every name it quotes when it has none."""
+    described = change.partition(". ")[2]
+    quoted = _CLIENT_NAME.findall(described) or _STORED_NAME.findall(described)
+    return [str(json.loads(found)) for found in quoted]
 
 
 def _first_word(name: str) -> str:

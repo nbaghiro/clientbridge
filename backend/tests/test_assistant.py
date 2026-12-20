@@ -51,7 +51,7 @@ from clientbridge.integrations.turns import get_turn_state
 from clientbridge.main import app
 from clientbridge.models.assistant import Conversation, Proposal
 from clientbridge.models.business import Business, Staff
-from clientbridge.models.catalog import Item
+from clientbridge.models.catalog import Item, Subscription
 from clientbridge.models.clients import Client, Note, Subject
 from clientbridge.models.messaging import Message, Thread
 from clientbridge.models.payments import Payment
@@ -700,6 +700,44 @@ async def test_a_yes_to_a_question_about_another_client_passes_no_refused_change
     assert (check["offered"], check["assistant_asked"]) == ([], None)
     (finished,) = [event for event in events if event["type"] == "tool_finished"]
     assert finished["error"] == "not_requested"
+
+
+async def test_a_yes_to_a_question_naming_the_client_passes_a_change_to_their_membership(
+    as_owner: httpx.AsyncClient, conversation: str, model: FakeLanguageModel, db: AsyncSession
+) -> None:
+    client = await new_client(db, name="Sophie Brandt")
+    item = Item(
+        id=new_id("item"),
+        business_id=BIZ,
+        kind="service",
+        name="Gold Membership",
+        price_cents=9000,
+        currency="CAD",
+        duration_min=60,
+    )
+    db.add(item)
+    await db.flush()
+    membership = Subscription(
+        id=new_id("subscription"), business_id=BIZ, client_id=client, item_id=item.id
+    )
+    db.add(membership)
+    await db.flush()
+    cancel: JsonObject = {"subscription_id": membership.id}
+    model.queue(
+        calls("cancel_membership", cancel),
+        _judged,
+        says("Do you want me to cancel Sophie Brandt's membership?"),
+    )
+    await ask(as_owner, conversation, "How is Sophie Brandt doing?")
+    model.queue(calls("cancel_membership", cancel, call_id="call-2"), _judged)
+    events = await ask(as_owner, conversation, "yes")
+
+    assert kinds(events) == ["proposal", "done"]
+    offered = _check(model.requests[4])["offered"]
+    assert isinstance(offered, list) and len(offered) == 1
+    assert str(offered[0]).endswith(
+        'the membership "Gold Membership" for the client "Sophie Brandt"'
+    )
 
 
 async def test_a_yes_passes_its_change_once_and_not_again_after_the_card(
