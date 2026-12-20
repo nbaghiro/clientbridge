@@ -86,7 +86,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
    **Expect:** the change happens once, the item leaves Today on web and phones, and the record shows who approved it and when.
 4. Dismiss one, and snooze another until tomorrow.
    **Expect:** both leave Today; the snoozed one is listed under Snoozed with its time.
-5. Select the follow-ups and press Approve twice quickly.
+5. Select the follow-ups (the seed has two, Marcus's and Casey Park's) and press Approve twice quickly.
    **Expect:** each invoice is reminded once.
 6. Open a prepared follow-up, record a payment on its invoice in another tab, then approve.
    **Expect:** it's refused as out of date and leaves Today.
@@ -163,7 +163,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 ### Overdue invoice follow-ups (CB-74)
 
 **Covers:** the follow-up playbook on Today, web and mobile
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (CB-71). The seed dates the automatic overdue notice of Marcus's `inv_1003` 11 days back, so it gets a follow-up, and Liam's `inv_1005` 3 days back, so it doesn't yet.
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, password demo1234; the assistant turned on (CB-71). The seed dates the automatic overdue notices of Marcus's `inv_1003` and Casey Park's `inv_1416` 11 and 16 days back, so each gets a follow-up, and Liam's `inv_1005` 3 days back, so it doesn't yet.
 
 **Where to test**
 
@@ -173,7 +173,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 **QA steps**
 
 1. Open Today as the owner.
-   **Expect:** one follow-up, for Marcus's `inv_1003`, with the amount left and how late it is, matching the invoice; none for Liam's `inv_1005`, whose notice isn't a week old yet, and none for paid invoices.
+   **Expect:** two follow-ups, for Marcus's `inv_1003` and Casey Park's `inv_1416`, each with the amount left and how late it is, matching the invoice; none for Liam's `inv_1005`, whose notice isn't a week old yet, and none for paid invoices.
 2. Open Marcus's follow-up.
    **Expect:** it mentions Marcus's next visit when one is booked within a week, and says the reminder text and payment link are the ones the app always sends.
 3. Record a partial payment on `inv_1003`.
@@ -195,7 +195,7 @@ These tickets were agreed on 2026-12-12, when the assistant plan and its Linear 
 ### Dispute evidence (CB-75)
 
 **Covers:** the dispute playbook, the evidence review, `POST /v1/payments/{payment_id}/dispute-evidence`
-**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (CB-71); on staging, a card payment disputed with Stripe's dispute test card, and Smart Disputes auto-respond off for connected accounts in the sandbox Dashboard (Settings > Connect > Disputes). The seeded chargeback (`pay_1006`) has no Stripe payment behind it, so it can be reviewed but not submitted.
+**Before you start:** Birchbark Pet Studio (BC, pets): owner hannah@birchbark.example, admin admin@birchbark.example, staff priya@birchbark.example, password demo1234; the assistant turned on (CB-71); on staging, a card payment disputed with Stripe's dispute test card, and Smart Disputes auto-respond off for connected accounts in the sandbox Dashboard (Settings > Connect > Disputes). The seeded chargeback (`pay_1006`) is Grace's payment for Pepper's groom, which the seed checked in and out, and Grace has signed the grooming agreement. It has no Stripe payment behind it, so it can be reviewed but not submitted.
 
 **Where to test**
 

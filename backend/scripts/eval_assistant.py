@@ -605,7 +605,11 @@ def configured(model_id: str) -> tuple[LanguageModel, dict[str, str]]:
         models = dict(settings.assistant_models)
     else:
         if model_id not in settings.assistant_prices:
-            raise SystemExit(f"add {model_id}'s price to ASSISTANT_PRICES so its cost is counted")
+            raise SystemExit(
+                f"ASSISTANT_PRICES has no price for {model_id}: set its US dollars per million"
+                " input, cached input and output tokens there, as operations.md describes,"
+                " so the run's cost is counted"
+            )
         models = {"fast": model_id, "chat": model_id}
         model = GeminiModel(
             project=settings.assistant_project,

@@ -99,7 +99,7 @@ Birchbark is built by hand in `scripts/seed_demo.py` rather than on the demo eng
 | Today's bath checked in, groomer off to a house call | Cooper (`bk_today_cooper`) and Miso (`bk_today_miso`, with the house-call note)                  |
 | Paid by Tap to Pay with a tip                        | Willow (`bk_tap_willow`, `ord_tap`): a bath and treats, with Diego's tip                         |
 | 5-bath pack for one pet                              | Rex (`pkg_marcus`), two baths used                                                               |
-| Overdue invoices                                     | Marcus (`inv_1002`, `inv_1003`) and Liam (`inv_1005`)                                            |
+| Overdue invoices                                     | Marcus (`inv_1002`, `inv_1003`), Casey Park (`inv_1416`) and Liam (`inv_1005`)                   |
 | Refunds                                              | Olivia (`pay_refr`) and Noah's goodwill credit on a sale (`pay_demo_partial_refund`)             |
 | No-show                                              | Grace (`bk_011`)                                                                                 |
 | Daycare membership, paused and past due              | David (`sub_david`), Priscilla (`sub_priscilla`) and Ethan (`sub_pastdue`)                       |
@@ -107,9 +107,9 @@ Birchbark is built by hand in `scripts/seed_demo.py` rather than on the demo eng
 | Gift cards bought and used                           | Liam (`gc_liam`); David's card paid part of an invoice (`gc_used`)                               |
 | Feedback and review requests                         | Amélie (`fr_satisfaction_0`) and Marcus (`fr_satisfaction_1`), with ten review requests          |
 | Broadcasts                                           | `bro_deshed`, `bro_holiday` and `bro_winback`                                                    |
-| Card chargeback waiting for a response               | `pay_1006`                                                                                       |
+| Card chargeback waiting for a response               | `pay_1006`, Grace's checked-in groom for Pepper, with her signed agreement                       |
 | Assistant: replies to prepare                        | Sophie's check-in question (`th_sophie`); Amélie, David and Marcus ask what to bring             |
-| Assistant: an overdue follow-up                      | Marcus (`inv_1003`), whose overdue notice went out 11 days before the seed                       |
+| Assistant: two overdue follow-ups                    | Marcus (`inv_1003`) and Casey Park (`inv_1416`), notices sent 11 and 16 days before the seed     |
 | Assistant: dispute evidence to draft                 | the chargeback on `pay_1006`                                                                     |
 | Assistant: wrap up a visit by voice (mobile)         | Cooper's checked-in bath (`bk_today_cooper`), as Hannah or Priya, when it's seeded (below)       |
 

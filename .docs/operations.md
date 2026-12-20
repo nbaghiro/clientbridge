@@ -278,7 +278,7 @@ The assistant ([architecture](architecture.md#the-assistant)) calls Gemini on Ve
 
 **Pilot and rollout.** An environment's `assistant` flag in `environments.py` sets `ASSISTANT_PROVIDER` (`assistant_env` in `kubernetes/settings.py`). The stack's `assistantPilotBusinesses` list becomes `ASSISTANT_PILOT_BUSINESSES`, so put the pilot's business IDs in `Pulumi.prod.yaml` before turning production's flag on; the program stops if production turns it on with the list empty. Each business's owner still turns the assistant on. To stop it everywhere, turn the flag off and deploy: the apps hide the assistant at their next `/v1/me`, the routes answer `assistant_off` and the playbooks call no model. To stop it for one business, its owner turns it off in the business settings.
 
-`make eval-assistant` runs the assistant's graded tasks against the configured provider before a model or prompt change ([engineering](engineering.md#evals-make-eval-assistant)).
+`make eval-assistant` runs the assistant's graded tasks against the configured provider before a model or prompt change ([engineering](engineering.md#evals-make-eval-assistant)). `MODEL=` runs another model, and it refuses until that model has a price: the default `ASSISTANT_PRICES` lists only `gemini-3.8-flash`, because it's the only model the app uses. To compare with `gemini-3.5-flash`, set `ASSISTANT_PRICES` to JSON that keeps the `gemini-3.8-flash` entry and adds `gemini-3.5-flash` at Vertex's current regional price, read from the [pricing page](https://cloud.google.com/vertex-ai/generative-ai/pricing) on the day.
 
 #### Switching providers
 
