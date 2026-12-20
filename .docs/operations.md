@@ -254,6 +254,8 @@ To stop it, set the environment stack's `googleBusinessEnabled` to `false` and d
 
 The assistant ([architecture](architecture.md#the-assistant)) calls Gemini on Vertex AI from the API and the worker. There's no API key: the cloud stack enables `aiplatform.googleapis.com` and grants `roles/aiplatform.user` on the project to the API and worker service accounts (`cloud/assistant.py`), and `google-genai` calls Vertex with those accounts' credentials. Staging has it on (`assistant=True` in `environments.py`), and production stays off until the pilot.
 
+An administrator applies the cloud stack (`pulumi up --stack cloud`) before an environment's `assistant` flag first deploys, which for staging means from the assistant's branch before it merges. Without the `aiplatform` API and the `roles/aiplatform.user` grants, every chat turn and playbook call fails with a 403, and without the stack the `EPHEMERAL` cache, the assistant's log alerts and its budget don't exist either. Before applying it, check that `VERTEX_AI_SERVICE` in `cloud/observability.py` is still Vertex AI's service ID in the Cloud Billing catalog (`GET https://cloudbilling.googleapis.com/v1/services` lists each service's `displayName`), since the assistant's budget counts only that service.
+
 | Setting | Value |
 | --- | --- |
 | `ASSISTANT_PROVIDER` | `gemini`, or empty. Empty turns the assistant off everywhere: `/v1/me` offers it to no business, the apps hide it and nothing calls a model. When it's set, the backend refuses to start without `ASSISTANT_PROJECT`, a model for each tier and a price for each model |

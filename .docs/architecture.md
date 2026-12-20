@@ -1138,8 +1138,8 @@ answer becomes the text of its memory step, which is then approved.
 Approving (`POST /v1/proposals/{id}/approve`, or `POST /v1/proposals/approve` for up to 50 at once) has
 three parts, so no database transaction or lock is held while a route runs:
 
-1. **Claim.** A Redis lock on the proposal for 120 seconds, longer than the gateway's 90-second timeout so
-   a run the gateway cut off has ended, then one short transaction that checks the proposal is still open
+1. **Claim.** A Redis lock on the proposal for 60 seconds for each step plus 60 seconds, so it outlasts
+   every step's own 60-second limit and lapses only when the process running it has died, then one short transaction that checks the proposal is still open
    and current. A changed subject answers 409 `proposal_stale`, and a lock held by another approval 409
    `proposal_busy`.
 2. **Run.** Each unfinished step calls its route inside the API process through a `RouteCaller`
@@ -1181,9 +1181,10 @@ questions, such as whether a message needs a reply; it never chooses a recipient
 | Overdue follow-up | An unpaid overdue invoice whose automatic notice (`overdue_notified_at`) and last reminder (`invoice.remind` audits) are both 7 or more days old | None | `POST /v1/invoices/{id}/remind`, with its catalog text and payment link |
 | Dispute evidence | An open dispute with evidence due | Writes the summary from the payment, its invoice lines and the visit with its check-in and completion (`prompts/dispute_evidence.md`) | `POST /v1/payments/{id}/dispute-evidence` ([payments](payments.md)) |
 
-`run_playbooks` runs every 15 minutes. A run for one subject is also enqueued after an inbound text and a
-`charge.dispute.*` webhook, and a run for the business when the owner turns the assistant on, so the work
-doesn't wait for the next tick. A run processes only businesses that are serving, have the assistant on and have
+`run_playbooks` runs every 15 minutes. A run for one subject is also enqueued after an inbound text, a
+message from a client's manage page, an answered question and a `charge.dispute.*` webhook, and a run for
+the business when the owner turns the assistant on, so the work doesn't wait for the next tick. Each
+version of a subject gets its own job, so a text that arrives during a run isn't absorbed by it. A run processes only businesses that are serving, have the assistant on and have
 spend left, and makes model calls for at most 10 subjects per business, so one busy inbox can't hold up
 the rest. A claim per subject keeps two runs from calling the model for the same one.
 
