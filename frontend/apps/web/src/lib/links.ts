@@ -28,6 +28,7 @@ const PATHS: Record<ShellTarget, string> = {
     clients: "/clients",
     client: "/clients",
     inbox: "/inbox",
+    agreement: "/inbox?segment=contracts",
     message: "/inbox",
     reviews: "/inbox?segment=reviews",
     stock: "/setup/services",

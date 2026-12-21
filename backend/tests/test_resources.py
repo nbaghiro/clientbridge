@@ -34,7 +34,9 @@ async def test_an_owner_adds_renames_and_retires_a_room(
     listed = ok(await as_owner.get("/v1/resources")).json()
     assert [r["name"] for r in listed if r["id"] == room["id"]] == ["Tub room"]
     actions = await db.scalars(
-        select(Audit.action).where(Audit.entity_id == room["id"]).order_by(Audit.created_at)
+        select(Audit.action)
+        .where(Audit.entity_id == room["id"])
+        .order_by(Audit.created_at, Audit.id)
     )
     assert list(actions) == ["resource.create", "resource.update", "resource.update"]
 

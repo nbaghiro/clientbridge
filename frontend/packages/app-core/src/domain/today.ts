@@ -51,6 +51,7 @@ import { utcSql } from "../datetime";
 import { itemImageSql, useCatalogItems } from "./catalog";
 import { useEarnings } from "./earnings";
 import { useThreads } from "./messaging";
+import { type Proposal, useProposals } from "./proposals";
 import { type usePaymentNotices, useAccountNotices } from "./gettingPaid";
 import { canManagePayments, isRefundRow } from "./payments";
 import { staffName, staffNameSql, useStaff } from "./staff";
@@ -261,6 +262,8 @@ export interface AttentionItem {
     target: ShellTarget;
     // The record the action works on (an invoice to resend, a booking to open).
     refId: string | null;
+    // Prepared work opens its review instead; refId still names the record it's about.
+    proposalId: string | null;
 }
 
 export interface TeamDay {
@@ -282,6 +285,8 @@ export interface TodayView {
     remaining: number;
     expectedCents: number;
     attention: AttentionItem[];
+    // how many of the attention items the assistant prepared
+    prepared: number;
     team: TeamDay[];
 }
 
@@ -371,6 +376,7 @@ export function requestAttention(
             act: "open",
             target: "booking",
             refId: r.booking_id,
+            proposalId: null,
         });
     }
     return out;
@@ -407,6 +413,41 @@ interface DisputeDueRow {
     dispute_respond_by: string;
 }
 
+const PROPOSAL_TARGET: Record<string, ShellTarget> = {
+    thread: "inbox",
+    invoice: "invoice",
+    payment: "disputes",
+    booking: "booking",
+    client: "client",
+};
+
+/** Prepared work on Today: each says what was prepared and opens its review. */
+export function proposalAttention(proposals: readonly Proposal[]): AttentionItem[] {
+    const s = strings.proposals;
+    return proposals.map((p) => ({
+        key: `prp-${p.id}`,
+        intent: p.intent,
+        icon: "sparkle",
+        title: p.title,
+        detail: p.detail,
+        action: p.kind === "question" ? s.answer : s.review,
+        act: "open",
+        target: PROPOSAL_TARGET[p.subjectType ?? ""] ?? "today",
+        refId: p.subjectId,
+        proposalId: p.id,
+    }));
+}
+
+/** The subjects prepared work covers, snoozed too, so Today's own item for the same record stays away. */
+export function coveredSubjects(list: {
+    open: readonly Proposal[];
+    snoozed: readonly Proposal[];
+}): ReadonlySet<string> {
+    return new Set(
+        [...list.open, ...list.snoozed].map((p) => `${p.subjectType ?? ""}:${p.subjectId ?? ""}`),
+    );
+}
+
 /** Each dispute or bank inquiry the owner must answer, with the bank's date. */
 export function disputeAttention(rows: DisputeDueRow[], zone: string): AttentionItem[] {
     const a = strings.today.attention;
@@ -424,10 +465,12 @@ export function disputeAttention(rows: DisputeDueRow[], zone: string): Attention
         act: "open",
         target: "disputes",
         refId: d.id,
+        proposalId: null,
     }));
 }
 
-function ownerAttention(input: {
+export function ownerAttention(input: {
+    covered: ReadonlySet<string>;
     agenda: AgendaItem[];
     invoices: ReturnType<typeof useInvoices>;
     threads: ReturnType<typeof useThreads>;
@@ -456,9 +499,13 @@ function ownerAttention(input: {
             act: "open",
             target: "schedule",
             refId: item.bookingId,
+            proposalId: null,
         });
     }
-    for (const inv of input.invoices.filter((i) => i.status === "overdue")) {
+    const overdue = input.invoices.filter(
+        (i) => i.status === "overdue" && !input.covered.has(`invoice:${i.id}`),
+    );
+    for (const inv of overdue) {
         const late =
             inv.due_at === null ? 0 : -daysUntil(parseTimestamp(inv.due_at), input.zone, input.now);
         out.push({
@@ -475,9 +522,12 @@ function ownerAttention(input: {
             act: "send",
             target: "invoice",
             refId: inv.id,
+            proposalId: null,
         });
     }
-    const unread = input.threads.filter((t) => t.unread_count > 0);
+    const unread = input.threads.filter(
+        (t) => t.unread_count > 0 && !input.covered.has(`thread:${t.id}`),
+    );
     if (unread.length > 0) {
         out.push({
             key: "unread",
@@ -491,6 +541,7 @@ function ownerAttention(input: {
             act: "open",
             target: "inbox",
             refId: null,
+            proposalId: null,
         });
     }
     const low = input.items.filter(
@@ -515,6 +566,7 @@ function ownerAttention(input: {
             act: "open",
             target: "stock",
             refId: null,
+            proposalId: null,
         });
     }
     const filingDays =
@@ -533,6 +585,7 @@ function ownerAttention(input: {
             act: "open",
             target: "taxReturns",
             refId: null,
+            proposalId: null,
         });
     }
     if (input.pendingEarnings.count > 0) {
@@ -549,6 +602,7 @@ function ownerAttention(input: {
             act: "open",
             target: "staffPay",
             refId: null,
+            proposalId: null,
         });
     }
     for (const inv of input.invoices.filter((i) => i.status === "draft")) {
@@ -565,17 +619,21 @@ function ownerAttention(input: {
             act: "open",
             target: "invoice",
             refId: inv.id,
+            proposalId: null,
         });
     }
     return out;
 }
 
-function staffAttention(
+export function staffAttention(
     agenda: AgendaItem[],
     threads: ReturnType<typeof useThreads>,
+    covered: ReadonlySet<string>,
 ): AttentionItem[] {
     const mine = new Set(agenda.map((a) => a.clientId).filter((id) => id !== null));
-    const unread = threads.filter((t) => t.unread_count > 0 && mine.has(t.client_id));
+    const unread = threads.filter(
+        (t) => t.unread_count > 0 && mine.has(t.client_id) && !covered.has(`thread:${t.id}`),
+    );
     if (unread.length === 0) return [];
     const a = strings.today.attention;
     return [
@@ -591,6 +649,7 @@ function staffAttention(
             act: "open",
             target: "inbox",
             refId: null,
+            proposalId: null,
         },
     ];
 }
@@ -706,6 +765,8 @@ function useTodayView(viewer: Viewer | null, now: Date, zone: string) {
     };
 }
 
+const TODAY_SCOPE = { kind: "today" } as const;
+
 /** The owner's Today: the agenda, what needs them and the money figures, from one hook. */
 export function useOwnerToday(api: ApiLike, viewer: Viewer | null): OwnerToday {
     const now = useTodayNow();
@@ -744,10 +805,18 @@ export function useOwnerToday(api: ApiLike, viewer: Viewer | null): OwnerToday {
         if (seen !== null && seen !== moneyKey) reloadSummary().catch(() => undefined);
     }, [moneyKey, payments.isLoading, taxes.isLoading, returns.isLoading, reloadSummary]);
     const pending = earnings.filter((e) => e.status === "pending");
+    const proposals = useProposals(TODAY_SCOPE);
+    const prepared = proposals.open;
+    const covered = coveredSubjects(proposals);
     const attention = [
-        ...disputeAttention(disputes, zone),
+        ...proposalAttention(prepared),
+        ...disputeAttention(
+            disputes.filter((d) => !covered.has(`payment:${d.id}`)),
+            zone,
+        ),
         ...requests,
         ...ownerAttention({
+            covered,
             agenda,
             invoices,
             threads,
@@ -769,7 +838,7 @@ export function useOwnerToday(api: ApiLike, viewer: Viewer | null): OwnerToday {
         load,
         moneyLoad,
         notices,
-        view: { ...base, attention },
+        view: { ...base, attention, prepared: prepared.length },
         money: {
             collectedCents: s?.today_revenue_cents ?? 0,
             paymentCount: payments.data.filter((p) => !isRefundRow(p)).length,
@@ -817,9 +886,16 @@ export function useStaffToday(viewer: Viewer | null): StaffToday {
         next?.clientId ?? "",
         startOfDay(now, zone).toISOString(),
     ]).data[0];
+    const proposals = useProposals(TODAY_SCOPE);
+    const prepared = proposals.open;
+    const covered = coveredSubjects(proposals);
     const attention = useMemo(
-        () => [...requests, ...staffAttention(agenda, threads)],
-        [requests, agenda, threads],
+        () => [
+            ...proposalAttention(prepared),
+            ...requests,
+            ...staffAttention(agenda, threads, covered),
+        ],
+        [prepared, requests, agenda, threads, covered],
     );
     const mine = hours.data.find((h) => h.staff_id === viewer?.staffId);
     const gaps: StaffDay["gaps"] = [];
@@ -838,7 +914,7 @@ export function useStaffToday(viewer: Viewer | null): StaffToday {
     const load = useReplicaLoad([result], agenda.length === 0 && attention.length === 0);
     return {
         load,
-        view: { ...base, attention },
+        view: { ...base, attention, prepared: prepared.length },
         day: {
             hours: hoursLabel(mine),
             endsAt:

@@ -75,6 +75,23 @@ describe("app config", () => {
         });
     });
 
+    it("asks for the microphone and speech recognition with the same text in every plugin", async () => {
+        const config = await load({});
+        const options = (name: string): Record<string, unknown> => {
+            const entry = config.plugins?.find((p) => Array.isArray(p) && p[0] === name);
+            return Array.isArray(entry) ? (entry[1] as Record<string, unknown>) : {};
+        };
+        const speech = options("expo-speech-recognition");
+        const strings = JSON.parse(
+            readFileSync(new URL("locales/en.json", import.meta.url), "utf8"),
+        ) as { ios: Record<string, string> };
+        expect(speech.microphonePermission).toBe(strings.ios.NSMicrophoneUsageDescription);
+        expect(speech.speechRecognitionPermission).toBe(
+            strings.ios.NSSpeechRecognitionUsageDescription,
+        );
+        expect(options("expo-image-picker").microphonePermission).toBe(speech.microphonePermission);
+    });
+
     it("refuses a deployed build profile without its environment", async () => {
         await expect(load({ EAS_BUILD_PROFILE: "staging" })).rejects.toThrow(/APP_ID/);
     });

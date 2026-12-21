@@ -1,10 +1,16 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from clientbridge.core.mirrors import Mirror
-from clientbridge.models.payments import Payment, PaymentMethod, PaymentStatus, PayMethod
+from clientbridge.models.payments import (
+    DisputeStatus,
+    Payment,
+    PaymentMethod,
+    PaymentStatus,
+    PayMethod,
+)
 from clientbridge.schemas.public import PublicAddress, PublicBrand
 
 
@@ -130,6 +136,22 @@ class PaymentCancelOut(Mirror):
 
     id: str
     status: PaymentStatus
+
+
+class DisputeEvidenceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    body: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)
+    ] = Field(description="The business's account of the payment, sent to the bank as written")
+
+
+class DisputeEvidenceOut(Mirror):
+    mirrors = Payment
+
+    id: str
+    dispute_status: DisputeStatus | None
+    dispute_respond_by: datetime | None
 
 
 class RefundPart(BaseModel):

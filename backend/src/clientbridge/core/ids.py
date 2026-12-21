@@ -56,6 +56,8 @@ PREFIXES: dict[str, str] = {
     "idempotency_key": "idk",
     "returning_challenge": "rtc",
     "sync_receipt": "sur",
+    "conversation": "cnv",
+    "proposal": "prp",
 }
 
 

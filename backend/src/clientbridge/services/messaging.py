@@ -2,6 +2,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import ValidationError
@@ -25,7 +26,7 @@ from clientbridge.integrations.resend import EmailSender
 from clientbridge.integrations.twilio import Sms, SmsSender, sender_number
 from clientbridge.models.business import Business, Staff
 from clientbridge.models.clients import Client
-from clientbridge.models.messaging import Broadcast, Delivery, Message, Thread
+from clientbridge.models.messaging import Broadcast, Delivery, Direction, Message, Thread
 from clientbridge.models.platform import Audit, Webhook
 from clientbridge.models.scheduling import Booking
 from clientbridge.schemas.deliveries import SmsDelivery
@@ -62,6 +63,7 @@ from clientbridge.services.notifications import (
     visit_note_body,
 )
 from clientbridge.services.plans import serving
+from clientbridge.services.proposals import approving, expire_for
 
 _log = logging.getLogger(__name__)
 _BROADCAST_CAP = 500
@@ -325,6 +327,11 @@ def _reply_keyword(body: str) -> str:
     return bare if bare in _LOOSE_STOP_WORDS else text
 
 
+def is_reply_keyword(body: str) -> bool:
+    """A STOP or START reply, which changes what may be texted and asks nothing."""
+    return _reply_keyword(body) in STOP_WORDS | START_WORDS
+
+
 async def route_inbound_sms(db: AsyncSession, business_id: str, number: str) -> Client | None:
     """The business's one live client on the number, archived or not, as it still holds it."""
     return await db.scalar(
@@ -342,12 +349,12 @@ async def process_inbound_sms(
     body: str,
     message_sid: str,
     attachments: int = 0,
-) -> None:
-    """Route a signed inbound SMS only within the destination number's business."""
+) -> Message | None:
+    """Route a signed inbound SMS within its number's business; the client's message, if any."""
     event_id = f"twilio_{message_sid}"
     seen = (await db.execute(select(Webhook.id).where(Webhook.id == event_id))).scalar_one_or_none()
     if seen is not None:
-        return
+        return None
     number = e164(from_phone)
     destination = e164(to_phone)
     business_id = (
@@ -365,6 +372,7 @@ async def process_inbound_sms(
             number,
             stop=keyword in STOP_WORDS,
         )
+    message: Message | None = None
     if client is not None:
         thread = await open_thread(db, client.business_id, client.id)
         business = await db.get(Business, client.business_id)
@@ -404,6 +412,8 @@ async def process_inbound_sms(
         await db.rollback()
         if not is_duplicate(exc):  # only a redelivery race may be dropped; anything else must retry
             raise
+        return None
+    return message
 
 
 async def run_due_broadcasts(
@@ -438,6 +448,16 @@ async def run_due_broadcasts(
     return finished
 
 
+@dataclass(frozen=True)
+class ListedThread:
+    id: str
+    client_id: str
+    client: str
+    last_body: str | None
+    last_direction: Direction | None
+    last_at: datetime | None
+
+
 class MessageService:
     """Outbound messages, sent as audited commands."""
 
@@ -465,6 +485,9 @@ class MessageService:
             sender_number(business.sms_number)
             body = await self._body(data, business, client)
             thread = await open_thread(self.db, self.biz, client.id)
+            await expire_for(
+                self.db, self.biz, "thread", thread.id, keep=approving(idempotency_key)
+            )
             message = Message(
                 id=new_id("message"),
                 business_id=self.biz,
@@ -615,6 +638,45 @@ class MessageService:
         return await run_command(
             self.db, self.principal, action="thread.read", run=run, response_model=ThreadOut
         )
+
+    async def threads(
+        self, query: str | None, client_id: str | None, offset: int, limit: int
+    ) -> list[ListedThread]:
+        """Threads with their client and latest message, most recent first; the inbox is shared."""
+        latest = (
+            select(Message.id)
+            .where(Message.thread_id == Thread.id)
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(1)
+            .correlate(Thread)
+            .scalar_subquery()
+        )
+        stmt = (
+            scoped(Thread, self.biz)
+            .add_columns(Client.name, Message.body, Message.direction, Message.created_at)
+            .join(Client, Client.id == Thread.client_id)
+            .outerjoin(Message, Message.id == latest)
+        )
+        if query:
+            stmt = stmt.where(Client.name.icontains(query, autoescape=True))
+        if client_id is not None:
+            stmt = stmt.where(Thread.client_id == client_id)
+        rows = await self.db.execute(
+            stmt.order_by(Message.created_at.desc().nulls_last(), Thread.id)
+            .offset(offset)
+            .limit(limit)
+        )
+        return [
+            ListedThread(
+                id=thread.id,
+                client_id=thread.client_id,
+                client=client,
+                last_body=body,
+                last_direction=direction,
+                last_at=at,
+            )
+            for thread, client, body, direction, at in rows.tuples()
+        ]
 
     async def conversation(
         self, thread_id: str, before: datetime, before_id: str | None, limit: int

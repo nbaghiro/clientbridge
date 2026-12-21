@@ -35,10 +35,19 @@ from sqlalchemy.sql.base import ExecutableOption
 from clientbridge.core import clock
 from clientbridge.core.config import get_settings
 from clientbridge.core.db import SessionLocal, engine
+from clientbridge.core.deps import Principal
 from clientbridge.core.ids import new_id
 from clientbridge.core.namespaces import confine_to_namespace
+from clientbridge.core.scoping import scoped_delete
 from clientbridge.core.zones import zone
 from clientbridge.integrations.expo import expo_message, get_push_sender
+from clientbridge.integrations.llm import (
+    RedisSpendStore,
+    get_language_model,
+    get_spend_store,
+    spend_month,
+)
+from clientbridge.integrations.locks import get_locks
 from clientbridge.integrations.resend import ConsoleEmailSender, get_email_sender
 from clientbridge.integrations.stripe import (
     STRIPE_API_VERSION,
@@ -54,6 +63,7 @@ from clientbridge.integrations.twilio import (
     get_sms_sender,
     twilio_signature,
 )
+from clientbridge.models.assistant import Proposal
 from clientbridge.models.billing import Invoice, Line, Order
 from clientbridge.models.business import Business, Staff
 from clientbridge.models.catalog import GiftCard, Item, Package, Subscription
@@ -65,7 +75,7 @@ from clientbridge.models.scheduling import Booking, Recurrence, Slot
 from clientbridge.schemas.deliveries import PushDelivery
 from clientbridge.services import ledger
 from clientbridge.services.billing import sweep_overdue
-from clientbridge.services.bookings import settle_deposit
+from clientbridge.services.bookings import BookingService, settle_deposit
 from clientbridge.services.deliveries import (
     DeliveryQueue,
     QueuedPush,
@@ -82,8 +92,10 @@ from clientbridge.services.plans import (
     apply_plan_subscription,
     run_trial_reminders,
 )
+from clientbridge.services.playbooks import run_playbooks
 from clientbridge.services.reports import add_months, period_of
 from clientbridge.services.tax import TaxResult
+from e2e.model import FAULTS, fail_next
 
 
 async def stand_in(business_id: str, status: str) -> dict[str, object]:
@@ -358,11 +370,14 @@ def _lane_business() -> str:
 
 async def card_dispute(invoice_id: str, step: str) -> dict[str, object]:
     """A card payment on the invoice, then the bank's inquiry, dispute and verdict on it."""
-    business_id = _lane_business()
+    if get_settings().stripe_secret_key:
+        raise RuntimeError("only on a lane without Stripe keys")
+    _run_namespace(invoice_id)
     async with SessionLocal() as db:
         invoice = await db.get(Invoice, invoice_id)
-        if invoice is None or invoice.business_id != business_id or not _fresh(invoice.created_at):
+        if invoice is None or not _fresh(invoice.created_at):
             raise RuntimeError("only an invoice this case made")
+        business_id = invoice.business_id
         if step == "card-paid":
             payment = _lane_card_payment(business_id, invoice.client_id, invoice.total_cents)
             payment.invoice_id = invoice.id
@@ -906,14 +921,18 @@ def client_photo_main(argv: list[str]) -> None:
     print(json.dumps(asyncio.run(client_photo(args.client_id, args.file_id, args.upload_url))))
 
 
-async def text_in(phone: str, words: str) -> None:
-    """A text from phone to the fixture business's number, signed as Twilio signs it."""
+async def text_in(phone: str, words: str, business_id: str | None = None) -> None:
+    """A text from phone to the fixture's or a case business's number, signed as Twilio signs it."""
+    if business_id is not None:
+        _run_namespace(business_id)
     async with SessionLocal() as db:
         number = await db.scalar(
-            select(Business.sms_number).where(Business.id == run_id(FIXTURE_BUSINESS))
+            select(Business.sms_number).where(
+                Business.id == (business_id or run_id(FIXTURE_BUSINESS))
+            )
         )
     if number is None:
-        raise RuntimeError("the fixture business has no texting number")
+        raise RuntimeError("the business has no texting number")
     settings = get_settings()
     form = [
         ("From", phone),
@@ -934,8 +953,9 @@ def text_in_main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(prog="python -m e2e.actions text-in")
     parser.add_argument("phone")
     parser.add_argument("words")
+    parser.add_argument("--to", help="a business the case opened, rather than the fixture's")
     args = parser.parse_args(argv)
-    asyncio.run(text_in(args.phone, args.words))
+    asyncio.run(text_in(args.phone, args.words, args.to))
 
 
 def _run_namespace(*ids: str) -> str:
@@ -1257,6 +1277,284 @@ def tax_quarter_main(argv: list[str]) -> None:
 DUPLICATE = "Robin Ashgrove"
 
 
+_MICROS_PER_CENT = 10_000
+
+
+async def spend(business_id: str, cents: int) -> Row:
+    """Set a run business's model spend this month, as its calls would have added it up."""
+    namespace = _run_namespace(business_id)
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        business = await db.get(Business, business_id)
+        if business is None:
+            raise RuntimeError("only a business in the run's namespace")
+        timezone = business.timezone
+    store = RedisSpendStore()
+    month = spend_month(clock.now(), timezone)
+    spent = await store.spent(business_id, month)
+    micros = await store.add(business_id, month, cents * _MICROS_PER_CENT - spent)
+    return {"business": business_id, "month": month, "micros": micros}
+
+
+async def spend_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions spend")
+    parser.add_argument("business_id")
+    parser.add_argument("cents", type=int)
+    args = parser.parse_args(argv)
+    if args.cents < 0:
+        parser.error("cents can't be negative")
+    try:
+        print(json.dumps(await spend(args.business_id, args.cents)))
+    finally:
+        await engine.dispose()
+
+
+async def check_in(booking_id: str) -> Row:
+    """Check a run's visit in as its business's owner would, through the bookings service."""
+    namespace = _run_namespace(booking_id)
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        booking = await db.get(Booking, booking_id)
+        if booking is None:
+            raise RuntimeError("only a booking in the run's namespace")
+        owner = await db.scalar(
+            select(Staff).where(
+                Staff.business_id == booking.business_id,
+                Staff.role == "owner",
+                Staff.status == "active",
+                Staff.user_id.is_not(None),
+            )
+        )
+        if owner is None or owner.user_id is None:
+            raise RuntimeError("the booking's business has no active owner")
+        principal = Principal(
+            user_id=owner.user_id,
+            business_id=booking.business_id,
+            staff_id=owner.id,
+            role=owner.role,
+        )
+        checked = await BookingService(db, principal, get_payment_gateway()).check_in(booking_id)
+        return {"booking": checked.id, "checked_in_at": str(checked.checked_in_at)}
+
+
+async def check_in_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions check-in")
+    parser.add_argument("booking_id")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await check_in(args.booking_id)))
+    finally:
+        await engine.dispose()
+
+
+async def playbooks(business_id: str, subject_id: str | None) -> Row:
+    """Run a run business's playbooks now, as the worker's 15-minute schedule would."""
+    namespace = _run_namespace(business_id, *([subject_id] if subject_id else []))
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        made = await run_playbooks(
+            db,
+            get_language_model(),
+            get_spend_store(),
+            get_locks(),
+            clock.now(),
+            business_id=business_id,
+            subject_id=subject_id,
+        )
+    return {"business": business_id, "proposals": made}
+
+
+async def forget_proposals(business_id: str, keep: list[str]) -> Row:
+    """Delete a run business's playbook proposals except the case's own."""
+    namespace = _run_namespace(business_id)
+    async with SessionLocal() as db:
+        _confine(db, namespace)
+        rows = await db.scalars(
+            scoped_delete(Proposal, business_id)
+            .where(Proposal.conversation_id.is_(None), Proposal.id.not_in(keep))
+            .returning(Proposal.id)
+        )
+        deleted = list(rows.all())
+        await db.commit()
+    return {"business": business_id, "deleted": deleted}
+
+
+async def forget_proposals_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions forget-proposals")
+    parser.add_argument("business_id")
+    parser.add_argument("--keep", action="append", default=[], help="a proposal the case made")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await forget_proposals(args.business_id, args.keep)))
+    finally:
+        await engine.dispose()
+
+
+async def playbooks_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions playbooks")
+    parser.add_argument("business_id")
+    parser.add_argument("--subject", help="only this thread, invoice or payment")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await playbooks(args.business_id, args.subject)))
+    finally:
+        await engine.dispose()
+
+
+async def invoice_overdue(invoice_id: str, days: int) -> Row:
+    """Make a case's sent invoice `days` late, its automatic overdue notice sent that day."""
+    namespace = _run_namespace(invoice_id)
+    late = clock.now() - timedelta(days=days)
+    async with SessionLocal() as db:
+        _confine(db, namespace, with_loader_criteria(Invoice, Invoice.id == invoice_id))
+        invoice = await db.scalar(select(Invoice).with_for_update())
+        if invoice is None or not _fresh(invoice.created_at) or invoice.overdue_notified_at:
+            raise RuntimeError("only a sent invoice this case made, before its overdue notice")
+        invoice.due_at = late
+        business_id = invoice.business_id
+        await db.commit()
+    async with SessionLocal() as db:
+        swept = await sweep_overdue(db, business_id, clock.now(), invoice_id=invoice_id)
+        await send_queued(db, get_email_sender(), get_sms_sender(), get_push_sender())
+        await db.execute(
+            update(Invoice).where(Invoice.id == invoice_id).values(overdue_notified_at=late)
+        )
+        await db.commit()
+    return {"invoice": invoice_id, "swept": swept, "notified_at": late.isoformat()}
+
+
+async def invoice_overdue_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions invoice-overdue")
+    parser.add_argument("invoice_id")
+    parser.add_argument("days", type=int, help="days late, and days since the notice")
+    args = parser.parse_args(argv)
+    if args.days < 0:
+        parser.error("days can't be negative")
+    try:
+        print(json.dumps(await invoice_overdue(args.invoice_id, args.days)))
+    finally:
+        await engine.dispose()
+
+
+# open playbook work the apps list on Today: not snoozed, and its subject unchanged since
+_ON_TODAY = """
+SELECT count(*) AS n FROM proposals p
+WHERE p.business_id = :business AND p.status = 'open' AND p.conversation_id IS NULL
+  AND (p.snoozed_until IS NULL OR p.snoozed_until <= now())
+  AND NOT EXISTS (
+      SELECT 1 FROM messages m WHERE p.subject_type = 'thread' AND m.thread_id = p.subject_id
+      AND m.created_at > p.created_at)
+  AND NOT EXISTS (
+      SELECT 1 FROM invoices i WHERE p.subject_type = 'invoice' AND i.id = p.subject_id
+      AND i.updated_at > p.created_at)
+"""
+
+
+def _decoded(rows: list[Row], *columns: str) -> list[Row]:
+    return [
+        {key: json.loads(v) if key in columns and isinstance(v, str) else v for key, v in r.items()}
+        for r in rows
+    ]
+
+
+async def assistant_state(business_id: str) -> Row:
+    """The assistant's work in a case's business, read as another device would."""
+    _run_namespace(business_id)
+    params: dict[str, object] = {"business": business_id}
+    [business] = await _rows(
+        "SELECT id, assistant_enabled, sms_number FROM businesses WHERE id = :business", params
+    )
+    [today] = await _rows(_ON_TODAY, params)
+    proposals = await _rows(
+        "SELECT p.id, p.status, p.subject_type, p.subject_id, p.conversation_id, p.decided_by, "
+        "p.snoozed_until, p.steps::text AS steps, "
+        "COALESCE(t.client_id, i.client_id) AS client_id FROM proposals p "
+        "LEFT JOIN threads t ON p.subject_type = 'thread' AND t.id = p.subject_id "
+        "LEFT JOIN invoices i ON p.subject_type = 'invoice' AND i.id = p.subject_id "
+        "WHERE p.business_id = :business ORDER BY p.created_at, p.id",
+        params,
+    )
+    conversations = await _rows(
+        "SELECT id, user_id, turns->-1->>'status' AS status, turns->0->>'text' AS question "
+        "FROM conversations WHERE business_id = :business ORDER BY created_at, id",
+        params,
+    )
+    return {
+        "business": business,
+        "today": today["n"],
+        "proposals": _decoded(proposals, "steps"),
+        "threads": await _rows(
+            "SELECT id, client_id FROM threads WHERE business_id = :business ORDER BY id", params
+        ),
+        "messages": await _rows(
+            "SELECT t.client_id, m.direction, m.body, m.status FROM messages m "
+            "JOIN threads t ON t.id = m.thread_id WHERE m.business_id = :business "
+            "ORDER BY m.created_at, m.id",
+            params,
+        ),
+        "reminders": await _rows(
+            "SELECT entity_id FROM audits WHERE business_id = :business "
+            "AND action = 'invoice.remind' ORDER BY created_at, id",
+            params,
+        ),
+        "memories": await _rows(
+            "SELECT id, parent_type, parent_id, body FROM notes WHERE business_id = :business "
+            "AND parent_type IN ('business', 'user') ORDER BY created_at, id",
+            params,
+        ),
+        "conversations": conversations,
+        "bookings": await _rows(
+            "SELECT id, client_id, staff_id, starts_at, status, checked_in_at FROM bookings "
+            "WHERE business_id = :business AND deleted_at IS NULL ORDER BY starts_at, id",
+            params,
+        ),
+        "addons": await _rows(
+            "SELECT booking_id, item_id, quantity FROM addons WHERE business_id = :business "
+            "ORDER BY created_at, id",
+            params,
+        ),
+        "visit_notes": await _rows(
+            "SELECT parent_id, body FROM notes WHERE business_id = :business "
+            "AND parent_type = 'booking' ORDER BY created_at, id",
+            params,
+        ),
+    }
+
+
+async def assistant_main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions assistant")
+    parser.add_argument("business_id")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(await assistant_state(args.business_id)))
+    finally:
+        await engine.dispose()
+
+
+def model_fault_main(argv: list[str]) -> None:
+    """Queue a model stand-in fault for the calls whose request holds the case's token."""
+    parser = argparse.ArgumentParser(prog="python -m e2e.actions model-fault")
+    parser.add_argument("token")
+    parser.add_argument("fault", choices=FAULTS)
+    parser.add_argument("--count", type=int, default=1)
+    parser.add_argument("--tool", default="")
+    parser.add_argument("--arguments", default="{}", help="the call's arguments as JSON")
+    parser.add_argument("--seconds", type=float, default=0)
+    args = parser.parse_args(argv)
+    arguments = json.loads(args.arguments)
+    if not isinstance(arguments, dict):
+        parser.error("--arguments must be a JSON object")
+    fail_next(
+        Path(os.environ["E2E_MODEL_FAULTS"]),
+        args.token,
+        args.fault,
+        count=args.count,
+        tool=args.tool,
+        arguments=arguments,
+        seconds=args.seconds,
+    )
+
+
 async def _has_series(db: AsyncSession, biz: str) -> bool:
     found = await db.execute(
         select(Recurrence.id)
@@ -1520,6 +1818,13 @@ COMMANDS: dict[str, Callable[[list[str]], None]] = {
     "intake": lambda argv: asyncio.run(intake_main(argv)),
     "texting-number": lambda argv: asyncio.run(texting_number_main(argv)),
     "broadcast-job": lambda argv: asyncio.run(broadcast_job_main(argv)),
+    "spend": lambda argv: asyncio.run(spend_main(argv)),
+    "check-in": lambda argv: asyncio.run(check_in_main(argv)),
+    "model-fault": model_fault_main,
+    "playbooks": lambda argv: asyncio.run(playbooks_main(argv)),
+    "forget-proposals": lambda argv: asyncio.run(forget_proposals_main(argv)),
+    "invoice-overdue": lambda argv: asyncio.run(invoice_overdue_main(argv)),
+    "assistant": lambda argv: asyncio.run(assistant_main(argv)),
 }
 
 

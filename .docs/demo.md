@@ -8,6 +8,7 @@ There is one seeded demo business per vertical the product serves, so each trade
 - **Core businesses:** Birchbark, Cedar Coast and Northlight are marked `core=True` in `DEMO_BUSINESSES` (`backend/scripts/demo_context.py`). Tests and CI seed only these three (`make seed-core`), while `make seed` and staging's seed write all 13.
 - **Safe to use:** every login email is a reserved address (`.example`) and every client phone is a reserved number (555-0100 to 0199), so demo mail and texts never leave the app. Clients have no email address; the demos reach them by text only. On staging a text to a demo client shows as sent without going to Twilio, and locally texts and email land in Mailpit; production refuses reserved addresses ([operations.md](operations.md#delivery-recovery)).
 - **Today's visits:** some demos show "checked in" and "on the way" only during their working hours. At other times those visits move to the next working day.
+- **The assistant:** it's off in every demo until the owner turns it on in the business settings, and the seed doesn't turn it on. Staging offers it; locally it needs `ASSISTANT_PROVIDER` and a Vertex project ([operations](operations.md#assistant-vertex-ai)). Birchbark is seeded with work for it to prepare, listed in its walkthrough, and the chat works in any demo once it's on.
 - **Card payments:** these need the demo linked to the Stripe sandbox ([payments.md](payments.md#local-sandbox-setup)). Without that, use cash or manual payments.
 - **Staging smoke lane:** `make test-staging-smoke` signs in with these logins by default. `SMOKE_PASSWORD` and `SMOKE_OWNERS` (comma-separated emails) override them, and `SMOKE_DOMAIN` or the `SMOKE_*_URL` variables point it at another environment. It only reads, so it leaves the demo data as it was.
 
@@ -48,23 +49,24 @@ The sections below cover what each business adds.
 
 ## Which demo shows what
 
-| To try | Use |
-| --- | --- |
-| Estimates, accepting and booking the job | Northlight, Brightwater, Foothills, Fieldnote, Clearcoat |
-| On my way and arriving at a client's place | Northlight, Brightwater, Foothills, Clearcoat |
-| Add-ons that lengthen a visit | Brightwater, Northlight, Clearcoat |
-| A crew of two on one job | Northlight, Brightwater, Foothills, Fieldnote, Clearcoat |
-| Staff who offer only some services | Maple and Main, Harbourside, Inkwell, Cedar, Ridgeline, Fieldnote, Clearcoat, Riverbend |
-| Shared rooms, tables and cars | Riverbend, Harbourside, Ridgeline, Lakeside |
-| Repeating series | Birchbark, Cedar, Brightwater, Lakeside, Maple and Main, Foothills, Harbourside, Inkwell |
-| Packs, including a pack for one pet, student or vehicle | Birchbark, Cedar, Ridgeline, Lakeside, Maple and Main, Fieldnote, Harbourside, Foothills, Clearcoat, Riverbend |
-| Memberships and plans | Birchbark, Cedar, Ridgeline, Lakeside, Foothills, Clearcoat |
-| Classes with a waitlist | Birchbark, Cedar, Ridgeline, Lakeside |
-| Programs and camps (enrol in every day at once) | Lakeside, Ridgeline, Riverbend |
-| Pickup permissions | Lakeside |
-| Visit records and the insurance receipt | Harbourside (Maple and Main uses visit records for colour formulas) |
-| Gift cards | most demos; Brightwater and Clearcoat show one bought for a parent |
-| A trial plan | Cedar |
+| To try                                                                     | Use                                                                                                            |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Estimates, accepting and booking the job                                   | Northlight, Brightwater, Foothills, Fieldnote, Clearcoat                                                       |
+| On my way and arriving at a client's place                                 | Northlight, Brightwater, Foothills, Clearcoat                                                                  |
+| Add-ons that lengthen a visit                                              | Brightwater, Northlight, Clearcoat                                                                             |
+| A crew of two on one job                                                   | Northlight, Brightwater, Foothills, Fieldnote, Clearcoat                                                       |
+| Staff who offer only some services                                         | Maple and Main, Harbourside, Inkwell, Cedar, Ridgeline, Fieldnote, Clearcoat, Riverbend                        |
+| Shared rooms, tables and cars                                              | Riverbend, Harbourside, Ridgeline, Lakeside                                                                    |
+| Repeating series                                                           | Birchbark, Cedar, Brightwater, Lakeside, Maple and Main, Foothills, Harbourside, Inkwell                       |
+| Packs, including a pack for one pet, student or vehicle                    | Birchbark, Cedar, Ridgeline, Lakeside, Maple and Main, Fieldnote, Harbourside, Foothills, Clearcoat, Riverbend |
+| Memberships and plans                                                      | Birchbark, Cedar, Ridgeline, Lakeside, Foothills, Clearcoat                                                    |
+| Classes with a waitlist                                                    | Birchbark, Cedar, Ridgeline, Lakeside                                                                          |
+| Programs and camps (enrol in every day at once)                            | Lakeside, Ridgeline, Riverbend                                                                                 |
+| Pickup permissions                                                         | Lakeside                                                                                                       |
+| Visit records and the insurance receipt                                    | Harbourside (Maple and Main uses visit records for colour formulas)                                            |
+| Gift cards                                                                 | most demos; Brightwater and Clearcoat show one bought for a parent                                             |
+| A trial plan                                                               | Cedar                                                                                                          |
+| The assistant: prepared replies, an overdue follow-up and dispute evidence | Birchbark                                                                                                      |
 
 ## The businesses
 
@@ -97,7 +99,7 @@ Birchbark is built by hand in `scripts/seed_demo.py` rather than on the demo eng
 | Today's bath checked in, groomer off to a house call | Cooper (`bk_today_cooper`) and Miso (`bk_today_miso`, with the house-call note)                  |
 | Paid by Tap to Pay with a tip                        | Willow (`bk_tap_willow`, `ord_tap`): a bath and treats, with Diego's tip                         |
 | 5-bath pack for one pet                              | Rex (`pkg_marcus`), two baths used                                                               |
-| Overdue invoices                                     | Marcus (`inv_1002`, `inv_1003`) and Liam (`inv_1005`)                                            |
+| Overdue invoices                                     | Marcus (`inv_1003`), Casey Park (`inv_1012`) and Liam (`inv_1005`)                               |
 | Refunds                                              | Olivia (`pay_refr`) and Noah's goodwill credit on a sale (`pay_demo_partial_refund`)             |
 | No-show                                              | Grace (`bk_011`)                                                                                 |
 | Daycare membership, paused and past due              | David (`sub_david`), Priscilla (`sub_priscilla`) and Ethan (`sub_pastdue`)                       |
@@ -105,7 +107,13 @@ Birchbark is built by hand in `scripts/seed_demo.py` rather than on the demo eng
 | Gift cards bought and used                           | Liam (`gc_liam`); David's card paid part of an invoice (`gc_used`)                               |
 | Feedback and review requests                         | Amélie (`fr_satisfaction_0`) and Marcus (`fr_satisfaction_1`), with ten review requests          |
 | Broadcasts                                           | `bro_deshed`, `bro_holiday` and `bro_winback`                                                    |
-| Card chargeback waiting for a response               | `pay_1006`                                                                                       |
+| Card chargeback waiting for a response               | `pay_1006`, Grace's checked-in groom for Pepper, with her signed agreement                       |
+| Assistant: replies to prepare                        | Sophie's check-in question (`th_sophie`); Amélie, David and Marcus ask what to bring             |
+| Assistant: two overdue follow-ups                    | Marcus (`inv_1003`) and Casey Park (`inv_1012`), notices sent 10 to 17 days before the seed      |
+| Assistant: dispute evidence to draft                 | the chargeback on `pay_1006`                                                                     |
+| Assistant: wrap up a visit by voice (mobile)         | Cooper's checked-in bath (`bk_today_cooper`), as Hannah or Priya, when it's seeded (below)       |
+
+The assistant rows appear once Hannah turns the assistant on in the business settings and the playbooks have run. They run every 15 minutes and right after the assistant is turned on, and `make playbooks` runs them at once. Liam's `inv_1005` gets no follow-up yet, because its overdue notice is only three days old.
 
 Cooper's bath with Priya is under way and checked in when the seed runs between about 9:00 and 16:30 Vancouver time from Tuesday to Saturday. Miso's house call starts within the hour, with Hannah or Diego on the way, when one of them is free then. At other times those two visits aren't seeded. A house call is an ordinary booking with a note giving the address, because a pet has no place of its own.
 

@@ -2,6 +2,7 @@
 
 from clientbridge.core.db import Base
 from clientbridge.models import (
+    assistant,
     billing,
     business,
     catalog,
@@ -18,6 +19,7 @@ from clientbridge.models import (
 
 __all__ = [
     "Base",
+    "assistant",
     "billing",
     "business",
     "catalog",

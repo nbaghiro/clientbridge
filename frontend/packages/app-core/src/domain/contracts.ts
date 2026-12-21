@@ -104,6 +104,19 @@ export function useContractLibrary(): {
     return { load, contracts: list, issuer };
 }
 
+/** The signed copy a link names, with the contract text it was signed against. */
+export function linkedSignature(
+    contracts: readonly ContractSummary[],
+    id: string | null,
+): { request: SignatureRequest; body: string } | null {
+    if (id === null) return null;
+    for (const summary of contracts) {
+        const request = summary.requests.find((r) => r.id === id);
+        if (request !== undefined) return { request, body: summary.contract.body };
+    }
+    return null;
+}
+
 export function signatureIntent(state: SignatureRequest["state"]): Intent {
     switch (state) {
         case "signed":

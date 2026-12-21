@@ -47,6 +47,7 @@ class Message(PKMixin, BusinessScoped, TimestampMixin, Base):
     body: Mapped[str | None] = mapped_column(String)
     status: Mapped[MessageStatus] = mapped_column(String, default="queued", nullable=False)
     broadcast_id: Mapped[str | None] = mapped_column(ForeignKey("broadcasts.id"))
+    slot_id: Mapped[str | None] = mapped_column(ForeignKey("slots.id"))
     provider_ref: Mapped[str | None] = mapped_column(String)
 
 

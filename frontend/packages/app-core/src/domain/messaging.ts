@@ -501,7 +501,7 @@ export function consentLabel(c: MarketingConsent): { label: string; intent: Inte
     }
 }
 
-function markThreadRead(api: ApiLike, threadId: string): Promise<unknown> {
+export function markThreadRead(api: ApiLike, threadId: string): Promise<unknown> {
     return api.post(`/v1/threads/${threadId}/read`, {});
 }
 
@@ -510,8 +510,9 @@ const READ_RETRY_MS = 15_000;
 /** Marks the open thread read on open and as messages arrive, trying again once back online. */
 export function useMarkThreadRead(
     api: ApiLike,
-    thread: { id: string; unread_count: number },
+    thread: { id: string; unread_count: number; last_message_at: string | null },
 ): void {
+    // a new text syncing with an older one's read leaves the count as it was
     useEffect(() => {
         if (thread.unread_count === 0) return undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -526,7 +527,7 @@ export function useMarkThreadRead(
             open = false;
             clearTimeout(timer);
         };
-    }, [api, thread.id, thread.unread_count]);
+    }, [api, thread.id, thread.unread_count, thread.last_message_at]);
 }
 
 class NotDelivered extends Error {

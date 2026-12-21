@@ -12,6 +12,7 @@ from clientbridge.core.errors import Conflict
 from clientbridge.integrations.stripe import (
     ChargeFees,
     ConnectComponent,
+    DisputeEvidence,
     PlanItem,
     PlanPriceRef,
     PostalAddress,
@@ -142,6 +143,15 @@ async def test_refund(contract_gateway: StripeGateway) -> None:
         ACCT, payment_intent_id="pi_contract", amount_cents=500, idempotency_key="contract-re-1"
     )
     assert result.id.startswith("re_") and result.status
+
+
+async def test_submit_dispute_evidence(contract_gateway: StripeGateway) -> None:
+    await contract_gateway.submit_dispute_evidence(
+        ACCT,
+        payment_intent_id="pi_contract",
+        evidence=DisputeEvidence("They came to the visit they paid for.", "Contract Client"),
+        idempotency_key="contract-du-1",
+    )
 
 
 async def test_create_connection_token(contract_gateway: StripeGateway) -> None:

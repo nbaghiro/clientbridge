@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { strings } from "../strings";
 import { createActionsFor } from "./navigation";
-import { highlight, searchHits } from "./search";
+import { highlight, searchCursor, searchHits } from "./search";
 
 const ZONE = "America/Vancouver";
 
@@ -140,5 +140,31 @@ describe("highlight", () => {
             { text: "46", match: false },
         ]);
         expect(highlight("Bella", "")).toEqual([{ text: "Bella", match: false }]);
+    });
+});
+
+describe("the ⌘K cursor", () => {
+    it("opens a typed name on Enter even when it reads like a question", () => {
+        const cursor = searchCursor("Will Smith", 1, true, null);
+        expect(cursor.offersAsk).toBe(true);
+        expect(cursor.askActive).toBe(false);
+        expect(cursor.hit).toBe(0);
+    });
+
+    it("asks on Enter for a question mark or when nothing matches", () => {
+        expect(searchCursor("Will Smith come back?", 2, true, null).askActive).toBe(true);
+        expect(searchCursor("which invoices are overdue", 0, true, null).askActive).toBe(true);
+    });
+
+    it("reaches the Ask row and every hit with the arrows", () => {
+        expect(searchCursor("Will Smith", 2, true, 0).askActive).toBe(true);
+        expect(searchCursor("Will Smith", 2, true, 2).hit).toBe(1);
+        expect(searchCursor("Will Smith", 2, true, 9).hit).toBe(1);
+    });
+
+    it("never asks while the assistant is off", () => {
+        const cursor = searchCursor("which invoices are overdue?", 0, false, null);
+        expect(cursor.offersAsk).toBe(false);
+        expect(cursor.askActive).toBe(false);
     });
 });

@@ -183,7 +183,7 @@ def test_signed_waivers_preserve_text_identity_version_and_real_artifact(
 ) -> None:
     contract = engagement.get(Contract, "con_waiver")
     signed = [s for s in engagement.all(Signature) if s.status == "signed"]
-    assert len(signed) == 6 and {s.contract_version for s in signed} == {1, contract.version}
+    assert len(signed) == 7 and {s.contract_version for s in signed} == {1, contract.version}
     for signature in signed:
         client = engagement.get(Client, signature.client_id)
         if signature.contract_version == contract.version:

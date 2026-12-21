@@ -42,6 +42,11 @@ const associatedDomains = BASE_DOMAIN
 // granted by Apple on request; set per environment once the entitlement is approved
 const tapToPay = env.TAP_TO_PAY === "true";
 
+// Wrap-up dictation; the image picker names the same text, so neither plugin removes the other's key.
+const MICROPHONE = "Clientbridge uses the microphone when you wrap up a visit by voice.";
+const SPEECH =
+    "Clientbridge turns what you say into text when you wrap up a visit by voice. Only the text is sent to Clientbridge.";
+
 // Apple Pay merchant id for the Stripe SDK (also the iOS in-app-payments entitlement the plugin adds).
 const STRIPE_MERCHANT_ID = env.STRIPE_MERCHANT_ID ?? "merchant.ca.clientbridge.app";
 
@@ -123,8 +128,12 @@ const config: ExpoConfig = {
             {
                 cameraPermission:
                     "Clientbridge uses the camera when you take a job photo for a booking. The photo is saved with that booking.",
-                microphonePermission: false,
+                microphonePermission: MICROPHONE,
             },
+        ],
+        [
+            "expo-speech-recognition",
+            { microphonePermission: MICROPHONE, speechRecognitionPermission: SPEECH },
         ],
         ["expo-localization", { supportedLocales: ["en"] }],
         ["expo-notifications", { icon: "./assets/notification-icon.png", color: "#3F5E80" }],

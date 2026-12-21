@@ -1,0 +1,221 @@
+appId: ${APP_ID}
+name: NATIVE-AI-10 The owner turns the assistant on after its summary, sees the month's spend and the Ask row in Search, and adds and deletes a business memory; an admin sees the switch read-only and staff only read them; off, the Ask row is gone
+tags:
+    - lane
+onFlowComplete:
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+          OFF: "1"
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: member
+          ROLE: admin
+          NAME: "Sage Whitlock"
+          KEY: admin
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: member
+          ROLE: staff
+          NAME: "Tobias Lindgren"
+          KEY: staff
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: spend
+          PAYLOAD: ${output.ai.business + " 500"}
+- runScript: helpers/assistant-state.js
+- assertTrue: ${output.state.business.assistant_enabled === false}
+
+# off by default: Search offers no Ask row
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- tapOn: "Search"
+- extendedWaitUntil:
+      visible: "Cancel"
+      timeout: 30000
+- assertNotVisible: ".*Ask the assistant.*"
+- tapOn: "Cancel"
+
+# the owner reads what is sent and kept, then turns it on
+- tapOn: "Setup"
+- tapOn: "Business"
+- scrollUntilVisible:
+      element: "Nothing is sent or changed until a person on the team approves it\\."
+      direction: DOWN
+      centerElement: true
+      timeout: 60000
+- assertVisible: "To prepare work and answer questions, the assistant sends Google .*"
+- assertVisible: "Google.s Vertex AI processes it in Montr.al.*"
+- assertVisible: "Conversations are kept for 30 days.*"
+- assertVisible:
+      text: "Turn on the assistant"
+      rightOf: "Turn on the assistant"
+      checked: false
+- takeScreenshot: settings-off
+- tapOn:
+      text: "Turn on the assistant"
+      rightOf: "Turn on the assistant"
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.business.assistant_enabled === true"
+- scrollUntilVisible:
+      element: ".*5\\.00 of .* used this month"
+      direction: DOWN
+      timeout: 60000
+- takeScreenshot: settings-spend
+
+# a business memory added and another deleted, on the phone and on the server
+- scrollUntilVisible:
+      element: "For the whole team"
+      direction: DOWN
+      centerElement: true
+- tapOn:
+      text: "New memory"
+      index: 1
+- inputText: "We close at noon on Fridays."
+- tapOn: "For the whole team"
+- tapOn:
+      text: "Add"
+      below: "For the whole team"
+      index: 0
+- extendedWaitUntil:
+      visible: "We close at noon on Fridays\\."
+      timeout: 30000
+- tapOn:
+      text: "New memory"
+      index: 1
+- inputText: "We do not book on Sundays."
+- tapOn: "For the whole team"
+- tapOn:
+      text: "Add"
+      below: "For the whole team"
+      index: 0
+- extendedWaitUntil:
+      visible: "We do not book on Sundays\\."
+      timeout: 30000
+- assertVisible: "2 of 50"
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.memories.filter(m => m.parent_type === 'business').length === 2"
+- tapOn:
+      text: "Delete memory"
+      index: 0
+- extendedWaitUntil:
+      notVisible: "We close at noon on Fridays\\."
+      timeout: 30000
+- assertVisible: "We do not book on Sundays\\."
+- takeScreenshot: settings-memories
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.memories.length === 1"
+- assertTrue: ${output.state.memories[0].parent_type === "business" && output.state.memories[0].parent_id === output.ai.business && output.state.memories[0].body === "We do not book on Sundays."}
+
+# turned on, Search offers the Ask row
+# Business sits under Setup, which is its own screen above the tabs
+- tapOn: "Back|Go back|Navigate up"
+- tapOn: "Back|Go back|Navigate up"
+- tapOn: "Today"
+- tapOn: "Search"
+- extendedWaitUntil:
+      visible: ".*Ask the assistant.*"
+      timeout: 30000
+- takeScreenshot: settings-ask-row
+- tapOn: "Cancel"
+
+# an admin sees the switch but can't turn it
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.admin.email}
+          PASSWORD: ${output.admin.password}
+          NAME: "Sage"
+- tapOn: "Setup"
+- tapOn: "Business"
+- scrollUntilVisible:
+      element: "Only the business owner can turn the assistant on or off\\."
+      direction: DOWN
+      centerElement: true
+      timeout: 60000
+- assertVisible:
+      text: "Turn on the assistant"
+      rightOf: "Turn on the assistant"
+      checked: true
+      enabled: false
+- takeScreenshot: settings-admin
+
+# staff have no Business settings, and read the business memories in the chat without changing them
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.staff.email}
+          PASSWORD: ${output.staff.password}
+          NAME: "Tobias"
+- tapOn: "Setup"
+- assertNotVisible: "Business"
+- tapOn: "Back|Go back|Navigate up"
+- tapOn: "Today"
+- tapOn: "Search"
+- extendedWaitUntil:
+      visible: ".*Ask the assistant.*"
+      timeout: 30000
+- tapOn: ".*Ask the assistant.*"
+- extendedWaitUntil:
+      visible: "Memories"
+      timeout: 30000
+- tapOn: "Memories"
+- extendedWaitUntil:
+      visible: "We do not book on Sundays\\."
+      timeout: 60000
+- assertVisible: "The assistant reads these before every answer and draft\\. Owners and admins can change them\\."
+- assertNotVisible: "Delete memory"
+- takeScreenshot: settings-staff-memories
+- runFlow: helpers/close-sheet.yaml
+- tapOn: "Close"
+
+# the owner turns it off, and the Ask row goes
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- tapOn: "Setup"
+- tapOn: "Business"
+# on, the memories below let the summary scroll the switch off a small screen, so centre its hint
+- scrollUntilVisible:
+      element: "You can turn it off at any time\\..*"
+      direction: DOWN
+      centerElement: true
+      timeout: 60000
+- tapOn:
+      text: "Turn on the assistant"
+      rightOf: "Turn on the assistant"
+      checked: true
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.business.assistant_enabled === false"
+# Business sits under Setup, which is its own screen above the tabs
+- tapOn: "Back|Go back|Navigate up"
+- tapOn: "Back|Go back|Navigate up"
+- tapOn: "Today"
+- tapOn: "Search"
+- extendedWaitUntil:
+      visible: "Cancel"
+      timeout: 30000
+- assertNotVisible: ".*Ask the assistant.*"
+- takeScreenshot: settings-turned-off
+- tapOn: "Cancel"

@@ -116,6 +116,8 @@ DASHBOARD_STEPS = (
     "(Settings > Billing > Revenue recovery)",
     "Stripe Tax for plan subscriptions: the platform's head office address and its GST/HST and "
     "QST registrations (Settings > Tax); plan Checkout enables automatic tax",
+    "Smart Disputes auto-respond off for connected accounts (Settings > Connect > Disputes), so "
+    "only evidence an owner approved reaches the bank; the platform default has no API",
 )
 
 type Runner = Callable[[Sequence[str]], str]

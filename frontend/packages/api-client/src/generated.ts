@@ -2327,6 +2327,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{payment_id}/dispute-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Dispute Evidence */
+        post: operations["submit_dispute_evidence_v1_payments__payment_id__dispute_evidence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{payment_id}/refund-preview": {
         parameters: {
             query?: never;
@@ -3900,6 +3917,212 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/proposals/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Proposals */
+        post: operations["approve_proposals_v1_proposals_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Proposal */
+        get: operations["get_proposal_v1_proposals__proposal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Proposal */
+        post: operations["approve_proposal_v1_proposals__proposal_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer Proposal */
+        post: operations["answer_proposal_v1_proposals__proposal_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss Proposal */
+        post: operations["dismiss_proposal_v1_proposals__proposal_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/proposals/{proposal_id}/snooze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Snooze Proposal */
+        post: operations["snooze_proposal_v1_proposals__proposal_id__snooze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assistant/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Conversations */
+        get: operations["list_conversations_v1_assistant_conversations_get"];
+        put?: never;
+        /** Create Conversation */
+        post: operations["create_conversation_v1_assistant_conversations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assistant/conversations/{conversation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Conversation */
+        get: operations["get_conversation_v1_assistant_conversations__conversation_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Conversation */
+        delete: operations["delete_conversation_v1_assistant_conversations__conversation_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assistant/conversations/{conversation_id}/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take Turn */
+        post: operations["take_turn_v1_assistant_conversations__conversation_id__turns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assistant/conversations/{conversation_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Turn */
+        post: operations["stop_turn_v1_assistant_conversations__conversation_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assistant/wrap-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Wrap Up */
+        post: operations["wrap_up_v1_assistant_wrap_up_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assistant/spend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Spend */
+        get: operations["get_spend_v1_assistant_spend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/session": {
         parameters: {
             query?: never;
@@ -4816,6 +5039,27 @@ export interface components {
             /** Processed At */
             processed_at: string | null;
         };
+        /** AnswerItem */
+        AnswerItem: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "answer";
+            /** Text */
+            text: string;
+        };
+        /** ApprovalOut */
+        ApprovalOut: {
+            /** Id */
+            id: string;
+            proposal?: components["schemas"]["ProposalOut"] | null;
+            /**
+             * Error
+             * @description The refusal's error code
+             */
+            error?: string | null;
+        };
         /**
          * AuthEmailIn
          * @description One message from the auth service's courier, shaped by infra/auth/courier.jsonnet.
@@ -5317,6 +5561,8 @@ export interface components {
             setup_dismissed_at: string | null;
             /** Review Requests Enabled */
             review_requests_enabled: boolean;
+            /** Assistant Enabled */
+            assistant_enabled: boolean;
             /** Unit */
             unit: string | null;
             /** Street Number */
@@ -5377,6 +5623,11 @@ export interface components {
              * @description Ask clients for a review the morning after a completed visit
              */
             review_requests_enabled?: boolean | null;
+            /**
+             * Assistant Enabled
+             * @description Let the assistant read the business's records to prepare work; owners only
+             */
+            assistant_enabled?: boolean | null;
             /**
              * Province
              * @description Sets the sales tax for new prices; issued documents keep the tax they charged
@@ -5675,12 +5926,64 @@ export interface components {
             /** Broadcast Id */
             broadcast_id: string | null;
         };
+        /** ConversationOut */
+        ConversationOut: {
+            /** Id */
+            id: string;
+            /**
+             * Title
+             * @description The conversation's first question
+             */
+            title: string | null;
+            /**
+             * Status
+             * @description How the last turn ended, running while one runs; none before the first
+             */
+            status: ("running" | "answered" | "awaiting_approval" | "stopped" | "round_limit" | "spend_limit" | "failed") | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Items */
+            items: (components["schemas"]["QuestionItem"] | components["schemas"]["AnswerItem"] | components["schemas"]["ToolItem"] | components["schemas"]["ProposalItem"])[];
+        };
         /** ConversationPage */
         ConversationPage: {
             /** Messages */
             messages: components["schemas"]["ConversationMessage"][];
             /** More */
             more: boolean;
+        };
+        /** ConversationSummary */
+        ConversationSummary: {
+            /** Id */
+            id: string;
+            /**
+             * Title
+             * @description The conversation's first question
+             */
+            title: string | null;
+            /**
+             * Status
+             * @description How the last turn ended, running while one runs; none before the first
+             */
+            status: ("running" | "answered" | "awaiting_approval" | "stopped" | "round_limit" | "spend_limit" | "failed") | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** CrewAdd */
         CrewAdd: {
@@ -5821,6 +6124,38 @@ export interface components {
             value: number;
             /** Reason */
             reason?: string | null;
+        };
+        /** DisputeEvidenceIn */
+        DisputeEvidenceIn: {
+            /**
+             * Body
+             * @description The business's account of the payment, sent to the bank as written
+             */
+            body: string;
+        };
+        /** DisputeEvidenceOut */
+        DisputeEvidenceOut: {
+            /** Id */
+            id: string;
+            /** Dispute Status */
+            dispute_status: ("needs_response" | "under_review" | "won" | "lost") | null;
+            /** Dispute Respond By */
+            dispute_respond_by: string | null;
+        };
+        /** DoneEvent */
+        DoneEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "done";
+            /** Conversation Id */
+            conversation_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "answered" | "awaiting_approval" | "stopped" | "round_limit" | "spend_limit" | "failed";
         };
         /** EarningIdsIn */
         EarningIdsIn: {
@@ -7390,6 +7725,11 @@ export interface components {
             email_verified: boolean;
             /** Second Factor */
             second_factor: boolean;
+            /**
+             * Assistant Businesses
+             * @description the person's businesses where the assistant is offered
+             */
+            assistant_businesses: string[];
         };
         /** MessageSend */
         MessageSend: {
@@ -7429,7 +7769,7 @@ export interface components {
              * Parent Type
              * @enum {string}
              */
-            parent_type: "client" | "subject" | "booking";
+            parent_type: "client" | "subject" | "booking" | "business" | "user";
             /** Parent Id */
             parent_id: string;
             /** Body */
@@ -7450,7 +7790,7 @@ export interface components {
              * Parent Type
              * @enum {string}
              */
-            parent_type: "client" | "subject" | "booking";
+            parent_type: "client" | "subject" | "booking" | "business" | "user";
             /** Parent Id */
             parent_id: string;
             /** Body */
@@ -8217,6 +8557,122 @@ export interface components {
              * @description The room the session holds
              */
             resource_id?: string | null;
+        };
+        /** ProposalAnswer */
+        ProposalAnswer: {
+            /** Text */
+            text: string;
+        };
+        /** ProposalApprove */
+        ProposalApprove: {
+            /** Edits */
+            edits?: components["schemas"]["StepEdit"][];
+        };
+        /** ProposalEvent */
+        ProposalEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "proposal";
+            proposal: components["schemas"]["ProposalOut"];
+        };
+        /** ProposalItem */
+        ProposalItem: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "proposal";
+            proposal: components["schemas"]["ProposalOut"];
+        };
+        /** ProposalOut */
+        ProposalOut: {
+            /** Id */
+            id: string;
+            /** Subject Type */
+            subject_type: ("thread" | "invoice" | "payment" | "booking" | "client") | null;
+            /** Subject Id */
+            subject_id: string | null;
+            /** Conversation Id */
+            conversation_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "approved" | "dismissed";
+            /** Steps */
+            steps: components["schemas"]["ProposalStep"][];
+            /** Snoozed Until */
+            snoozed_until: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Source
+             * @description The playbook that prepared it, or chat for a conversation's proposal
+             */
+            source: ("reply" | "follow_up" | "dispute_evidence" | "chat") | null;
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Stale
+             * @description The subject changed after the proposal was made
+             */
+            stale: boolean;
+            /**
+             * Failed
+             * @description Open with a step whose run failed; approving retries it
+             */
+            failed: boolean;
+            /** Snoozed */
+            snoozed: boolean;
+        };
+        /** ProposalSnooze */
+        ProposalSnooze: {
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** ProposalStep */
+        ProposalStep: {
+            /**
+             * Route
+             * @description The method and /v1 path the step calls, such as POST /v1/messages
+             */
+            route: string;
+            /** Body */
+            body: {
+                [key: string]: unknown;
+            };
+            /**
+             * Result
+             * @description Set once the step has run: its status, and its error if it failed
+             */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Question
+             * @description What the owner is asked; their answer becomes the step's text
+             */
+            question?: string | null;
+        };
+        /** ProposalsApprove */
+        ProposalsApprove: {
+            /** Ids */
+            ids: string[];
         };
         /** ProvincialReport */
         ProvincialReport: {
@@ -9454,6 +9910,27 @@ export interface components {
              */
             photo_url?: string | null;
         };
+        /** QuestionItem */
+        QuestionItem: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "question";
+            /** Text */
+            text: string;
+            record?: components["schemas"]["RecordLink"] | null;
+        };
+        /** RecordLink */
+        RecordLink: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "thread" | "invoice" | "payment" | "booking" | "client";
+            /** Id */
+            id: string;
+        };
         /** RecurrenceCancel */
         RecurrenceCancel: {
             /**
@@ -10163,6 +10640,24 @@ export interface components {
             /** Contract Version */
             contract_version: number | null;
         };
+        /** SpendOut */
+        SpendOut: {
+            /**
+             * Month
+             * @description The business's month counted, in its time zone, as YYYY-MM
+             */
+            month: string;
+            /**
+             * Spent Cents
+             * @description US cents spent this month, rounded up
+             */
+            spent_cents: number;
+            /**
+             * Limit Cents
+             * @description The month's limit in US cents
+             */
+            limit_cents: number;
+        };
         /** StaffPayOut */
         StaffPayOut: {
             /** Id */
@@ -10238,6 +10733,13 @@ export interface components {
              * @description A #RRGGBB colour for the calendar; an empty string clears it
              */
             color?: string | null;
+        };
+        /** StepEdit */
+        StepEdit: {
+            /** Step */
+            step: number;
+            /** Text */
+            text: string;
         };
         /** SubjectCreate */
         SubjectCreate: {
@@ -10431,6 +10933,19 @@ export interface components {
             /** Invites */
             invites: components["schemas"]["TeamMember"][];
         };
+        /** TextEvent */
+        TextEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "text";
+            /**
+             * Text
+             * @description The next piece of the answer, to append to what came before
+             */
+            text: string;
+        };
         /** ThreadOut */
         ThreadOut: {
             /** Id */
@@ -10495,6 +11010,76 @@ export interface components {
             staff_id: string;
             /** Cents */
             cents: number;
+        };
+        /** ToolFinishedEvent */
+        ToolFinishedEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool_finished";
+            /** Call Id */
+            call_id: string;
+            /** Name */
+            name: string;
+            /** Refused */
+            refused: boolean;
+            /** Error */
+            error?: string | null;
+            record?: components["schemas"]["RecordLink"] | null;
+        };
+        /** ToolItem */
+        ToolItem: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "tool";
+            /** Call Id */
+            call_id: string;
+            /** Name */
+            name: string;
+            /** Refused */
+            refused: boolean;
+            /**
+             * Error
+             * @description The refusal's error code
+             */
+            error?: string | null;
+            /** @description A record the answer links to */
+            record?: components["schemas"]["RecordLink"] | null;
+        };
+        /** ToolStartedEvent */
+        ToolStartedEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool_started";
+            /** Call Id */
+            call_id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * TurnEvents
+         * @description One server-sent event of a turn; its SSE event name is its type.
+         */
+        TurnEvents: components["schemas"]["TextEvent"] | components["schemas"]["ToolStartedEvent"] | components["schemas"]["ToolFinishedEvent"] | components["schemas"]["ProposalEvent"] | components["schemas"]["DoneEvent"];
+        /** TurnIn */
+        TurnIn: {
+            /**
+             * Text
+             * @description The question; leave out when resuming after a card
+             */
+            text?: string | null;
+            /** @description The record the chat was opened from, with the question */
+            record?: components["schemas"]["RecordLink"] | null;
+            /**
+             * Proposal Id
+             * @description Resumes the turn after this conversation's card was approved or dismissed
+             */
+            proposal_id?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -10761,6 +11346,19 @@ export interface components {
             start_time?: string | null;
             /** End Time */
             end_time?: string | null;
+        };
+        /** WrapUpIn */
+        WrapUpIn: {
+            /**
+             * Booking Id
+             * @description The checked-in visit
+             */
+            booking_id: string;
+            /**
+             * Transcript
+             * @description What the member said about the visit, as their phone transcribed it
+             */
+            transcript: string;
         };
         /** ZonesOut */
         ZonesOut: {
@@ -13092,6 +13690,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "Idempotency-Key"?: string | null;
                 "x-business-id"?: string;
                 "x-expected-user"?: string;
                 "x-session-token"?: string;
@@ -13464,6 +14063,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "Idempotency-Key"?: string | null;
                 "x-business-id"?: string;
                 "x-expected-user"?: string;
                 "x-session-token"?: string;
@@ -15851,6 +16451,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaymentCancelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_dispute_evidence_v1_payments__payment_id__dispute_evidence_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeEvidenceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisputeEvidenceOut"];
                 };
             };
             /** @description Validation Error */
@@ -19321,6 +19961,507 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ZonesOut"];
+                };
+            };
+        };
+    };
+    approve_proposals_v1_proposals_approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalsApprove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proposal_v1_proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_proposal_v1_proposals__proposal_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalApprove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_proposal_v1_proposals__proposal_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_proposal_v1_proposals__proposal_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    snooze_proposal_v1_proposals__proposal_id__snooze_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalSnooze"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_conversations_v1_assistant_conversations_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_conversation_v1_assistant_conversations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_conversation_v1_assistant_conversations__conversation_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_conversation_v1_assistant_conversations__conversation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_turn_v1_assistant_conversations__conversation_id__turns_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TurnIn"];
+            };
+        };
+        responses: {
+            /** @description Server-sent events, each named by its type, ending with done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["TurnEvents"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_turn_v1_assistant_conversations__conversation_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wrap_up_v1_assistant_wrap_up_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WrapUpIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_spend_v1_assistant_spend_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-business-id"?: string;
+                "x-expected-user"?: string;
+                "x-session-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

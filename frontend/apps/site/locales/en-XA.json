@@ -944,6 +944,9 @@
     "pages.privacyPage.sections.1.items.6": {
         "message": "[Ŵåîţļîšţ îñƒöŕɱåţîöñ: ţĥé éɱåîļ åððŕéšš ýöû ĝîṽé ûš ŵĥéñ ýöû ĵöîñ ţĥé ŵåîţļîšţ. one two three four five]"
     },
+    "pages.privacyPage.sections.1.items.7": {
+        "message": "[Åššîšţåñţ îñƒöŕɱåţîöñ: ŵĥéñ å ƀûšîñéšš ţûŕñš öñ ţĥé Çļîéñţƀŕîðĝé åššîšţåñţ, ţĥé ǫûéšţîöñš îţš ţéåɱ åšķš, ţĥé åššîšţåñţ'š åñšŵéŕš åñð ðŕåƒţš, å ŕéçöŕð öƒ ŵĥåţ îţ ŕéåð åñð šûĝĝéšţéð, åñð ţĥé ñöţéš ţĥé ţéåɱ åšķš îţ ţö ŕéɱéɱƀéŕ. one two three four five six seven eight nine ten one two three four]"
+    },
     "pages.privacyPage.sections.2.title": {
         "message": "[Ĥöŵ ŵé ûšé îñƒöŕɱåţîöñ one two]"
     },
@@ -971,6 +974,9 @@
     "pages.privacyPage.sections.2.items.6": {
         "message": "[Ţö ɱééţ öûŕ ļéĝåļ, ţåẋ åñð åççöûñţîñĝ öƀļîĝåţîöñš. one two three four]"
     },
+    "pages.privacyPage.sections.2.items.7": {
+        "message": "[Ţö ŕûñ ţĥé åššîšţåñţ ƒöŕ å ƀûšîñéšš ţĥåţ ţûŕñš îţ öñ: ţö þŕéþåŕé ŕéþļîéš ţö çļîéñţ ţéẋţš, îñṽöîçé ŕéɱîñðéŕš åñð ŕéšþöñšéš ţö çåŕð ðîšþûţéš, åñð ţö åñšŵéŕ îţš ţéåɱ'š ǫûéšţîöñš åƀöûţ ţĥé ƀûšîñéšš. Å þéŕšöñ åţ ţĥé ƀûšîñéšš ŕéṽîéŵš éåçĥ ðŕåƒţ, åñð ñöţĥîñĝ îš šéñţ öŕ çĥåñĝéð ûñţîļ ţĥéý åþþŕöṽé îţ. one two three four five six seven eight nine ten one two three four five six seven eight]"
+    },
     "pages.privacyPage.sections.3.title": {
         "message": "[Çöñšéñţ one]"
     },
@@ -982,6 +988,9 @@
     },
     "pages.privacyPage.sections.3.body.2": {
         "message": "[Ŵé ðö ñöţ šéļļ þéŕšöñåļ îñƒöŕɱåţîöñ, åñð ŵé ðö ñöţ ûšé å ƀûšîñéšš'š çļîéñţ îñƒöŕɱåţîöñ ƒöŕ öûŕ öŵñ ɱåŕķéţîñĝ. one two three four five six seven]"
+    },
+    "pages.privacyPage.sections.3.body.3": {
+        "message": "[Ţĥé åššîšţåñţ îš öƒƒ ûñţîļ ţĥé ƀûšîñéšš öŵñéŕ ţûŕñš îţ öñ, åƒţéŕ å šûɱɱåŕý öƒ ŵĥåţ îţ šéñðš ţö Ĝööĝļé åñð ŵĥåţ îţ ķééþš. Ţĥé öŵñéŕ çåñ ţûŕñ îţ öƒƒ åţ åñý ţîɱé. Đŕåƒţš åñð åñšŵéŕš îñ ţĥé åþþ åŕé ļåƀéļļéð åš ŵŕîţţéñ ƀý ţĥé åššîšţåñţ. one two three four five six seven eight nine ten one two three four]"
     },
     "pages.privacyPage.sections.4.title": {
         "message": "[Ŵĥö ŵé šĥåŕé îñƒöŕɱåţîöñ ŵîţĥ one two three]"
@@ -1010,6 +1019,9 @@
     "pages.privacyPage.sections.4.items.6": {
         "message": "[Ŕéñðéŕ, ƒöŕ ĥöšţîñĝ öûŕ ŵéƀšîţé åñð ŵåîţļîšţ. one two three]"
     },
+    "pages.privacyPage.sections.4.items.7": {
+        "message": "[Ĝööĝļé, ţĥŕöûĝĥ îţš Ṽéŕţéẋ ÅÎ šéŕṽîçé, ţö ŕûñ ţĥé åššîšţåñţ ƒöŕ ƀûšîñéššéš ţĥåţ ţûŕñ îţ öñ. Ĝööĝļé ŕéçéîṽéš ţĥé ñåɱéš, ðåţéš, åɱöûñţš, šéŕṽîçéš åñð ɱéššåĝé ţéẋţ éåçĥ ţåšķ ñééðš. Ţĥé åššîšţåñţ ļéåṽéš þĥöñé ñûɱƀéŕš, éɱåîļ åððŕéššéš, ĥöɱé åððŕéššéš åñð šţåƒƒ þåý öûţ öƒ ţĥé ŕéçöŕðš îţ ŕéåðš, ƀûţ ɱéššåĝé ţéẋţ åñð ŵĥåţ ţĥé ţéåɱ ţýþéš îñţö ţĥé åššîšţåñţ åŕé šéñţ åš ŵŕîţţéñ. Ĝööĝļé ðöéš ñöţ ûšé ţĥîš îñƒöŕɱåţîöñ ţö ţŕåîñ îţš ɱöðéļš. one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five]"
+    },
     "pages.privacyPage.sections.5.title": {
         "message": "[Öţĥéŕ ðîšçļöšûŕéš one two]"
     },
@@ -1022,6 +1034,9 @@
     "pages.privacyPage.sections.6.body.0": {
         "message": "[Çļîéñţƀŕîðĝé šţöŕéš îţš ðåţå ŵîţĥ Ĝööĝļé Çļöûð îñ ţĥé Ûñîţéð Šţåţéš, åñð šöɱé öƒ öûŕ šéŕṽîçé þŕöṽîðéŕš þŕöçéšš îñƒöŕɱåţîöñ îñ ţĥé Ûñîţéð Šţåţéš åñð öţĥéŕ çöûñţŕîéš. Îñƒöŕɱåţîöñ ĥéļð öûţšîðé Çåñåðå îš šûƀĵéçţ ţö ţĥé ļåŵš öƒ ţĥé çöûñţŕý ŵĥéŕé îţ îš ĥéļð, åñð ɱåý ƀé åççéššîƀļé ţö ţĥåţ çöûñţŕý'š çöûŕţš, ļåŵ éñƒöŕçéɱéñţ åñð ñåţîöñåļ šéçûŕîţý åûţĥöŕîţîéš. Ŵé çĥööšé þŕöṽîðéŕš ţĥåţ þŕöţéçţ þéŕšöñåļ îñƒöŕɱåţîöñ ţö å šţåñðåŕð çöɱþåŕåƀļé ţö ţĥé öñé ŕéǫûîŕéð îñ Çåñåðå. one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight]"
     },
+    "pages.privacyPage.sections.6.body.1": {
+        "message": "[Åššîšţåñţ ŕéǫûéšţš åŕé þŕöçéššéð îñ Çåñåðå, åţ Ĝööĝļé'š Ṁöñţŕéåļ ļöçåţîöñ, åñð ţĥé çöñṽéŕšåţîöñš åñð ðŕåƒţš ţĥéý þŕöðûçé åŕé šţöŕéð ŵîţĥ ţĥé ŕéšţ öƒ Çļîéñţƀŕîðĝé'š ðåţå. Ĝööĝļé'š ţéŕɱš åļļöŵ îţ ţö ķééþ å ŕéǫûéšţ ţĥåţ îţš åƀûšé ɱöñîţöŕîñĝ ƒļåĝš, šö ţĥåţ îţ çåñ ƀé ŕéṽîéŵéð. one two three four five six seven eight nine ten one two three four five six seven]"
+    },
     "pages.privacyPage.sections.7.title": {
         "message": "[Ĥöŵ ļöñĝ ŵé ķééþ îñƒöŕɱåţîöñ one two three]"
     },
@@ -1033,6 +1048,9 @@
     },
     "pages.privacyPage.sections.7.body.2": {
         "message": "[Ŵé ķééþ å ŵåîţļîšţ éɱåîļ åððŕéšš ûñţîļ Çļîéñţƀŕîðĝé öþéñš åñð ŵé ĥåṽé ţöļð ýöû, öŕ ûñţîļ ýöû ûñšûƀšçŕîƀé öŕ åšķ ûš ţö ðéļéţé îţ. one two three four five six seven eight]"
+    },
+    "pages.privacyPage.sections.7.body.3": {
+        "message": "[Ŵĥéñ ţĥé åššîšţåñţ îš öñ, çöñṽéŕšåţîöñš åŕé ðéļéţéð 30 ðåýš åƒţéŕ ţĥéîŕ ļåšţ ɱéššåĝé, åñð ðŕåƒţš 30 ðåýš åƒţéŕ ţĥéý åŕé åþþŕöṽéð öŕ ðîšɱîššéð, öŕ öñçé ţĥéý åŕé öûţ öƒ ðåţé. Å þéŕšöñ çåñ ðéļéţé ţĥéîŕ öŵñ çöñṽéŕšåţîöñš šööñéŕ. Ñöţéš šåṽéð ƒöŕ ţĥé åššîšţåñţ šţåý ûñţîļ šöɱéöñé åţ ţĥé ƀûšîñéšš ðéļéţéš ţĥéɱ. Ṽéŕţéẋ ÅÎ îš šéţ ţö ķééþ îţš çåçĥé öƒ ŕéǫûéšţš îñ ɱéɱöŕý öñļý, åñð îţš ŕéǫûéšţ ļöĝĝîñĝ îš öƒƒ. one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three]"
     },
     "pages.privacyPage.sections.8.title": {
         "message": "[Ĥöŵ ŵé þŕöţéçţ îñƒöŕɱåţîöñ one two three]"
@@ -1102,6 +1120,9 @@
     },
     "pages.termsPage.sections.1.body.1": {
         "message": "[Çļîéñţƀŕîðĝé ĥéļþš ýöû ķééþ ŕéçöŕðš åñð ŵöŕķ öûţ åɱöûñţš šûçĥ åš šåļéš ţåẋ åñð šţåƒƒ þåý, ƀûţ îţ ðöéš ñöţ ĝîṽé ļéĝåļ, ţåẋ öŕ åççöûñţîñĝ åðṽîçé. Ýöû åŕé ŕéšþöñšîƀļé ƒöŕ çĥéçķîñĝ ţĥé ƒîĝûŕéš ýöû ƒîļé öŕ ŕéļý öñ. one two three four five six seven eight nine ten one two three]"
+    },
+    "pages.termsPage.sections.1.body.2": {
+        "message": "[Ŵĥéŕé ŵé öƒƒéŕ îţ, ţĥé ƀûšîñéšš öŵñéŕ çåñ ţûŕñ öñ ţĥé Çļîéñţƀŕîðĝé åššîšţåñţ. Îţ þŕéþåŕéš ŕéþļîéš ţö çļîéñţ ţéẋţš, îñṽöîçé ŕéɱîñðéŕš åñð ŕéšþöñšéš ţö çåŕð ðîšþûţéš, åñð åñšŵéŕš ǫûéšţîöñš åƀöûţ ţĥé ƀûšîñéšš. Ţĥé åššîšţåñţ ûšéš åñ ÅÎ ɱöðéļ, åñð îţš ðŕåƒţš åñð åñšŵéŕš çåñ ƀé ŵŕöñĝ öŕ îñçöɱþļéţé. Ñöţĥîñĝ îţ þŕéþåŕéš îš šéñţ öŕ çĥåñĝéð ûñţîļ å þéŕšöñ åţ ýöûŕ ƀûšîñéšš åþþŕöṽéš îţ, åñð ýöû åŕé ŕéšþöñšîƀļé ƒöŕ ŵĥåţ ýöû åþþŕöṽé. Îţš ûšé éåçĥ ɱöñţĥ îš ļîɱîţéð, åñð öñçé ţĥé ļîɱîţ îš ŕéåçĥéð îţ šţöþš þŕéþåŕîñĝ ŵöŕķ åñð åñšŵéŕîñĝ ûñţîļ ţĥé ñéẋţ ɱöñţĥ. one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three four five six seven eight nine ten one two three]"
     },
     "pages.termsPage.sections.2.title": {
         "message": "[Ýöûŕ åççöûñţ one two]"
@@ -1180,6 +1201,9 @@
     },
     "pages.termsPage.sections.8.body.1": {
         "message": "[Ýöû çåñ åšķ ûš ƒöŕ å çöþý öƒ ýöûŕ ðåţå åţ åñý ţîɱé ŵĥîļé ýöûŕ åççöûñţ îš öþéñ, åñð ƒöŕ 90 ðåýš åƒţéŕ îţ çļöšéš. one two three four five six seven]"
+    },
+    "pages.termsPage.sections.8.body.2": {
+        "message": "[Îƒ ýöû ţûŕñ öñ ţĥé åššîšţåñţ, ýöû åļšö þéŕɱîţ ûš ţö šéñð ţĥé þåŕţš öƒ ýöûŕ ðåţå ţĥåţ éåçĥ ţåšķ ñééðš ţö Ĝööĝļé, ŵĥîçĥ þŕöçéššéš îţ ƒöŕ ûš ţĥŕöûĝĥ Ṽéŕţéẋ ÅÎ, åš öûŕ þŕîṽåçý þöļîçý ðéšçŕîƀéš. one two three four five six seven eight nine ten one two]"
     },
     "pages.termsPage.sections.9.title": {
         "message": "[Öûŕ šéŕṽîçé åñð îñţéļļéçţûåļ þŕöþéŕţý one two three]"

@@ -87,8 +87,14 @@ from clientbridge.schemas.bookings import (
     VisitPage,
 )
 from clientbridge.services import ledger
-from clientbridge.services.business import business_tz, load_staff, staff_name, staff_names
-from clientbridge.services.catalog import assert_offers, deposit_cents, load_item
+from clientbridge.services.business import (
+    business_tz,
+    load_staff,
+    member_name,
+    staff_name,
+    staff_names,
+)
+from clientbridge.services.catalog import assert_offers, deposit_cents, load_item, offers
 from clientbridge.services.clients import assert_client_active, load_client
 from clientbridge.services.consents import stopped_clients
 from clientbridge.services.deliveries import delivery_key
@@ -145,6 +151,19 @@ _CREW_STARTED = "the visit has already started; add helpers before it starts"
 _CREW_MANAGERS = "only an owner or admin can change a visit's crew"
 _ENROLMENT_PAID = "money was taken on this enrolment's invoice; refund it before declining"
 BookingNotice = Literal["confirmed", "canceled", "rescheduled", "declined"]
+
+
+@dataclass(frozen=True)
+class ListedVisit:
+    id: str
+    status: str
+    client_id: str
+    client: str
+    service: str
+    staff_id: str | None
+    staff: str | None
+    starts_at: datetime
+    ends_at: datetime
 
 
 async def booking_out(db: AsyncSession, booking: Booking, slot: Slot) -> BookingOut:
@@ -913,7 +932,9 @@ class BookingService:
             request=data,
         )
 
-    async def patch(self, booking_id: str, data: BookingPatch) -> BookingOut:
+    async def patch(
+        self, booking_id: str, data: BookingPatch, idempotency_key: str | None = None
+    ) -> BookingOut:
         """Apply the change and queue the notice the client is owed for it, if any."""
         booking = await self._booking(booking_id)
         self._assert_can_act_as(booking.staff_id)
@@ -1047,6 +1068,8 @@ class BookingService:
             action="booking.patch",
             run=run,
             response_model=BookingOut,
+            idempotency_key=idempotency_key,
+            request={"booking_id": booking_id, "data": data},
         )
 
     async def check(self, booking_id: str, data: BookingMove) -> BookingCheck:
@@ -1850,6 +1873,77 @@ class BookingService:
             query = query.where(Booking.staff_id == self.principal.staff_id)
         bookings = list((await self.db.execute(query)).scalars().all())
         return await visit_needs(self.db, self.biz, bookings)
+
+    async def between(
+        self, first: datetime, last: datetime, client_id: str | None, offset: int, limit: int
+    ) -> list[ListedVisit]:
+        """Visits starting in a span, by time; staff and contractors read only their own."""
+        stmt = (
+            scoped(Booking, self.biz, soft_delete=True)
+            .add_columns(Slot.ends_at, Item.name, Client.name, member_name())
+            .join(Slot, Slot.id == Booking.slot_id)
+            .join(Item, Item.id == Slot.item_id)
+            .join(Client, Client.id == Booking.client_id)
+            .outerjoin(Staff, Staff.id == Booking.staff_id)
+            .where(Booking.starts_at >= first, Booking.starts_at < last)
+        )
+        if client_id is not None:
+            stmt = stmt.where(Booking.client_id == client_id)
+        if not is_manager(self.principal.role):
+            stmt = stmt.where(Booking.staff_id == self.principal.staff_id)
+        rows = await self.db.execute(
+            stmt.order_by(Booking.starts_at, Booking.id).offset(offset).limit(limit)
+        )
+        return [
+            ListedVisit(
+                id=booking.id,
+                status=booking.status,
+                client_id=booking.client_id,
+                client=client,
+                service=service,
+                staff_id=booking.staff_id,
+                staff=staff,
+                starts_at=booking.starts_at,
+                ends_at=ends_at,
+            )
+            for booking, ends_at, service, client, staff in rows.tuples()
+        ]
+
+    async def open_times(
+        self, item_id: str, on_date: date, staff_id: str | None
+    ) -> list[tuple[str, str | None, datetime]]:
+        """Each member offering a service with the times it could start on a day, in UTC."""
+        item = await self._item(item_id)
+        if staff_id is not None:
+            await self._staff(staff_id)
+            assert_offers(item, staff_id)
+        rows = await self.db.execute(
+            scoped(Staff, self.biz)
+            .with_only_columns(Staff.id, member_name())
+            .where(Staff.status == "active")
+            .order_by(Staff.created_at, Staff.id)
+        )
+        members = [
+            (member, name)
+            for member, name in rows.tuples()
+            if offers(item, member) and staff_id in (None, member)
+        ]
+        business = await self._business()
+        found = await load_availability(
+            self.db,
+            self.biz,
+            [member for member, _ in members],
+            on_date,
+            on_date,
+            zone(business.timezone),
+            [item],
+        )
+        step = policy_of(business).step_min
+        return [
+            (member, name, start)
+            for member, name in members
+            for start in found.open_starts(item, member, on_date, step)
+        ]
 
     def _assert_can_act_as(self, staff_id: str | None) -> None:
         assert_can_act_as(self.principal, staff_id)
@@ -2913,6 +3007,7 @@ class ClassService:
                     sent_by=self.principal.user_id,
                     body=data.body,
                     status="queued",
+                    slot_id=slot.id,
                 )
                 self.db.add(note)
                 await self.db.flush()

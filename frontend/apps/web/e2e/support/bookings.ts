@@ -142,13 +142,16 @@ export async function pickBookingTime(
     time: string,
     zone: string,
 ): Promise<void> {
-    await page.getByRole("combobox", { name: strings.bookings.composerTime }).click();
-    await page
-        .getByRole("option", {
-            name: formatTime(combineDayAndTime(day, time, zone), zone),
-            exact: true,
-        })
-        .click();
+    const option = page.getByRole("option", {
+        name: formatTime(combineDayAndTime(day, time, zone), zone),
+        exact: true,
+    });
+    // a re-render after the last pick, such as a busy warning, can close the list as it opens
+    await expect(async () => {
+        await page.getByRole("combobox", { name: strings.bookings.composerTime }).click();
+        await expect(option).toBeVisible({ timeout: 2_000 });
+    }).toPass();
+    await option.click();
 }
 
 async function staffBooked(fixture: BookingFixture, start: Date): Promise<boolean> {

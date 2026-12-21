@@ -15,6 +15,7 @@ type Row = Record<string, SqlValue>;
 
 const BIZ = "bz_1";
 const TS = "2026-06-26T09:00:00Z";
+const NOW_ISO = "2026-06-27T12:00:00Z";
 
 let db: Database;
 
@@ -3886,6 +3887,264 @@ describe("app-core SQL against the replica schema", () => {
             },
         ]);
         expect(run("STRANDED_SQL", ["[]"])).toEqual([]);
+    });
+});
+
+describe("assistant queries", () => {
+    const STEPS = JSON.stringify([{ route: "POST /v1/messages", body: {}, result: null }]);
+
+    it("reads each playbook proposal with its subject's facts, and leaves out the chat's", () => {
+        insert("users", [{ id: "us_owner", name: "Hannah" }]);
+        scoped("proposals", [
+            {
+                id: "prp_reply",
+                subject_type: "thread",
+                subject_id: "th_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-26T10:45:00Z",
+            },
+            {
+                id: "prp_follow",
+                subject_type: "invoice",
+                subject_id: "inv_1",
+                status: "approved",
+                decided_by: "us_owner",
+                steps: STEPS,
+                created_at: "2026-06-27T09:00:00Z",
+            },
+            {
+                id: "prp_chat",
+                subject_type: "client",
+                subject_id: "cl_ann",
+                conversation_id: "cnv_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-27T09:00:00Z",
+            },
+        ]);
+        expect(
+            pick(
+                run("PROPOSALS_SQL", [NOW_ISO]),
+                "id",
+                "subject_found",
+                "client_name",
+                "last_message_at",
+                "last_inbound_body",
+                "invoice_number",
+                "invoice_owed_cents",
+                "decided_by_name",
+            ),
+        ).toEqual([
+            {
+                id: "prp_reply",
+                subject_found: "th_1",
+                client_name: "Ann",
+                last_message_at: "2026-06-26T11:00:00Z",
+                last_inbound_body: "See you soon",
+                invoice_number: null,
+                invoice_owed_cents: 0,
+                decided_by_name: null,
+            },
+            {
+                id: "prp_follow",
+                subject_found: "inv_1",
+                client_name: "Ann",
+                last_message_at: null,
+                last_inbound_body: null,
+                invoice_number: 7,
+                invoice_owed_cents: 6200,
+                decided_by_name: "Hannah",
+            },
+        ]);
+    });
+
+    it("reads the visit, agreement, texts and receipt behind dispute evidence, and the next visit", () => {
+        scoped("signatures", [
+            {
+                id: "sig_old",
+                contract_id: "con_1",
+                client_id: "cl_ann",
+                status: "signed",
+                signed_at: "2026-05-01T12:00:00Z",
+            },
+            {
+                id: "sig_new",
+                contract_id: "con_1",
+                client_id: "cl_ann",
+                status: "signed",
+                signed_at: "2026-06-01T12:00:00Z",
+            },
+            { id: "sig_open", contract_id: "con_1", client_id: "cl_ann", status: "pending" },
+        ]);
+        db.run("UPDATE bookings SET checked_in_at = '2026-06-20T17:00:00Z' WHERE id = 'bk_1'");
+        db.run("UPDATE bookings SET starts_at = '2026-06-30T17:00:00Z' WHERE id = 'bk_4'");
+        db.run("UPDATE bookings SET client_id = 'cl_ann' WHERE id = 'bk_4'");
+        scoped("proposals", [
+            {
+                id: "prp_evidence",
+                subject_type: "payment",
+                subject_id: "pay_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-27T09:00:00Z",
+            },
+            {
+                id: "prp_follow",
+                subject_type: "invoice",
+                subject_id: "inv_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-27T10:00:00Z",
+            },
+        ]);
+        const columns = [
+            "id",
+            "visit_id",
+            "visit_checked_in_at",
+            "receipt_invoice_id",
+            "receipt_number",
+            "agreement_id",
+            "client_thread_id",
+            "next_visit_at",
+        ] as const;
+        expect(pick(run("PROPOSALS_SQL", [NOW_ISO]), ...columns)).toEqual([
+            {
+                id: "prp_evidence",
+                visit_id: "bk_1",
+                visit_checked_in_at: "2026-06-20T17:00:00Z",
+                receipt_invoice_id: "inv_1",
+                receipt_number: 7,
+                agreement_id: "sig_new",
+                client_thread_id: "th_1",
+                next_visit_at: "2026-06-30T17:00:00Z",
+            },
+            {
+                id: "prp_follow",
+                visit_id: "bk_1",
+                visit_checked_in_at: "2026-06-20T17:00:00Z",
+                receipt_invoice_id: null,
+                receipt_number: null,
+                agreement_id: "sig_new",
+                client_thread_id: "th_1",
+                next_visit_at: "2026-06-30T17:00:00Z",
+            },
+        ]);
+        expect(run("PROPOSALS_SQL", ["2026-07-01T00:00:00Z"])[0]?.next_visit_at).toBeNull();
+    });
+
+    it("dates a reply's thread by its texts with the client, never by a broadcast", () => {
+        scoped("proposals", [
+            {
+                id: "prp_reply",
+                subject_type: "thread",
+                subject_id: "th_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-26T11:00:00Z",
+            },
+        ]);
+        scoped("messages", [
+            {
+                id: "m_holiday",
+                thread_id: "th_1",
+                direction: "out",
+                body: "Closed Monday",
+                status: "sent",
+                broadcast_id: "bc_1",
+                created_at: "2026-06-26T12:00:00Z",
+            },
+        ]);
+        expect(pick(run("PROPOSALS_SQL", [NOW_ISO]), "id", "last_message_at")).toEqual([
+            { id: "prp_reply", last_message_at: "2026-06-26T11:00:00Z" },
+        ]);
+    });
+
+    it("dates a reply's thread by its texts with the client, never by a class message", () => {
+        scoped("proposals", [
+            {
+                id: "prp_reply",
+                subject_type: "thread",
+                subject_id: "th_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-26T11:00:00Z",
+            },
+        ]);
+        scoped("messages", [
+            {
+                id: "m_class",
+                thread_id: "th_1",
+                direction: "out",
+                body: "Bring a mat",
+                status: "sent",
+                slot_id: "sl_1",
+                created_at: "2026-06-26T12:00:00Z",
+            },
+        ]);
+        expect(pick(run("PROPOSALS_SQL", [NOW_ISO]), "id", "last_message_at")).toEqual([
+            { id: "prp_reply", last_message_at: "2026-06-26T11:00:00Z" },
+        ]);
+    });
+
+    it("marks a proposal whose subject is gone", () => {
+        scoped("proposals", [
+            {
+                id: "prp_gone",
+                subject_type: "payment",
+                subject_id: "pay_gone",
+                status: "open",
+                steps: STEPS,
+            },
+        ]);
+        expect(pick(run("PROPOSALS_SQL", [NOW_ISO]), "id", "subject_found", "client_id")).toEqual([
+            { id: "prp_gone", subject_found: null, client_id: null },
+        ]);
+    });
+
+    it("names the clients and catalog items a step refers to", () => {
+        const names = run("STEP_NAMES_SQL");
+        expect(names).toContainEqual({ kind: "client", id: "cl_ann", name: "Ann" });
+        expect(names).toContainEqual({ kind: "item", id: "it_cut", name: "Cut" });
+    });
+
+    it("places the threads and payments a chat links to", () => {
+        const places = run("RECORD_PLACES_SQL", [JSON.stringify(["th_1", "pay_1", "th_gone"])]);
+        expect(places).toEqual([
+            { id: "th_1", client_id: "cl_ann", invoice_id: null, dispute_status: null },
+            { id: "pay_1", client_id: "cl_ann", invoice_id: "inv_1", dispute_status: null },
+        ]);
+    });
+
+    it("reads whether the owner turned the assistant on", () => {
+        expect(run("ASSISTANT_SQL")).toEqual([{ id: BIZ, assistant_enabled: null }]);
+        db.run("UPDATE businesses SET assistant_enabled = 1");
+        expect(run("ASSISTANT_SQL")).toEqual([{ id: BIZ, assistant_enabled: 1 }]);
+    });
+
+    it("lists business and personal memories, and no record's notes", () => {
+        scoped("notes", [
+            { id: "nt_biz", parent_type: "business", parent_id: BIZ, body: "No Sundays" },
+            { id: "nt_me", parent_type: "user", parent_id: "us_owner", body: "Keep it short" },
+        ]);
+        expect(pick(run("MEMORIES_SQL"), "id", "parent_type", "body")).toEqual([
+            { id: "nt_biz", parent_type: "business", body: "No Sundays" },
+            { id: "nt_me", parent_type: "user", body: "Keep it short" },
+        ]);
+    });
+
+    it("reads a visit's check-in and its member for wrap-up", () => {
+        db.run("UPDATE bookings SET checked_in_at = '2026-07-10T09:05:00Z' WHERE id = 'bk_4'");
+        expect(run("WRAP_UP_VISIT_SQL", ["bk_4"])).toEqual([
+            {
+                id: "bk_4",
+                staff_id: "st_owner",
+                checked_in_at: "2026-07-10T09:05:00Z",
+                status: "confirmed",
+            },
+        ]);
+        db.run("UPDATE bookings SET deleted_at = '2026-07-10T10:00:00Z' WHERE id = 'bk_4'");
+        expect(run("WRAP_UP_VISIT_SQL", ["bk_4"])).toEqual([]);
     });
 });
 

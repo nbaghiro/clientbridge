@@ -227,6 +227,8 @@ const STEP = { timeout: 60_000 };
 
 /** Signs in to Klarna's sandbox as the approved Canadian shopper and pays, until it hands back. */
 async function authorizeKlarna(popup: Page, info: TestInfo, back: () => Promise<unknown>) {
+    const plans = popup.getByRole("dialog", { name: /^Choose how to pay/ });
+    const consent = popup.getByRole("checkbox", { name: /I consent to Klarna/, checked: false });
     try {
         const phone = popup.getByRole("textbox", { name: "Phone number", exact: true });
         await phone.fill(KLARNA_SHOPPER.phone, { timeout: 60_000 });
@@ -235,22 +237,24 @@ async function authorizeKlarna(popup: Page, info: TestInfo, back: () => Promise<
             .getByRole("textbox", { name: "Enter code", exact: true })
             .pressSequentially(KLARNA_SHOPPER.code, { timeout: 60_000 });
         const confirm = popup.getByRole("heading", { name: "Confirm and pay", exact: true });
-        const plans = popup.getByRole("dialog", { name: /^Choose how to pay/ });
-        await expect(confirm.or(plans)).toBeVisible({ timeout: 60_000 });
-        // Klarna sometimes asks for a plan first; paying in full needs no credit check
-        if (await plans.isVisible()) {
+        // Klarna may show plans before or over its confirm page; paying in full skips credit checks
+        await popup.addLocatorHandler(plans, async () => {
             // the option's radio is a hidden input, so click the visible card by its title
             await plans.getByText("Pay in full", { exact: true }).first().click(STEP);
-            await plans.getByRole("button", { name: "Continue", exact: true }).click(STEP);
-        }
+            await plans.getByRole("button", { name: /^Continue/ }).click(STEP);
+        });
+        await popup.addLocatorHandler(consent, async () => {
+            await consent.check(STEP);
+        });
         await expect(confirm).toBeVisible({ timeout: 60_000 });
-        const consent = popup.getByRole("checkbox", { name: /I consent to Klarna/ });
-        if (await consent.isVisible()) await consent.check(STEP);
         await popup.getByRole("button", { name: /^Pay with/ }).click(STEP);
         await back();
     } catch (error) {
         await klarnaSnapshot(popup, info, "klarna-stuck");
         throw error;
+    } finally {
+        await popup.removeLocatorHandler(plans);
+        await popup.removeLocatorHandler(consent);
     }
 }
 

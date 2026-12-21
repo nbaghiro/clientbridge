@@ -136,8 +136,8 @@ async def test_message_goes_to_everyone_booked(
     res = await as_owner.post(f"/v1/classes/{sid}/message", json={"body": "Bring a toy"})
     assert res.status_code == 200, res.text
     assert res.json()["sent"] == 2
-    rows = await db.execute(select(Message.id).where(Message.body == "Bring a toy"))
-    assert len(rows.scalars().all()) == 2
+    rows = await db.execute(select(Message.slot_id).where(Message.body == "Bring a toy"))
+    assert rows.scalars().all() == [sid, sid]
 
 
 async def test_message_skips_and_does_not_count_a_client_who_replied_stop(

@@ -12,9 +12,10 @@ SHARDS = 3
 # what the browser lane depends on: payments services, its screens and the helpers it shares
 BROWSER_PATHS = re.compile(
     r"^backend/src/clientbridge/(integrations/stripe|services/(payments|ledger|billing|orders"
-    r"|entitlements|earnings|public|public_orders|remittances|plans|business|bookings|programs))"
+    r"|entitlements|earnings|public|public_orders|remittances|plans|business|bookings|programs"
+    r"|proposals|playbooks|assistant))"
     r"\.py$"
-    r"|^backend/(e2e/(stripe|merchant)|tests/sandbox/|scripts/stripe_qa)"
+    r"|^backend/(e2e/(stripe|merchant|model)|tests/sandbox/|scripts/stripe_qa)"
     r"|^frontend/(packages/(app-core/src|ui/src/web)|apps/(web/src|connect/src|web/e2e/support"
     r"|connect/e2e))/"
     r"|^\.github/workflows/e2e(-stripe)?\.yml$"

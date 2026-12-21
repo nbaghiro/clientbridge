@@ -1,24 +1,34 @@
-"""Lost disputes unwind only what a sale still carries, and disputed payments can't be refunded."""
+"""Disputes: lost ones unwind only what a sale carries, and evidence goes to the bank once."""
 
 import json
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 
 import httpx
-from sqlalchemy import select, update
+import pytest
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clientbridge.core import clock
 from clientbridge.core.ids import new_id
+from clientbridge.models.assistant import Proposal
 from clientbridge.models.billing import Invoice
 from clientbridge.models.business import Business
 from clientbridge.models.catalog import GiftCard, Package
-from clientbridge.models.payments import Payment
-from clientbridge.models.platform import Device
+from clientbridge.models.clients import Client
+from clientbridge.models.payments import DisputeStatus, Payment
+from clientbridge.models.platform import Audit, Device
 from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.services import ledger
 from clientbridge.services.tax import TaxResult
-from tests.conftest import BIZ, FakeEmailSender, FakePaymentGateway, FakePushSender, FakeSmsSender
+from tests.conftest import (
+    BIZ,
+    Factory,
+    FakeEmailSender,
+    FakePaymentGateway,
+    FakePushSender,
+    FakeSmsSender,
+)
 from tests.helpers import STRIPE as GOOD
 from tests.helpers import (
     booking_off_the_ledger,
@@ -786,3 +796,209 @@ async def test_a_disputed_package_is_on_hold_for_use_and_cover_until_the_dispute
     covered = await as_owner.post(cover, json=visit, headers=retry_key())
     assert covered.status_code == 200, covered.text
     assert covered.json()["sessions_used"] == 1
+
+
+EVIDENCE = {"body": "The client booked and attended a 60-minute massage on the date charged."}
+
+
+async def _open_case(
+    db: AsyncSession,
+    status: DisputeStatus | None = "needs_response",
+    due_in: timedelta | None = timedelta(days=5),
+) -> Payment:
+    """A card payment whose dispute (or, with no status, inquiry) waits on the business."""
+    await enable_payments(db)
+    payment = await _purchase(db, 4500)
+    payment.dispute_status = status
+    payment.dispute_respond_by = None if due_in is None else clock.now() + due_in
+    await db.flush()
+    return payment
+
+
+async def _evidence_audits(db: AsyncSession, payment_id: str) -> int:
+    count = await db.scalar(
+        select(func.count())
+        .select_from(Audit)
+        .where(Audit.entity_id == payment_id, Audit.action == "payment.dispute_evidence")
+    )
+    return count or 0
+
+
+async def test_evidence_goes_to_the_bank_once_and_the_case_waits_on_the_bank(
+    as_owner: httpx.AsyncClient,
+    api: httpx.AsyncClient,
+    db: AsyncSession,
+    gateway: FakePaymentGateway,
+) -> None:
+    payment = await _open_case(db)
+    headers = retry_key()
+    first = await as_owner.post(
+        f"/v1/payments/{payment.id}/dispute-evidence", json=EVIDENCE, headers=headers
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["dispute_status"] == "under_review"
+    again = await as_owner.post(
+        f"/v1/payments/{payment.id}/dispute-evidence", json=EVIDENCE, headers=headers
+    )
+    assert again.json() == first.json()
+    [(intent, evidence)] = gateway.evidence.values()
+    assert intent == payment.provider_ref
+    assert evidence.summary == EVIDENCE["body"]
+    assert evidence.customer_name == await db.scalar(
+        select(Client.name).where(Client.id == payment.client_id)
+    )
+    assert await _evidence_audits(db, payment.id) == 1
+    answered = _dispute("evt_evidence_review", await _intent(db, payment.id), "under_review", 4500)
+    assert (await api.post("/webhooks/stripe", content=answered, headers=GOOD)).status_code == 200
+    await db.refresh(payment)
+    assert payment.dispute_status == "under_review"
+
+
+async def test_a_second_submission_is_refused_once_the_bank_has_the_evidence(
+    as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
+    payment = await _open_case(db)
+    url = f"/v1/payments/{payment.id}/dispute-evidence"
+    assert (await as_owner.post(url, json=EVIDENCE, headers=retry_key())).status_code == 200
+    res = await as_owner.post(url, json=EVIDENCE, headers=retry_key())
+    assert res.status_code == 409, res.text
+    assert res.json()["error"] == "dispute_closed"
+    assert len(gateway.evidence) == 1
+
+
+async def test_answering_an_inquiry_stops_it_asking_for_a_reply(
+    as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
+    payment = await _open_case(db, status=None)
+    res = await as_owner.post(
+        f"/v1/payments/{payment.id}/dispute-evidence", json=EVIDENCE, headers=retry_key()
+    )
+    assert res.status_code == 200, res.text
+    assert (res.json()["dispute_status"], res.json()["dispute_respond_by"]) == (None, None)
+    assert len(gateway.evidence) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "due_in", "code"),
+    [
+        ("won", timedelta(days=5), "dispute_closed"),
+        ("lost", timedelta(days=5), "dispute_closed"),
+        ("under_review", timedelta(days=5), "dispute_closed"),
+        (None, None, "dispute_closed"),
+        ("needs_response", -timedelta(minutes=1), "dispute_past_due"),
+    ],
+)
+async def test_evidence_is_refused_for_a_closed_answered_or_overdue_case(
+    as_owner: httpx.AsyncClient,
+    db: AsyncSession,
+    gateway: FakePaymentGateway,
+    status: DisputeStatus | None,
+    due_in: timedelta | None,
+    code: str,
+) -> None:
+    payment_id = (await _open_case(db, status=status, due_in=due_in)).id
+    res = await as_owner.post(
+        f"/v1/payments/{payment_id}/dispute-evidence", json=EVIDENCE, headers=retry_key()
+    )
+    assert res.status_code == 409, res.text
+    assert res.json()["error"] == code
+    assert gateway.evidence == {}
+    assert await _evidence_audits(db, payment_id) == 0
+
+
+async def test_a_dispute_stripe_already_closed_is_refused_and_left_as_it_was(
+    as_owner: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
+    payment = await _open_case(db)
+    assert payment.provider_ref is not None
+    gateway.closed_disputes.add(payment.provider_ref)
+    payment_id = payment.id
+    res = await as_owner.post(
+        f"/v1/payments/{payment_id}/dispute-evidence", json=EVIDENCE, headers=retry_key()
+    )
+    assert res.status_code == 409, res.text
+    assert res.json()["error"] == "dispute_closed"
+    status = await db.scalar(select(Payment.dispute_status).where(Payment.id == payment_id))
+    assert status == "needs_response"
+    assert await _evidence_audits(db, payment_id) == 0
+
+
+async def test_only_an_owner_or_admin_submits_evidence(
+    as_staff: httpx.AsyncClient, db: AsyncSession, gateway: FakePaymentGateway
+) -> None:
+    payment = await _open_case(db)
+    res = await as_staff.post(
+        f"/v1/payments/{payment.id}/dispute-evidence", json=EVIDENCE, headers=retry_key()
+    )
+    assert res.status_code == 403, res.text
+    assert gateway.evidence == {}
+
+
+async def test_evidence_needs_a_session_a_key_and_some_text(
+    as_owner: httpx.AsyncClient, unauth: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    payment = await _open_case(db)
+    url = f"/v1/payments/{payment.id}/dispute-evidence"
+    assert (await as_owner.post(url, json=EVIDENCE)).status_code == 422
+    blank = await as_owner.post(url, json={"body": "   "}, headers=retry_key())
+    assert blank.status_code == 422
+    too_long = await as_owner.post(url, json={"body": "x" * 20001}, headers=retry_key())
+    assert too_long.status_code == 422
+    as_owner.headers.pop("X-Session-Token")
+    assert (await unauth.post(url, json=EVIDENCE, headers=retry_key())).status_code == 401
+
+
+async def test_another_business_dispute_is_not_found(
+    as_owner: httpx.AsyncClient, db: AsyncSession, factory: Factory, gateway: FakePaymentGateway
+) -> None:
+    payment = await _open_case(db)
+    elsewhere = await factory.business(name="Elsewhere")
+    await db.execute(
+        update(Payment).where(Payment.id == payment.id).values(business_id=elsewhere.id)
+    )
+    res = await as_owner.post(
+        f"/v1/payments/{payment.id}/dispute-evidence", json=EVIDENCE, headers=retry_key()
+    )
+    assert res.status_code == 404, res.text
+    assert gateway.evidence == {}
+
+
+async def test_submitting_evidence_expires_the_playbook_draft_but_not_the_one_it_runs(
+    as_owner: httpx.AsyncClient, db: AsyncSession
+) -> None:
+    payment = await _open_case(db)
+
+    async def drafted() -> str:
+        proposal = Proposal(
+            id=new_id("proposal"),
+            business_id=BIZ,
+            subject_type="payment",
+            subject_id=payment.id,
+            status="open",
+            steps=[{"route": f"POST /v1/payments/{payment.id}/dispute-evidence", "body": EVIDENCE}],
+        )
+        db.add(proposal)
+        await db.flush()
+        return proposal.id
+
+    async def kept(proposal_id: str) -> bool:
+        found = await db.scalar(select(Proposal.id).where(Proposal.id == proposal_id))
+        return found is not None
+
+    running = await drafted()
+    res = await as_owner.post(
+        f"/v1/payments/{payment.id}/dispute-evidence",
+        json=EVIDENCE,
+        headers={"Idempotency-Key": f"{running}:0"},
+    )
+    assert res.status_code == 200, res.text
+    assert await kept(running)
+    await db.delete(await db.get(Proposal, running))
+    payment.dispute_status = "needs_response"
+    await db.flush()
+    by_hand = await drafted()
+    res = await as_owner.post(
+        f"/v1/payments/{payment.id}/dispute-evidence", json=EVIDENCE, headers=retry_key()
+    )
+    assert res.status_code == 200, res.text
+    assert not await kept(by_hand)

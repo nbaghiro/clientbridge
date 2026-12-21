@@ -300,6 +300,7 @@ export type ShellTarget =
     | "clients"
     | "client"
     | "inbox"
+    | "agreement"
     | "message"
     | "reviews"
     | "stock"

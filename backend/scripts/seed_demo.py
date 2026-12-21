@@ -871,6 +871,8 @@ APPTS = [
 ]
 
 INV_SEQ = [1000]
+# Casey Park's unpaid groom, numbered right after APPTS so the second follow-up never moves
+OWING_VISIT = ("cl_regular_75", "sj_regular_75", "it_groom_sm", "st_owner", -31, 11)
 
 
 def seed_appointments() -> None:
@@ -917,6 +919,42 @@ def seed_appointments() -> None:
             _invoice_for(i, client, bk, item_id, price, dur, tax, member, d)
 
 
+def seed_owing_visit() -> None:
+    client, pet, item_id, member, d, h = OWING_VISIT
+    item = next(x for x in ITEMS if x[0] == item_id)
+    price, dur, tax = item[3], item[4] or 60, item[6]
+    start = at(d, h)
+    rows.append(
+        Slot(
+            id="ses_owing",
+            business_id=BIZ,
+            item_id=item_id,
+            staff_id=member,
+            starts_at=start,
+            ends_at=start + timedelta(minutes=dur),
+            capacity=1,
+            status="completed",
+        )
+    )
+    rows.append(
+        Booking(
+            id="bk_owing",
+            business_id=BIZ,
+            slot_id="ses_owing",
+            starts_at=start,
+            staff_id=member,
+            client_id=client,
+            subject_id=pet,
+            status="completed",
+            source="manual",
+            price_cents=price,
+            confirmed_at=at(d - 1, 12),
+            completed_at=start + timedelta(minutes=dur),
+        )
+    )
+    _invoice_for(0, client, "bk_owing", item_id, price, dur, tax, member, d, True, owing=True)
+
+
 def _invoice_for(
     i: int,
     client: str,
@@ -928,6 +966,7 @@ def _invoice_for(
     member: str,
     d: float,
     settled: bool = False,
+    owing: bool = False,
 ) -> None:
     INV_SEQ[0] += 1
     num = INV_SEQ[0]
@@ -938,6 +977,8 @@ def _invoice_for(
     paid = settled or i % 5 != 4
     partial = not settled and i % 5 == 2
     amount_paid = total if paid and not partial else (round(total * 0.25) if partial else 0)
+    if owing:
+        amount_paid = 0
     rows.append(
         Invoice(
             id=inv,
@@ -1967,7 +2008,7 @@ def seed_calendar_filler() -> None:
                     )
                 )
                 if done:
-                    _invoice_for(n, client, bk, item_id, price, dur, tax, member, d, settled=True)
+                    _invoice_for(n, client, bk, item_id, price, dur, tax, member, d, True)
 
 
 SERIES_VISITS = 8
@@ -2159,6 +2200,14 @@ def seed_dispute() -> None:
     payment.dispute_respond_by = at(6, 17)
 
 
+def check_in_disputed_visit(ctx: DemoContext) -> None:
+    """The chargeback's visit gets its check-in once the calendar has placed it."""
+    payment = ctx.get(Payment, DISPUTED)
+    assert payment.booking_id is not None
+    visit = ctx.get(Booking, payment.booking_id)
+    visit.checked_in_at = visit.starts_at + timedelta(minutes=3)
+
+
 def build_birchbark(as_of: datetime | None = None) -> DemoContext:
     global now, rows
     if as_of is not None:
@@ -2176,6 +2225,7 @@ def build_birchbark(as_of: datetime | None = None) -> DemoContext:
     seed_lapsed_entitlements()
     seed_payment_methods()
     seed_appointments()
+    seed_owing_visit()
     seed_estimates()
     seed_platform(owner)
     seed_coverage()
@@ -2193,6 +2243,7 @@ def build_birchbark(as_of: datetime | None = None) -> DemoContext:
     add_finance_scenarios(ctx)
     build_calendar(ctx)
     finish_schedule(ctx)
+    check_in_disputed_visit(ctx)
     add_visit_day(ctx)
     prepare_finance(ctx)
     build_identity(ctx)

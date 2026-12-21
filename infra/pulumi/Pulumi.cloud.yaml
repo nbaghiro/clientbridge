@@ -20,6 +20,8 @@ config:
   # the billing account bills in CAD, and a budget must use the account's currency
   clientbridge:budgetAmount: "200"
   clientbridge:budgetCurrency: CAD
+  # Vertex AI alone, which the project budget also counts: five pilot businesses at the US$20 limit
+  clientbridge:assistantBudgetAmount: "150"
   # records each environment's Resend domain (and Workspace's DKIM) issue, by name under its base
   # domain; the apex MX, SPF and DMARC are in cloud/dns.py. Production's are the ones published
   # today; staging's come from Resend once staging.clientbridge.ca is added there.

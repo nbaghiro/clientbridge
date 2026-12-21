@@ -1,0 +1,110 @@
+appId: ${APP_ID}
+name: NATIVE-AI-08 Offline, the review sheet's Approve is disabled with its message and the chat says it needs a connection; back online, approving sends the reply once
+tags:
+    - lane
+onFlowComplete:
+    - runScript:
+          file: helpers/control.js
+          env:
+              ACTION: online
+    - runFlow: helpers/restore-owner.yaml
+---
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: create
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: texting-number
+          PAYLOAD: ${output.ai.business}
+- runScript:
+      file: helpers/assistant-business.js
+      env:
+          ACTION: client
+          NAME: "Kalani Brightwater"
+          KEY: client
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: text-in
+          PAYLOAD: ${"--to " + output.ai.business + " " + output.client.phone + " Can I pay at my next visit?"}
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          PREPARE: "1"
+          UNTIL: "output.state.proposals.filter(p => p.status === 'open' && p.client_id === output.client.id).length === 1"
+- evalScript: ${output.reply = output.state.proposals.filter(p => p.client_id === output.client.id)[0]}
+- evalScript: ${output.text = output.draft(output.reply)}
+
+- runFlow:
+      file: helpers/sign-in-as.yaml
+      env:
+          EMAIL: ${output.ai.owner.email}
+          PASSWORD: ${output.ai.owner.password}
+          NAME: "Quill"
+- scrollUntilVisible:
+      element: ".*Reply prepared for Kalani Brightwater.*"
+      direction: DOWN
+      timeout: 60000
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: offline
+
+# the chat asked from Search says it needs a connection
+- tapOn: "Search"
+- inputText: "What should I prepare for tomorrow?"
+- extendedWaitUntil:
+      visible: ".*Ask the assistant.*"
+      timeout: 30000
+- tapOn: ".*Ask the assistant.*"
+- extendedWaitUntil:
+      visible: "The chat needs a connection\\. Try again when you.re back online\\."
+      timeout: 60000
+- assertNotVisible: "Here is my answer to: .*"
+- takeScreenshot: offline-chat
+- tapOn: "Close"
+- tapOn: "Cancel"
+
+# the review sheet keeps Approve off with its reason
+- scrollUntilVisible:
+      element: ".*Reply prepared for Kalani Brightwater.*"
+      direction: DOWN
+- tapOn: ".*Reply prepared for Kalani Brightwater.*"
+- extendedWaitUntil:
+      visible: "Approving needs a connection\\. You can approve this once you.re back online\\."
+      timeout: 60000
+- assertVisible:
+      text: "Approve"
+      enabled: false
+- takeScreenshot: offline-review
+- runScript:
+      file: helpers/control.js
+      env:
+          ACTION: online
+- extendedWaitUntil:
+      notVisible: "Approving needs a connection\\..*"
+      timeout: 90000
+- assertVisible:
+      text: "Approve"
+      enabled: true
+- tapOn: "Approve"
+- extendedWaitUntil:
+      notVisible: "Prepared by the assistant"
+      timeout: 60000
+- extendedWaitUntil:
+      notVisible: ".*Reply prepared for Kalani Brightwater.*"
+      timeout: 60000
+
+- runScript:
+      file: helpers/assistant-state.js
+      env:
+          UNTIL: "output.state.proposals.filter(p => p.id === output.reply.id && p.status === 'approved').length === 1"
+- assertTrue: ${output.state.messages.filter(m => m.client_id === output.client.id && m.direction === "out" && m.body === output.text).length === 1}
+- runScript:
+      file: helpers/texts.js
+      env:
+          PHONE: ${"1" + output.client.phone}
+          WORDS: ${output.words(output.text)}
+- assertTrue: ${output.texts === 1}

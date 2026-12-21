@@ -33,7 +33,7 @@ def create(ctx: settings.Context, after: list[pulumi.Resource]) -> k8s.batch.v1.
         name=NAME,
         image=ctx.backend_image,
         command=settings.with_secrets(COMMAND, settings.MIGRATE_SECRETS),
-        env=settings.backend_env(ctx.env, ctx.bucket),
+        env=settings.backend_env(ctx),
         volume_mounts=[settings.SECRETS_MOUNT],
         resources=settings.resources(workload.size),
         security_context=settings.security("backend"),

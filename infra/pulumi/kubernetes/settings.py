@@ -10,6 +10,7 @@ import pulumi_kubernetes as k8s
 import yaml
 from clientbridge.core import deployment as derived
 
+from cloud.assistant import LOCATION as ASSISTANT_LOCATION
 from cloud.database import AUTH_MAX_CONNS, MAJOR_VERSION
 from environments import (
     API_PORT,
@@ -228,8 +229,33 @@ def platform_admins() -> str:
     return ",".join(str(value) for value in listed)
 
 
-def backend_env(env: Environment, bucket: pulumi.Input[str]) -> list[k8s.core.v1.EnvVarArgs]:
+ASSISTANT_PROVIDER = "gemini"
+
+
+def assistant_pilot() -> str:
+    """The business IDs the stack offers the assistant to, joined as the API reads them."""
+    listed = pulumi.Config().get_object("assistantPilotBusinesses") or []
+    if not isinstance(listed, list) or not all(isinstance(value, str) for value in listed):
+        raise ValueError("clientbridge:assistantPilotBusinesses must list business IDs")
+    return ",".join(str(value) for value in listed)
+
+
+def assistant_env(env: Environment) -> dict[str, str]:
+    # without a provider the backend reports the assistant unavailable and calls no model
+    if not env.assistant:
+        return {}
+    pilot = assistant_pilot()
+    # an empty list offers it to every business, which production waits for until the pilot ends
+    if env.name == "prod" and not pilot:
+        raise ValueError(
+            "production offers the assistant only to clientbridge:assistantPilotBusinesses"
+        )
+    return {"ASSISTANT_PROVIDER": ASSISTANT_PROVIDER, "ASSISTANT_PILOT_BUSINESSES": pilot}
+
+
+def backend_env(ctx: "Context") -> list[k8s.core.v1.EnvVarArgs]:
     """The API, worker and migrate settings; every public URL derives from BASE_DOMAIN."""
+    env = ctx.env
     return [
         *_plain(
             {
@@ -254,9 +280,12 @@ def backend_env(env: Environment, bucket: pulumi.Input[str]) -> list[k8s.core.v1
                 "EMAIL_FROM": f"Clientbridge <no-reply@{env.base_domain}>",
                 "CONTACT_TO": "hello@clientbridge.ca",
                 "PLATFORM_ADMIN_IDENTITY_IDS": platform_admins(),
+                "ASSISTANT_LOCATION": ASSISTANT_LOCATION,
+                **assistant_env(env),
             }
         ),
-        k8s.core.v1.EnvVarArgs(name="S3_BUCKET", value=bucket),
+        k8s.core.v1.EnvVarArgs(name="S3_BUCKET", value=ctx.bucket),
+        k8s.core.v1.EnvVarArgs(name="ASSISTANT_PROJECT", value=ctx.project),
     ]
 
 
@@ -433,6 +462,11 @@ class Context:
     stripe_publishable_key: str
     app_links: AppLinks
     allow_schema_ahead: bool
+
+    @property
+    def project(self) -> pulumi.Output[str]:
+        """The Google Cloud project, the first part of project:region:instance."""
+        return self.connection_name.apply(lambda name: name.split(":", 1)[0])
 
     @property
     def backend_image(self) -> pulumi.Output[str]:

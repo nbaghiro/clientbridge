@@ -231,8 +231,8 @@ export interface LegalPage {
     };
 }
 
-const PRIVACY_UPDATED = new Date("2026-10-27T12:00:00-04:00");
-const TERMS_UPDATED = new Date("2026-10-14T12:00:00-04:00");
+const PRIVACY_UPDATED = new Date("2026-12-13T12:00:00-05:00");
+const TERMS_UPDATED = new Date("2026-12-13T12:00:00-05:00");
 
 const legalSections = (
     sections: readonly { title: string; body: readonly string[]; items?: readonly string[] }[],

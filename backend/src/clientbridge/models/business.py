@@ -77,6 +77,10 @@ class Business(PKMixin, TimestampMixin, Base):
     review_requests_enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="true", nullable=False
     )
+    # off until the owner agrees to what the assistant sends to the model provider
+    assistant_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     brand: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict, nullable=False)
     billing_email: Mapped[str | None] = mapped_column(String)
     sms_number: Mapped[str | None] = mapped_column(String, unique=True)

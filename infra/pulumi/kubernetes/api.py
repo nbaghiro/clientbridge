@@ -17,7 +17,7 @@ def create(ctx: settings.Context, migrate: Sequence[pulumi.Resource]) -> k8s.app
         name=NAME,
         image=ctx.backend_image,
         command=settings.with_secrets(settings.API_COMMAND, settings.BACKEND_SECRETS),
-        env=settings.backend_env(ctx.env, ctx.bucket),
+        env=settings.backend_env(ctx),
         ports=[k8s.core.v1.ContainerPortArgs(name="http", container_port=API_PORT)],
         volume_mounts=[settings.SECRETS_MOUNT],
         resources=settings.resources(workload.size),

@@ -6,18 +6,26 @@ from clientbridge.core.deps import (
     DbSession,
     FreshIdentity,
     GatewayDep,
+    JobsDep,
 )
 from clientbridge.schemas.business import BusinessOut, BusinessSettingsUpdate, OnboardBody
 from clientbridge.services.business import BusinessService, OnboardingService
+from clientbridge.services.playbooks import start_playbooks
 
 business_router = APIRouter(prefix="/business", tags=["business"])
 
 
 @business_router.patch("", response_model=BusinessOut)
 async def update_business(
-    body: BusinessSettingsUpdate, principal: CurrentPrincipal, db: DbSession, gateway: GatewayDep
+    body: BusinessSettingsUpdate,
+    principal: CurrentPrincipal,
+    db: DbSession,
+    gateway: GatewayDep,
+    jobs: JobsDep,
 ) -> BusinessOut:
     business = await BusinessService(db, principal, gateway).update_settings(body)
+    if body.assistant_enabled:
+        await start_playbooks(db, jobs, business.id)
     return BusinessOut.model_validate(business)
 
 

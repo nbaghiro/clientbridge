@@ -1,6 +1,7 @@
 import logging
 import secrets
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import ColumnElement, func, or_, select
@@ -66,6 +67,7 @@ from clientbridge.services.notifications import (
     visit_link,
 )
 from clientbridge.services.payments import close_settled_visit, sync_invoice
+from clientbridge.services.proposals import approving, expire_for
 from clientbridge.services.tax import (
     TaxSettings,
     tax_for_lines,
@@ -80,11 +82,47 @@ _VALID_DAYS = 14
 _OVERDUE_HOUR = 7
 
 
+@dataclass(frozen=True)
+class ListedInvoice:
+    invoice: Invoice
+    client: str
+    status: str
+    balance_cents: int
+
+
 class BillingService:
     def __init__(self, db: AsyncSession, principal: Principal) -> None:
         self.db = db
         self.principal = principal
         self.biz = principal.business_id
+
+    async def find_invoices(
+        self, status: str | None, client_id: str | None, offset: int, limit: int
+    ) -> list[ListedInvoice]:
+        """Invoices, newest first, with their client and the status and balance the ledger gives."""
+        self._assert_admin()
+        state = ledger.invoice_status_expr()
+        stmt = (
+            scoped(Invoice, self.biz)
+            .add_columns(Client.name, state)
+            .join(Client, Client.id == Invoice.client_id)
+        )
+        if status is not None:
+            stmt = stmt.where(state == status)
+        if client_id is not None:
+            stmt = stmt.where(Invoice.client_id == client_id)
+        rows = await self.db.execute(
+            stmt.order_by(Invoice.created_at.desc(), Invoice.id.desc()).offset(offset).limit(limit)
+        )
+        return [
+            ListedInvoice(
+                invoice=invoice,
+                client=client,
+                status=derived,
+                balance_cents=await ledger.invoice_balance(self.db, invoice),
+            )
+            for invoice, client, derived in rows.tuples().all()
+        ]
 
     async def create_invoice(self, data: InvoiceCreate, idempotency_key: str | None) -> InvoiceOut:
         self._assert_admin()
@@ -195,6 +233,10 @@ class BillingService:
             raise Conflict("this invoice has nothing left to pay")
 
         async def run(cmd: Command) -> InvoiceOut:
+            # a reminder sent by hand ends the follow-up that would send it again
+            await expire_for(
+                self.db, self.biz, "invoice", invoice.id, keep=approving(idempotency_key)
+            )
             cmd.record("invoice.remind", entity_type="invoice", entity_id=invoice.id)
             key = delivery_key("invoice-reminder", invoice.id, each=True)
             await queued_notifier(self.db, self.biz, key).on_invoice_reminder(self.db, invoice.id)

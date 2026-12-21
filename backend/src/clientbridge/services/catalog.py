@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from sqlalchemy import distinct, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +34,14 @@ class CatalogService:
         assert_role(
             self.principal, "owner", "admin", message="only an owner or admin can edit the catalog"
         )
+
+    async def find(self, query: str | None, offset: int, limit: int) -> Sequence[Item]:
+        """Active items by name; every member reads the catalog."""
+        stmt = scoped(Item, self.principal.business_id).where(Item.active.is_(True))
+        if query:
+            stmt = stmt.where(Item.name.icontains(query, autoescape=True))
+        rows = await self.db.scalars(stmt.order_by(Item.name, Item.id).offset(offset).limit(limit))
+        return rows.all()
 
     async def set_tax_class(
         self, data: TaxClassChange, idempotency_key: str | None

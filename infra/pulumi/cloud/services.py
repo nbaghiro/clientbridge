@@ -5,6 +5,7 @@ import pulumi_gcp as gcp
 
 # serviceusage and cloudresourcemanager are enabled by hand first: Pulumi needs them for the rest
 APIS = (
+    "aiplatform.googleapis.com",
     "androidpublisher.googleapis.com",
     "apikeys.googleapis.com",
     "artifactregistry.googleapis.com",

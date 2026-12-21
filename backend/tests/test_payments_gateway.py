@@ -15,6 +15,7 @@ from clientbridge.core.errors import (
 )
 from clientbridge.integrations import stripe as stripe_module
 from clientbridge.integrations.stripe import (
+    DisputeEvidence,
     PlanItem,
     PlanPriceRef,
     PostalAddress,
@@ -771,6 +772,47 @@ async def test_terminal_charge_attaches_the_business_customer(
     )
 
 
+def _locked() -> stripe.RateLimitError:
+    return stripe.RateLimitError("busy", json_body={"error": {"code": "lock_timeout"}})
+
+
+async def test_a_read_of_an_object_stripe_is_still_writing_is_tried_again(
+    gateway: StripeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stripe_module, "LOCK_RETRY_DELAYS", (0, 0))
+    answers: list[Exception | None] = [_locked(), _locked(), None]
+
+    async def retrieve(identity: str, **params: object) -> stripe.Dispute:
+        failure = answers.pop(0)
+        if failure is not None:
+            raise failure
+        return stripe.Dispute.construct_from({"id": identity, "status": "won"}, "sk_test")
+
+    monkeypatch.setattr(stripe.Dispute, "retrieve_async", retrieve)
+    dispute = await gateway.retrieve("acct_business", "dispute", "du_x")
+    assert dispute["status"] == "won" and answers == []
+
+
+@pytest.mark.parametrize("failure,calls", [(_locked(), 3), (stripe.RateLimitError("slow down"), 1)])
+async def test_a_read_stops_after_its_retries_and_never_retries_a_plain_rate_limit(
+    gateway: StripeGateway,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: stripe.StripeError,
+    calls: int,
+) -> None:
+    monkeypatch.setattr(stripe_module, "LOCK_RETRY_DELAYS", (0, 0))
+    made: list[str] = []
+
+    async def retrieve(identity: str, **params: object) -> stripe.Dispute:
+        made.append(identity)
+        raise failure
+
+    monkeypatch.setattr(stripe.Dispute, "retrieve_async", retrieve)
+    with pytest.raises(stripe.RateLimitError):
+        await gateway.retrieve("acct_business", "dispute", "du_x")
+    assert len(made) == calls
+
+
 @pytest.mark.parametrize(
     "code,param,missing",
     [("resource_missing", "id", True), (None, "id", True), ("parameter_unknown", "foo", False)],
@@ -880,3 +922,74 @@ async def test_account_read_lists_the_banks_and_survives_a_bank_list_stripe_refu
     assert calls == [("acct_x", {"object": "bank_account", "limit": 100})]
     expected = (True, True) if readable else (None, None)
     assert (status.bank_errored, status.foreign_bank) == expected
+
+
+def _disputes(*statuses: str) -> object:
+    async def listed(*args: object, **kwargs: object) -> object:
+        rows = [{"id": f"du_{i}", "status": status} for i, status in enumerate(statuses)]
+        return stripe.ListObject.construct_from({"object": "list", "data": rows}, "sk_test")
+
+    return listed
+
+
+async def test_evidence_is_submitted_on_the_charges_open_dispute(
+    gateway: StripeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[tuple[str, dict[str, object]]] = []
+
+    async def modify(dispute_id: str, **params: object) -> object:
+        sent.append((dispute_id, params))
+        return stripe.Dispute.construct_from({"id": dispute_id}, "sk_test")
+
+    monkeypatch.setattr(stripe.Dispute, "list_async", _disputes("lost", "needs_response"))
+    monkeypatch.setattr(stripe.Dispute, "modify_async", modify)
+    await gateway.submit_dispute_evidence(
+        "acct_x",
+        payment_intent_id="pi_x",
+        evidence=DisputeEvidence("They came to the visit.", "Ada Lovelace"),
+        idempotency_key="k",
+    )
+    assert sent == [
+        (
+            "du_1",
+            {
+                "evidence": {
+                    "uncategorized_text": "They came to the visit.",
+                    "customer_name": "Ada Lovelace",
+                },
+                "submit": True,
+                "stripe_account": "acct_x",
+                "idempotency_key": "k",
+            },
+        )
+    ]
+
+
+async def test_evidence_for_a_charge_with_no_open_dispute_is_a_conflict(
+    gateway: StripeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stripe.Dispute, "list_async", _disputes("won"))
+    with pytest.raises(Conflict) as refused:
+        await gateway.submit_dispute_evidence(
+            "acct_x",
+            payment_intent_id="pi_x",
+            evidence=DisputeEvidence("Summary", None),
+            idempotency_key="k",
+        )
+    assert refused.value.code == "dispute_closed"
+
+
+async def test_evidence_stripe_refuses_is_a_conflict(
+    gateway: StripeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusal = stripe.InvalidRequestError("This dispute is already closed", None)
+    monkeypatch.setattr(stripe.Dispute, "list_async", _disputes("under_review"))
+    monkeypatch.setattr(stripe.Dispute, "modify_async", _raises(refusal))
+    with pytest.raises(Conflict) as refused:
+        await gateway.submit_dispute_evidence(
+            "acct_x",
+            payment_intent_id="pi_x",
+            evidence=DisputeEvidence("Summary", None),
+            idempotency_key="k",
+        )
+    assert refused.value.code == "dispute_closed"

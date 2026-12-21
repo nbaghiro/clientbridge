@@ -20,6 +20,7 @@ from kubernetes import settings
 NAMESPACE = "gateway"
 NAME = "clientbridge"
 SYNC_TIMEOUT_SECONDS = 3600  # PowerSync streams stay open; the default 30 seconds would cut them
+API_TIMEOUT_SECONDS = 90  # an assistant chat turn streams for up to 45 seconds plus its reads
 AUTH_LIMITS = "auth-limits"
 
 
@@ -296,6 +297,17 @@ def routes(env: Environment, provider: k8s.Provider, depends_on: list[pulumi.Res
         spec={
             "default": {"timeoutSec": SYNC_TIMEOUT_SECONDS},
             "targetRef": {"group": "", "kind": "Service", "name": "powersync"},
+        },
+        opts=options,
+    )
+    k8s.apiextensions.CustomResource(
+        f"{env.name}-api-timeout",
+        api_version="networking.gke.io/v1",
+        kind="GCPBackendPolicy",
+        metadata=k8s.meta.v1.ObjectMetaArgs(name="api", namespace=env.namespace),
+        spec={
+            "default": {"timeoutSec": API_TIMEOUT_SECONDS},
+            "targetRef": {"group": "", "kind": "Service", "name": "api"},
         },
         opts=options,
     )
