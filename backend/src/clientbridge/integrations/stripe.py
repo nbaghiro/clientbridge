@@ -46,6 +46,7 @@ from clientbridge.core.errors import (
     NotFound,
     PaymentActionRequired,
     PaymentsNotConfigured,
+    stripe_code,
 )
 from clientbridge.models.catalog import Frequency
 
@@ -100,6 +101,10 @@ PAYMENT_EVENTS = (
     "setup_intent.setup_failed",
     "setup_intent.succeeded",
 )
+
+
+# Stripe asks for a read of an object it is still writing to be tried again shortly
+LOCK_RETRY_DELAYS = (0.5, 1.0, 2.0)
 
 
 def _missing(exc: stripe.InvalidRequestError) -> bool:
@@ -1258,6 +1263,18 @@ class StripeGateway:
 
     @_keyed
     async def retrieve(
+        self, account_id: str | None, resource: StripeResource, identity: str
+    ) -> dict[str, object]:
+        for delay in LOCK_RETRY_DELAYS:
+            try:
+                return await self._retrieve(account_id, resource, identity)
+            except stripe.RateLimitError as exc:
+                if stripe_code(exc) != "lock_timeout":
+                    raise
+            await asyncio.sleep(delay)
+        return await self._retrieve(account_id, resource, identity)
+
+    async def _retrieve(
         self, account_id: str | None, resource: StripeResource, identity: str
     ) -> dict[str, object]:
         match resource:

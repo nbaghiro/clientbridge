@@ -241,7 +241,7 @@ async function authorizeKlarna(popup: Page, info: TestInfo, back: () => Promise<
         await popup.addLocatorHandler(plans, async () => {
             // the option's radio is a hidden input, so click the visible card by its title
             await plans.getByText("Pay in full", { exact: true }).first().click(STEP);
-            await plans.getByRole("button", { name: "Continue", exact: true }).click(STEP);
+            await plans.getByRole("button", { name: /^Continue/ }).click(STEP);
         });
         await popup.addLocatorHandler(consent, async () => {
             await consent.check(STEP);

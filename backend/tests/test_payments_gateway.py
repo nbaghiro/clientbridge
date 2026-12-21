@@ -772,6 +772,47 @@ async def test_terminal_charge_attaches_the_business_customer(
     )
 
 
+def _locked() -> stripe.RateLimitError:
+    return stripe.RateLimitError("busy", json_body={"error": {"code": "lock_timeout"}})
+
+
+async def test_a_read_of_an_object_stripe_is_still_writing_is_tried_again(
+    gateway: StripeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stripe_module, "LOCK_RETRY_DELAYS", (0, 0))
+    answers: list[Exception | None] = [_locked(), _locked(), None]
+
+    async def retrieve(identity: str, **params: object) -> stripe.Dispute:
+        failure = answers.pop(0)
+        if failure is not None:
+            raise failure
+        return stripe.Dispute.construct_from({"id": identity, "status": "won"}, "sk_test")
+
+    monkeypatch.setattr(stripe.Dispute, "retrieve_async", retrieve)
+    dispute = await gateway.retrieve("acct_business", "dispute", "du_x")
+    assert dispute["status"] == "won" and answers == []
+
+
+@pytest.mark.parametrize("failure,calls", [(_locked(), 3), (stripe.RateLimitError("slow down"), 1)])
+async def test_a_read_stops_after_its_retries_and_never_retries_a_plain_rate_limit(
+    gateway: StripeGateway,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: stripe.StripeError,
+    calls: int,
+) -> None:
+    monkeypatch.setattr(stripe_module, "LOCK_RETRY_DELAYS", (0, 0))
+    made: list[str] = []
+
+    async def retrieve(identity: str, **params: object) -> stripe.Dispute:
+        made.append(identity)
+        raise failure
+
+    monkeypatch.setattr(stripe.Dispute, "retrieve_async", retrieve)
+    with pytest.raises(stripe.RateLimitError):
+        await gateway.retrieve("acct_business", "dispute", "du_x")
+    assert len(made) == calls
+
+
 @pytest.mark.parametrize(
     "code,param,missing",
     [("resource_missing", "id", True), (None, "id", True), ("parameter_unknown", "foo", False)],

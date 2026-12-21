@@ -109,12 +109,17 @@ _STRIPE_CODES: Mapping[str, tuple[int, str, str]] = {
 }
 
 
+def stripe_code(exc: stripe.StripeError) -> str | None:
+    """The error's code; the library leaves it off a rate-limit error, so read it from the body."""
+    return exc.code or (exc.error.code if exc.error is not None else None)
+
+
 def _stripe_failure(exc: stripe.StripeError) -> tuple[int, str, str]:
     if isinstance(exc, stripe.IdempotencyError):
         return 409, "idempotency_mismatch", "the retry differs from the original request"
     if isinstance(exc, stripe.CardError):
         return 402, "card_declined", "the card was declined"
-    known = _STRIPE_CODES.get(exc.code or "")
+    known = _STRIPE_CODES.get(stripe_code(exc) or "")
     return known or (502, "payment_provider_error", "the payment provider refused the request")
 
 
@@ -125,7 +130,7 @@ async def stripe_error_handler(_: Request, exc: Exception) -> JSONResponse:
     status_code, code, message = _stripe_failure(exc)
     _stripe_log.warning(
         "stripe error %s (%s) on request %s answered as %s",
-        exc.code,
+        stripe_code(exc),
         type(exc).__name__,
         exc.request_id,
         code,
