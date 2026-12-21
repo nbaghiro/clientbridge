@@ -336,7 +336,11 @@ class Playbook:
         """Unanswered client texts from the last three days, from clients who can be texted back."""
         latest = (
             select(Message.id)
-            .where(Message.thread_id == Thread.id, Message.broadcast_id.is_(None))
+            .where(
+                Message.thread_id == Thread.id,
+                Message.broadcast_id.is_(None),
+                Message.slot_id.is_(None),
+            )
             .order_by(Message.created_at.desc(), Message.id.desc())
             .limit(1)
             .correlate(Thread)
@@ -782,13 +786,14 @@ class Playbook:
         return _lines(await self._messages(thread_id))
 
     async def _messages(self, thread_id: str) -> list[Message]:
-        """The thread's recent texts with the client, oldest first; broadcasts aren't a reply."""
+        """The thread's recent texts with the client, oldest first; group texts aren't a reply."""
         recent = await self.db.scalars(
             scoped(Message, self.biz)
             .where(
                 Message.thread_id == thread_id,
                 Message.body.is_not(None),
                 Message.broadcast_id.is_(None),
+                Message.slot_id.is_(None),
             )
             .order_by(Message.created_at.desc(), Message.id.desc())
             .limit(HISTORY)

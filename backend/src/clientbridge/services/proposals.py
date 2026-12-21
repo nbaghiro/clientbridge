@@ -659,7 +659,7 @@ class ProposalService:
         if proposal.conversation_id is not None or subject_id is None:
             return False
         if proposal.subject_type == "thread":
-            # a broadcast reaches every thread but answers none of them
+            # a broadcast or class text reaches many threads but answers none of them
             newer = await self.db.scalar(
                 scoped(Message, self.biz)
                 .with_only_columns(Message.id)
@@ -667,6 +667,7 @@ class ProposalService:
                     Message.thread_id == subject_id,
                     Message.created_at > made,
                     Message.broadcast_id.is_(None),
+                    Message.slot_id.is_(None),
                 )
                 .limit(1)
             )

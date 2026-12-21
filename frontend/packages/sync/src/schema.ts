@@ -896,6 +896,7 @@ const messages = new Table(
         body: column.text,
         status: column.text,
         broadcast_id: column.text,
+        slot_id: column.text,
         business_id: column.text,
         created_at: column.text,
         updated_at: column.text,

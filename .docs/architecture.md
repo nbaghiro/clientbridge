@@ -370,7 +370,7 @@ belongs to; `ref` + `leg` unique = idempotency; the account's owner is copied on
 
 **messaging (4)** — `threads` (unique per business+client; the last message time and the unread
 count, inbound messages not yet `read`, are read from `messages`), `messages` (direction in/out,
-`broadcast_id`, `attachments`), `broadcasts` (audience JSONB + `scheduled_at`), and server-only `deliveries` (immutable typed payload, stable key, current transport state and fenced worker claim).
+`broadcast_id`, `slot_id` for a class message, `attachments`; neither a broadcast nor a class message counts as a reply), `broadcasts` (audience JSONB + `scheduled_at`), and server-only `deliveries` (immutable typed payload, stable key, current transport state and fenced worker claim).
 
 **documents (6)** — `forms`, `fields` (`input` is one of 16 field types), `responses` (public-link token,
 `answers`, immutable issued `definition`, and optional submitted `signature` JSONB; every response is

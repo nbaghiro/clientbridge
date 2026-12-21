@@ -3007,6 +3007,7 @@ class ClassService:
                     sent_by=self.principal.user_id,
                     body=data.body,
                     status="queued",
+                    slot_id=slot.id,
                 )
                 self.db.add(note)
                 await self.db.flush()

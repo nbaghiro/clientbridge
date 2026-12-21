@@ -4060,6 +4060,33 @@ describe("assistant queries", () => {
         ]);
     });
 
+    it("dates a reply's thread by its texts with the client, never by a class message", () => {
+        scoped("proposals", [
+            {
+                id: "prp_reply",
+                subject_type: "thread",
+                subject_id: "th_1",
+                status: "open",
+                steps: STEPS,
+                created_at: "2026-06-26T11:00:00Z",
+            },
+        ]);
+        scoped("messages", [
+            {
+                id: "m_class",
+                thread_id: "th_1",
+                direction: "out",
+                body: "Bring a mat",
+                status: "sent",
+                slot_id: "sl_1",
+                created_at: "2026-06-26T12:00:00Z",
+            },
+        ]);
+        expect(pick(run("PROPOSALS_SQL", [NOW_ISO]), "id", "last_message_at")).toEqual([
+            { id: "prp_reply", last_message_at: "2026-06-26T11:00:00Z" },
+        ]);
+    });
+
     it("marks a proposal whose subject is gone", () => {
         scoped("proposals", [
             {

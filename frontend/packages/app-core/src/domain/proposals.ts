@@ -60,7 +60,8 @@ SELECT p.id, p.subject_type, p.subject_id, p.status, p.steps, p.snoozed_until, p
             WHEN 'booking' THEN b.updated_at WHEN 'client' THEN sc.updated_at END
            AS subject_updated_at,
        (SELECT MAX(m.created_at) FROM messages m
-        WHERE m.thread_id = t.id AND m.broadcast_id IS NULL) AS last_message_at,
+        WHERE m.thread_id = t.id AND m.broadcast_id IS NULL AND m.slot_id IS NULL)
+           AS last_message_at,
        (SELECT m.created_at FROM messages m WHERE m.thread_id = t.id AND m.direction = 'in'
         ORDER BY m.created_at DESC LIMIT 1) AS last_inbound_at,
        (SELECT m.body FROM messages m WHERE m.thread_id = t.id AND m.direction = 'in'

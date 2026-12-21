@@ -102,7 +102,7 @@ streams:
     with:
       member: SELECT business_id FROM staff WHERE user_id = auth.user_id() AND status = 'active'
     queries:
-      - SELECT thread_id, direction, sent_by, body, status, broadcast_id, id, business_id, created_at, updated_at FROM messages WHERE business_id IN member AND substring(created_at, 1, 7) IN subscription.parameter('months')
+      - SELECT thread_id, direction, sent_by, body, status, broadcast_id, slot_id, id, business_id, created_at, updated_at FROM messages WHERE business_id IN member AND substring(created_at, 1, 7) IN subscription.parameter('months')
 
   history_self:
     with:

@@ -35,7 +35,7 @@ from clientbridge.models.documents import Contract, Signature
 from clientbridge.models.messaging import Broadcast, Message, Thread
 from clientbridge.models.payments import Payment
 from clientbridge.models.platform import Audit
-from clientbridge.models.scheduling import Booking
+from clientbridge.models.scheduling import Booking, Slot
 from clientbridge.services import ledger, playbooks
 from clientbridge.services.playbooks import (
     MOST_DRAFTS,
@@ -1233,6 +1233,40 @@ async def test_a_broadcast_neither_answers_a_client_nor_outdates_their_reply(
     client = await new_client(db)
     thread = await inbound(db, client, "Can I move Tuesday?", at=clock.now() - timedelta(hours=1))
     await holiday_hours(thread, clock.now())
+    assert await prepare(subject_id=thread) == 1
+
+
+async def test_a_class_message_neither_answers_a_client_nor_outdates_their_reply(
+    db: AsyncSession, as_owner: httpx.AsyncClient, prepare: Prepare
+) -> None:
+    slot = await db.scalar(select(Slot.id).where(Slot.business_id == BIZ).limit(1))
+    assert slot is not None
+
+    async def bring_a_mat(thread: str, at: datetime) -> None:
+        db.add(
+            Message(
+                id=new_id("message"),
+                business_id=BIZ,
+                thread_id=thread,
+                direction="out",
+                body="Bring a mat tonight.",
+                status="sent",
+                slot_id=slot,
+                created_at=at,
+            )
+        )
+        await db.flush()
+
+    await prepare(subject_id="th_sophie")
+    draft = (await open_proposals(db))["th_sophie"]
+    await bring_a_mat("th_sophie", draft.created_at + timedelta(minutes=5))
+    assert (await as_owner.get(f"/v1/proposals/{draft.id}")).json()["stale"] is False
+    assert await prepare(subject_id="th_sophie") == 0
+    assert (await open_proposals(db))["th_sophie"].id == draft.id
+
+    client = await new_client(db)
+    thread = await inbound(db, client, "Can I move Tuesday?", at=clock.now() - timedelta(hours=1))
+    await bring_a_mat(thread, clock.now())
     assert await prepare(subject_id=thread) == 1
 
 

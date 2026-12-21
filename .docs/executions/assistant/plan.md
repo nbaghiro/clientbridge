@@ -203,6 +203,19 @@ ALTER TABLE notes ADD CONSTRAINT ck_notes_parent_type
 - **Data impact.** New tables start empty and no existing note changes. `assistant_enabled` is false everywhere, and nothing calls a model until an owner turns it on and `assistant_provider` is set.
 - **Rollback.** A down migration drops the two tables and the column, deletes notes with the two new parent types and restores the old constraint. Proposals, conversations and memories are lost; nothing else refers to them.
 
+## Schema, approved 2026-12-21: `messages.slot_id`
+
+A text sent to a class roster (`POST /v1/classes/{slot_id}/message`) was stored as a plain outbound message, so it counted as the business answering each client's question: the reply card went stale and the question left Today and Inbox. A second migration ties the message to its session.
+
+```sql
+ALTER TABLE messages ADD COLUMN slot_id text REFERENCES slots(id);
+```
+
+- **Use.** `ClassService.message` sets it on every message it creates. The reply playbook, `ProposalService._stale` and app-core's `PROPOSALS_SQL` skip messages with a `slot_id`, as they skip broadcasts.
+- **Sync.** `slot_id` joins the `messages` projection in `history_shared`, with `make gen-sync-schema` and `sync_projections.json`.
+- **Data impact.** Existing rows keep a null `slot_id`, so class messages sent before the migration still count as replies.
+- **Rollback.** The down migration drops the foreign key and the column.
+
 ## Work plan
 
 Each task names its files and its checks. A task is done when its checks pass. A wave is done when `make check` passes, `make gen-api` has run if routes changed, and the milestone audit in CLAUDE.md leaves no High or Medium findings. The e2e lanes run in CI on the branch (see Execution).

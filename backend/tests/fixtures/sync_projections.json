@@ -742,6 +742,7 @@
         "body",
         "status",
         "broadcast_id",
+        "slot_id",
         "id",
         "business_id",
         "created_at",
