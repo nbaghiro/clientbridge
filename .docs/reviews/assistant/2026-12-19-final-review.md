@@ -2,7 +2,7 @@
 
 Reviewed at `origin/assistant` 0678df78, after every finding of the [2026-12-18 review](2026-12-18-pr-review.md) was fixed. There are 33 findings: 5 High, 10 Medium and 18 Low. Four passes covered the backend's safety (the chat loop, tools, request check and approvals), the backend's features (playbooks, proposals, memories and the seed), the apps, and whether QA can run the tickets as written. The shared test database was down, so every finding was traced end to end in code rather than run, and the wrap-up editor finding was also reproduced with a vitest probe. None repeats a finding of the earlier review; where one touches an earlier fix, it says so. Order is severity, then bug, gap, improvement.
 
-Every finding is fixed on the `assistant` branch except the part of #8 about class messages, which needs a schema change, and the real-model eval run in #15, which needs a run against Vertex. Each finding's Status line names the commit that fixed it. The ticket changes in #3 to #5, #13, #14 and #28 to #30 still need copying to Linear word for word.
+Every finding is fixed on the `assistant` branch except the real-model eval run in #15, which needs a run against Vertex. Each finding's Status line names the commit that fixed it. The ticket changes in #3 to #5, #13, #14 and #28 to #30 still need copying to Linear word for word.
 
 ## High
 
@@ -68,7 +68,7 @@ Every finding is fixed on the `assistant` branch except the part of #8 about cla
 - What's wrong: broadcasts and class messages are outbound messages in each client's thread, so the reply playbook and the staleness check counted them as the business answering.
 - Scenario: a client asks to move Tuesday to Wednesday, and an hour later the owner sends a holiday-hours broadcast. The reply card goes stale and is never drafted again.
 - Fix: ignore broadcast messages wherever a reply is looked for, and mark class messages the same way.
-- Status: broadcasts fixed in `9a36f4f9`. Class messages are still open: `message_class` stores plain outbound messages, so one still answers a client's question for the reply playbook, `ProposalService._stale` and app-core's `PROPOSALS_SQL`. Recording one as a broadcast row would fit the table's columns, but it would put the class message in the Broadcasts page with its reach and opt-out counts, as if it were marketing. The fix needs a schema change, which hasn't been approved: a nullable `messages.slot_id` (`text`, a foreign key to `slots.id`) set by `ClassService.message`, synced with the rest of `messages`, and `slot_id IS NULL` beside each `broadcast_id IS NULL` filter. Existing class messages would keep a null `slot_id` and still count as replies, and the rollback drops the column.
+- Status: broadcasts fixed in `9a36f4f9`, class messages in `e900ab40`. A class message now records its session in `messages.slot_id` (schema change approved 2026-12-21), and the reply playbook, `ProposalService._stale` and app-core's `PROPOSALS_SQL` skip it as they skip a broadcast. Class messages sent before the migration keep a null `slot_id` and still count as replies.
 
 **9. Dismissing a partly-run card tells the model nothing happened**
 - Kind: bug. Severity: Medium. `backend/src/clientbridge/services/assistant.py:2732`
